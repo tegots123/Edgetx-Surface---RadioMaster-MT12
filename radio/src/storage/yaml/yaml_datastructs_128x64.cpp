@@ -866,7 +866,11 @@ static const struct YamlNode struct_ModelData[] = {
   YAML_ENUM("jitterFilter", 2, enum_ModelOverridableEnable, NULL),
   YAML_UNSIGNED( "thrTrimSw", 3 ),
   YAML_ENUM("usbMode", 3, enum_ModelUsbMode, NULL),
+#if defined(CAR_FORK)
+  YAML_UNSIGNED( "carType", 2 ),  // edgetx-car, same 2 bits as the padding below
+#else
   YAML_PADDING( 2 ),
+#endif
   YAML_SIGNED( "customThrottleWarningPosition", 8 ),
   YAML_UNSIGNED( "beepANACenter", 16 ),
   YAML_ARRAY("mixData", 168, 64, struct_MixData, NULL),

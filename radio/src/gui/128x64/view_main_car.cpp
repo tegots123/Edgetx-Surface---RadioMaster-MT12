@@ -26,9 +26,14 @@
 #include "hal/key_driver.h"
 #include "input_mapping.h"
 #include "telemetry/sensor_names.h"
+#include "mixes.h"
 #include "view_main_car.h"
 
 #if defined(CAR_FORK)
+
+const char * const carTypeNames[CAR_TYPE_COUNT] = {
+  "Race", "Bash", "Crawler", "Drift",
+};
 
 extern int32_t getSourceNumFieldValue(int16_t val, int16_t min, int16_t max);
 
@@ -137,7 +142,7 @@ static void drawCarVoltage(coord_t xr, coord_t y)  // car battery, from RxBt
   lcdDrawChar(xr + 1, y, 'V');  // same spacing as the stock voltage + unit
 }
 
-static void drawCarTopLine(uint8_t page)
+static void drawCarTopLine(uint8_t page, bool showVoltage)
 {
   // model name, first 5 characters (the rest of the line is busy)
   if (g_model.header.name[0]) {
@@ -151,8 +156,8 @@ static void drawCarTopLine(uint8_t page)
   if (rtcIsValid()) drawRtcTime(33, 1, LEFT | TIMEBLINK);
 #endif
 
-  drawCarVoltage(80, 1);
-  drawCarLinkBars(88, 1);
+  if (showVoltage) drawCarVoltage(80, 1);
+  drawCarLinkBars(89, 1);
   drawCarBattery(101, 2);
 
   for (uint8_t i = 0; i < CAR_VIEW_COUNT; i++) {
@@ -189,7 +194,7 @@ static void drawLapLine(coord_t y, const char * label, const char * value)
   lcdDrawText(LCD_W - 2, y, value, RIGHT | SMLSIZE);
 }
 
-static void drawCarDrivePage()
+static void drawCarRacePage()
 {
   // race timer (Timer 1)
   drawTimer(2, 12, timersStates[0].val, DBLSIZE);
@@ -250,6 +255,171 @@ static void drawCarDrivePage()
   lcdDrawText(lcdLastLeftPos - 3, 58, "BRK", RIGHT | SMLSIZE);
 }
 
+
+// ---------------------------------------------------------------- bash page
+
+// Car battery in big digits (RxBt), "---" when no receiver telemetry.
+static void drawCarVoltageBig(coord_t x, coord_t y)
+{
+  int idx = findSensor(STR_SENSOR_BATT);
+  if (idx >= 0 && telemetryItems[idx].isAvailable()) {
+    const TelemetrySensor & s = g_model.telemetrySensors[idx];
+    LcdFlags flags = DBLSIZE;
+    if (s.prec == 2) flags |= PREC2;
+    else if (s.prec == 1) flags |= PREC1;
+    if (telemetryItems[idx].isOld()) flags |= BLINK;
+    lcdDrawNumber(x, y, telemetryItems[idx].value, flags);
+  } else {
+    lcdDrawText(x, y, "---", DBLSIZE);
+  }
+  lcdDrawChar(lcdNextPos + 2, y + 7, 'V', MIDSIZE);
+}
+
+static void drawCarBashPage()
+{
+  lcdDrawText(2, 12, "TIMER", SMLSIZE);
+  drawTimer(2, 19, timersStates[0].val, DBLSIZE);
+  lcdDrawSolidVerticalLine(66, 11, 26);
+  lcdDrawText(71, 12, "CAR", SMLSIZE);
+  drawCarVoltageBig(71, 19);
+  lcdDrawHorizontalLine(0, 38, LCD_W, DOTTED);
+  drawCarTrim(44, "ST", ADC_MAIN_ST);
+  drawCarTrim(54, "TH", ADC_MAIN_TH);
+}
+
+// ---------------------------------------------------------------- crawler page
+
+// sin(deg) * 1024 for 0..30 degrees (wheel angles are limited to +-30)
+static const int16_t sin1024[31] = {
+  0, 18, 36, 54, 71, 89, 107, 125, 143, 160, 178, 195, 213, 230, 248, 265,
+  282, 299, 316, 333, 350, 367, 384, 400, 416, 433, 449, 465, 481, 496, 512,
+};
+
+static void sinCos1024(int deg, int32_t & sn, int32_t & cs)
+{
+  int a = limit(-30, deg, 30);
+  sn = a >= 0 ? sin1024[a] : -sin1024[-a];
+  // cos(a) ~ 1 - a^2/2 (a in rad) -> 1024 - deg^2 * 0.156, within 1 % up to 30 deg
+  cs = 1024 - (a * a * 156) / 1000;
+}
+
+// Filled tyre seen from above, rotated by 'deg' (positive = towards the right)
+static void drawTyre(coord_t cx, coord_t cy, int deg)
+{
+  const int halfW = 2, halfH = 6;  // 5 x 13 pixels
+  int32_t sn, cs;
+  sinCos1024(deg, sn, cs);
+  for (int dy = -halfH - 1; dy <= halfH + 1; dy++) {
+    for (int dx = -halfH - 1; dx <= halfH + 1; dx++) {
+      int32_t u = (dx * cs + dy * sn) / 1024;   // across the tyre
+      int32_t v = (-dx * sn + dy * cs) / 1024;  // along the tyre
+      if (abs(u) <= halfW && abs(v) <= halfH) lcdDrawPoint(cx + dx, cy + dy);
+    }
+  }
+}
+
+// Output channel mixed from the steering wheel, other than CH1 = rear steering.
+static int findRearSteerChannel()
+{
+  const mixsrc_t stInput = MIXSRC_FIRST_INPUT + CAR_INPUT_ST;
+  const mixsrc_t stStick = MIXSRC_FIRST_STICK + ADC_MAIN_ST;
+  for (uint8_t i = 0; i < MAX_MIXERS; i++) {
+    MixData * md = mixAddress(i);
+    if (md->srcRaw == 0) break;
+    mixsrc_t src = abs(md->srcRaw);
+    if (md->destCh > 0 && (src == stInput || src == stStick)) return md->destCh;
+  }
+  return -1;
+}
+
+static int channelPercent(uint8_t ch)
+{
+  return limit(-100, calcRESXto100(channelOutputs[ch]), 100);
+}
+
+static void drawChannelLabel(coord_t x, coord_t y, uint8_t ch)
+{
+  if (g_model.limitData[ch].name[0]) {
+    lcdDrawSizedText(x, y, g_model.limitData[ch].name,
+                     sizeof(g_model.limitData[ch].name), SMLSIZE);
+  } else {
+    lcdDrawText(x, y, "CH", SMLSIZE);
+    lcdDrawNumber(lcdNextPos, y, ch + 1, SMLSIZE);
+  }
+}
+
+static void drawCarCrawlerPage()
+{
+  const int rear = findRearSteerChannel();
+  const int front = channelPercent(0);
+  const int rearPct = rear >= 0 ? channelPercent(rear) : 0;
+
+  // chassis, top view, front at the top. Wheel angle: +-100 % -> +-30 deg
+  const coord_t cx = 26, fy = 22, ry = 42;
+  lcdDrawRect(cx - 8, 15, 17, 34);
+  lcdDrawSolidHorizontalLine(cx - 17, fy, 9);
+  lcdDrawSolidHorizontalLine(cx + 9, fy, 9);
+  lcdDrawSolidHorizontalLine(cx - 17, ry, 9);
+  lcdDrawSolidHorizontalLine(cx + 9, ry, 9);
+  drawTyre(cx - 19, fy, front * 30 / 100);
+  drawTyre(cx + 19, fy, front * 30 / 100);
+  drawTyre(cx - 19, ry, rearPct * 30 / 100);
+  drawTyre(cx + 19, ry, rearPct * 30 / 100);
+  lcdDrawText(1, 12, "F", SMLSIZE);
+  lcdDrawText(1, 46, "R", SMLSIZE);
+  lcdDrawText(cx - 5, 29, rear >= 0 ? "4WS" : "2WS", SMLSIZE);
+
+  // channel values: CH1, rear steer, then the others in order
+  lcdDrawVerticalLine(50, 11, 44, DOTTED);
+  uint8_t row = 0;
+  auto drawRow = [&](uint8_t ch) {
+    coord_t y = 11 + row * 7;
+    drawChannelLabel(54, y, ch);
+    int v = channelPercent(ch);
+    lcdDrawText(LCD_W - 2, y, "%", RIGHT | SMLSIZE);
+    lcdDrawNumber(lcdLastLeftPos, y, v, RIGHT | SMLSIZE);
+    if (v > 0) lcdDrawChar(lcdLastLeftPos - 4, y, '+', SMLSIZE);
+    row++;
+  };
+  drawRow(0);
+  if (rear >= 0) drawRow(rear);
+  for (uint8_t ch = 1; ch < MAX_OUTPUT_CHANNELS && row < 6; ch++) {
+    if ((int)ch != rear) drawRow(ch);
+  }
+
+  // strip: steering D/R, 4WS mode, brake
+  lcdDrawHorizontalLine(0, 55, LCD_W, DOTTED);
+  ExpoData * st = activeExpoLine(CAR_INPUT_ST, +1);
+  ExpoData * br = activeExpoLine(CAR_INPUT_TH, -1);
+  lcdDrawText(1, 58, "D/R", SMLSIZE);
+  int dr = lineWeight(st);
+  if (dr >= 0) {
+    lcdDrawNumber(lcdNextPos + 3, 58, dr, SMLSIZE);
+    lcdDrawChar(lcdNextPos, 58, '%', SMLSIZE);
+  }
+
+  const char * mode = "2WS";
+  if (rear >= 0) {
+    if (abs(front) < 5)
+      mode = "4WS";
+    else if (abs(rearPct) < 5)
+      mode = "FRONT";
+    else if ((front > 0) == (rearPct > 0))
+      mode = "CRAB";
+    else
+      mode = "COUNTER";
+  }
+  lcdDrawText(46, 58, mode, SMLSIZE);
+
+  int brk = lineWeight(br);
+  lcdDrawText(LCD_W - 2, 58, "%", RIGHT | SMLSIZE);
+  if (brk >= 0)
+    lcdDrawNumber(lcdLastLeftPos, 58, brk, RIGHT | SMLSIZE);
+  else
+    lcdDrawText(lcdLastLeftPos, 58, "--", RIGHT | SMLSIZE);
+  lcdDrawText(lcdLastLeftPos - 3, 58, "BRK", RIGHT | SMLSIZE);
+}
+
 // ---------------------------------------------------------------- page 2
 
 static void drawCarChannelsPage()
@@ -281,11 +451,23 @@ static void drawCarChannelsPage()
 
 void drawCarMainView(uint8_t page)
 {
-  drawCarTopLine(page);
-  if (page == CAR_VIEW_CHANNELS)
+  const uint8_t type = g_model.carType;
+  drawCarTopLine(page, type != CAR_TYPE_BASH || page == CAR_VIEW_CHANNELS);
+  if (page == CAR_VIEW_CHANNELS) {
     drawCarChannelsPage();
-  else
-    drawCarDrivePage();
+    return;
+  }
+  switch (type) {
+    case CAR_TYPE_BASH:
+      drawCarBashPage();
+      break;
+    case CAR_TYPE_CRAWLER:
+      drawCarCrawlerPage();
+      break;
+    default:  // Race, and Drift until it has its own page
+      drawCarRacePage();
+      break;
+  }
 }
 
 #endif  // CAR_FORK

@@ -34,6 +34,13 @@ on-road, off-road, crawling, drifting, drag racing and scale.
 | Model menu | Order: Select, Setup, Drive Modes, Telemetry, Display, then Inputs, Mixes, Outputs, Curves, Logical Switches, Special Functions, Scripts |
 | Wording | "Pre-start Checks" reads "Startup checks" on surface radios |
 
+| Model Setup | New **Car type** row (Race / Bash / Crawler / Drift), saved per model in the 2 spare model bits (`carType` in the model YAML) |
+| Main screen | **Race**: the Drive page above. **Bash**: Timer 1 and car battery in big digits, ST/TH trims. **Crawler**: top-view chassis whose front/rear wheels follow the steering outputs, channel values, D/R, 4WS mode and brake. **Drift**: Race layout for now |
+
+Crawler rear steering: the first output channel other than CH1 that has a mix from the steering
+input (Input 1) or the steering wheel is drawn as the rear axle; the strip names the mode
+(FRONT, CRAB, COUNTER) from the signs of CH1 and that channel.
+
 How the rates strip is read: **D/R** and **EXP** come from the input line of Input 1 (steering)
 that is active right now (switch and drive mode respected); **BRK** is the weight of the active
 Input 2 (throttle) line that covers the brake side (`x<0` or both sides).

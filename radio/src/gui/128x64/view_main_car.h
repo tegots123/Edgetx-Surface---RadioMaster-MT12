@@ -15,4 +15,15 @@ enum CarMainViews {
   CAR_VIEW_COUNT
 };
 
+// Per-model car type (g_model.carType, 2 bits): picks the Drive page layout
+enum CarType {
+  CAR_TYPE_RACE,
+  CAR_TYPE_BASH,
+  CAR_TYPE_CRAWLER,
+  CAR_TYPE_DRIFT,  // uses the Race layout until the drift screen exists
+  CAR_TYPE_COUNT
+};
+
+extern const char * const carTypeNames[CAR_TYPE_COUNT];
+
 void drawCarMainView(uint8_t page);

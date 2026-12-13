@@ -875,6 +875,8 @@ PACK(struct ModelData {
   NOBACKUP(uint8_t usbMode:3 ENUM(ModelUsbMode));
 #if defined(USE_HATS_AS_KEYS)
   NOBACKUP(uint8_t hatsMode:2 ENUM(HatsMode));
+#elif defined(CAR_FORK)
+  uint8_t   carType:2;  // edgetx-car: main screen layout (enum CarType), uses the 2 spare bits
 #else
   uint8_t   spare3:2 SKIP;  // padding to 8-bit aligment
 #endif
