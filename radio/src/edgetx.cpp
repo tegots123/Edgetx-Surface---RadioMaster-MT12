@@ -923,9 +923,13 @@ void checkAll(bool isBootCheck)
 
 bool isThrottleWarningAlertNeeded()
 {
+#if !defined(CAR_FORK)
+  // Car fork: the throttle warning is always on, even when a model file
+  // created elsewhere has it disabled.
   if (g_model.disableThrottleWarning) {
     return false;
   }
+#endif
 
   uint8_t thr_src = throttleSource2Source(g_model.thrTraceSrc);
 
@@ -951,7 +955,11 @@ bool isThrottleWarningAlertNeeded()
                         (int32_t)100;
     return abs(v - idleValue) > THRCHK_DEADBAND;
   } else {
-#if defined(SURFACE_RADIO) // surface radio, stick centered
+#if defined(CAR_FORK)
+    // Car fork: trigger must be at neutral. Held brake/reverse is flagged
+    // too, since it can drive the car backwards on power-up.
+    return abs(v) > THRCHK_DEADBAND;
+#elif defined(SURFACE_RADIO) // surface radio, stick centered
     return v > THRCHK_DEADBAND;
 #else
     return v > THRCHK_DEADBAND - RESX;

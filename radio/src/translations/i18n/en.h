@@ -159,7 +159,7 @@
 #define TR_POTTYPES_7                  "Axis Y"
 #define TR_POTTYPES_8                  "Switch"
 #define TR_VPERSISTENT_1               "OFF"
-#define TR_VPERSISTENT_2               "Flight"
+#define TR_VPERSISTENT_2               TR_SFC_AIR("Drive", "Flight")
 #define TR_VPERSISTENT_3               "Manual Reset"
 #define TR_COUNTRY_CODES_1             TR("US","America")
 #define TR_COUNTRY_CODES_2             TR("JP","Japan")
@@ -262,7 +262,7 @@
 #define TR_VFSWRESET_1                 TR_FSW_RESET_TIMERS_1
 #define TR_VFSWRESET_2                 TR_FSW_RESET_TIMERS_2
 #define TR_VFSWRESET_3                 TR_FSW_RESET_TIMERS_3
-#define TR_VFSWRESET_4                 TR("All","Flight")
+#define TR_VFSWRESET_4                 TR("All",TR_SFC_AIR("Drive","Flight"))
 #define TR_VFSWRESET_5                 TR_FSW_RESET_TELEM
 #define TR_VFSWRESET_6                 TR_FSW_RESET_TRIMS
 

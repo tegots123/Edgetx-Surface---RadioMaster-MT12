@@ -1,0 +1,68 @@
+---
+# edgetx-car: test and build only the RadioMaster MT12 firmware.
+# Runs on every push to a car/** branch, and on demand from the Actions tab.
+name: edgetx-car MT12 firmware
+on:
+  push:
+    branches:
+      - 'car/**'
+  workflow_dispatch:
+
+jobs:
+  test:
+    name: Run MT12 tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    container:
+      image: ghcr.io/edgetx/edgetx-dev:latest
+      volumes:
+        - ${{ github.workspace }}:/src
+    steps:
+      - name: Check out the repo
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - name: Fetch build dependencies
+        uses: ./.github/actions/fetch_deps
+
+      - name: Test mt12
+        env:
+          FLAVOR: mt12
+          CMAKE_BUILD_PARALLEL_LEVEL: 4
+        run: ./tools/commit-tests.sh
+
+  build:
+    name: Build MT12 firmware
+    needs: test
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/edgetx/edgetx-dev:latest
+      volumes:
+        - ${{ github.workspace }}:/src
+    steps:
+      - name: Check out the repo
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - name: Fetch build dependencies
+        uses: ./.github/actions/fetch_deps
+
+      - name: Build mt12
+        env:
+          FLAVOR: mt12
+          CMAKE_BUILD_PARALLEL_LEVEL: 4
+        run: ./tools/build-gh.sh
+
+      - name: Upload firmware
+        uses: actions/upload-artifact@v7
+        with:
+          # Branch names contain '/', which artifact names cannot: use run number + commit
+          name: edgetx-car-mt12-run${{ github.run_number }}-${{ github.sha }}
+          path: |
+            fw.json
+            LICENSE
+            *.bin
+          retention-days: 30
+          if-no-files-found: error

@@ -283,6 +283,10 @@ if(HELI)
   add_definitions(-DHELI)
 endif()
 
+if(CAR_FORK)
+  add_definitions(-DCAR_FORK)
+endif()
+
 if(FLIGHT_MODES)
   add_definitions(-DFLIGHT_MODES)
 endif()

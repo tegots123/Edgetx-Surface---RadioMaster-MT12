@@ -1247,7 +1247,13 @@ void menuModelSetup(event_t event)
         break;
 
       case ITEM_MODEL_SETUP_THROTTLE_WARNING:
+#if defined(CAR_FORK)
+        // Car fork: throttle warning is locked on (shown checked, edits ignored)
+        g_model.disableThrottleWarning = 0;
+        editCheckBox(1, MODEL_SETUP_2ND_COLUMN, y, STR_THROTTLE_WARNING, attr, event, INDENT_WIDTH);
+#else
         g_model.disableThrottleWarning = !editCheckBox(!g_model.disableThrottleWarning, MODEL_SETUP_2ND_COLUMN, y, STR_THROTTLE_WARNING, attr, event, INDENT_WIDTH);
+#endif
         break;
 
       case ITEM_MODEL_SETUP_CUSTOM_THROTTLE_WARNING:
