@@ -21,6 +21,33 @@
 
 #include "edgetx.h"
 
+#if defined(CAR_FORK)
+// edgetx-car: same order as MenuModelIndexes (menus_common.h)
+const MenuHandler menuTabModel[]  = {
+  { menuModelSelect, nullptr },
+  { menuModelSetup, nullptr },
+#if defined(HELI)
+  { menuModelHeli, modelHeliEnabled },
+#endif
+#if defined(FLIGHT_MODES)
+  { menuModelFlightModesAll, modelFMEnabled },
+#endif
+  { menuModelTelemetry, modelTelemetryEnabled },
+  { menuModelDisplay, nullptr },
+  { menuModelExposAll, nullptr },
+  { menuModelMixAll, nullptr },
+  { menuModelLimits, nullptr },
+  { menuModelCurvesAll, modelCurvesEnabled },
+#if defined(GVARS) && defined(FLIGHT_MODES) && (LCD_W >= 212)
+  { menuModelGVars, modelGVEnabled },
+#endif
+  { menuModelLogicalSwitches, modelLSEnabled },
+  { menuModelSpecialFunctions, modelSFEnabled },
+#if defined(LUA_MODEL_SCRIPTS)
+  { menuModelCustomScripts, modelCustomScriptsEnabled },
+#endif
+};
+#else
 const MenuHandler menuTabModel[]  = {
   { menuModelSelect, nullptr },
   { menuModelSetup, nullptr },
@@ -45,6 +72,7 @@ const MenuHandler menuTabModel[]  = {
   { menuModelTelemetry, modelTelemetryEnabled },
   { menuModelDisplay, nullptr }
 };
+#endif  // CAR_FORK
 
 uint8_t s_copyMode = 0;
 int8_t s_copySrcRow;

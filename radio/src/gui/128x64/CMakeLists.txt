@@ -19,6 +19,12 @@ set(GUI_SRC
   view_statistics.cpp
 )
 
+if(CAR_FORK)
+  set(GUI_SRC ${GUI_SRC}
+    view_main_car.cpp
+  )
+endif()
+
 if(FLIGHT_MODES)
   set(GUI_SRC ${GUI_SRC}
     model_flightmodes.cpp

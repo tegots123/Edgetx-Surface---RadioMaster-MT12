@@ -1087,7 +1087,7 @@
 #define TR_PREFLIGHT_POTSLIDER_CHECK_1 "OFF"
 #define TR_PREFLIGHT_POTSLIDER_CHECK_2 "ON"
 #define TR_PREFLIGHT_POTSLIDER_CHECK_3 "AUTO"
-#define TR_PREFLIGHT                   "Pre-start Checks"
+#define TR_PREFLIGHT                   TR_SFC_AIR("Startup checks", "Pre-start Checks")
 #define TR_CHECKLIST                   TR("Checklist", "Display checklist")
 #define TR_CHECKLIST_INTERACTIVE       TR3("C-Interact", "Interact. checklist", "Interactive checklist")
 #define TR_AUX_SERIAL_MODE             "Serial port"

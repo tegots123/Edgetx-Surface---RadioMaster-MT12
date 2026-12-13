@@ -104,6 +104,31 @@ enum MenuRadioIndexes
   MENU_RADIO_PAGES_COUNT
 };
 
+#if defined(CAR_FORK)
+// edgetx-car: car pages first, the air-style "advanced" pages after them.
+// Must stay in the same order as menuTabModel[] in menu_model.cpp.
+enum MenuModelIndexes {
+  MENU_MODEL_SELECT,
+  MENU_MODEL_SETUP,
+  CASE_HELI(MENU_MODEL_HELI)
+  CASE_FLIGHT_MODES(MENU_MODEL_FLIGHT_MODES)
+  MENU_MODEL_TELEMETRY,
+  MENU_MODEL_DISPLAY,
+  MENU_MODEL_INPUTS,
+  MENU_MODEL_MIXES,
+  MENU_MODEL_OUTPUTS,
+  MENU_MODEL_CURVES,
+#if LCD_W >= 212
+  CASE_GVARS(MENU_MODEL_GVARS)
+#endif
+  MENU_MODEL_LOGICAL_SWITCHES,
+  MENU_MODEL_SPECIAL_FUNCTIONS,
+#if defined(LUA_MODEL_SCRIPTS)
+  MENU_MODEL_CUSTOM_SCRIPTS,
+#endif
+  MENU_MODEL_PAGES_COUNT
+};
+#else
 enum MenuModelIndexes {
   MENU_MODEL_SELECT,
   MENU_MODEL_SETUP,
@@ -125,6 +150,7 @@ enum MenuModelIndexes {
   MENU_MODEL_DISPLAY,
   MENU_MODEL_PAGES_COUNT
 };
+#endif  // CAR_FORK
 
 void menuRadioSetup(event_t event);
 void menuRadioSdManager(event_t event);

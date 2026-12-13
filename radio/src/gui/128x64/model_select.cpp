@@ -231,7 +231,17 @@ void menuModelSelect(event_t event)
       }
       // Fallthrough
     case EVT_KEY_BREAK(KEY_PAGEUP):
+#if defined(CAR_FORK)
+      // car order ends with pages that can be hidden: wrap to the last shown one
+      for (int i = DIM(menuTabModel) - 1; i > 0; i--) {
+        if (menuTabModel[i].isEnabled()) {
+          chainMenu(menuTabModel[i].menuFunc);
+          break;
+        }
+      }
+#else
       chainMenu(menuTabModel[DIM(menuTabModel)-1].menuFunc);
+#endif
       break;
 
     case EVT_KEY_FIRST(KEY_RIGHT):

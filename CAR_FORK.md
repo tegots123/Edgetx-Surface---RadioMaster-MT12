@@ -24,6 +24,20 @@ on-road, off-road, crawling, drifting, drag racing and scale.
 | Wording | Remaining "Flight" labels (timer persistence, reset function) read "Drive" on surface radios |
 | CI | MT12-only test and build workflow for `car/**` branches |
 
+## Changes in `car/model-menus`
+
+| Area | Change |
+|---|---|
+| Main screen | New **Drive** page: model name, clock, car battery (RxBt), link bars, radio battery; Timer 1 large; lap block (placeholders until EasyLap); ST/TH trim bars with values; D/R, steering expo and brake % |
+| Main screen | New **Channels** page: first 6 channels with their names, centred bars and % |
+| Main screen | PAGE / view keys switch between Drive and Channels; drive mode name shown under the timer only when the model uses drive modes |
+| Model menu | Order: Select, Setup, Drive Modes, Telemetry, Display, then Inputs, Mixes, Outputs, Curves, Logical Switches, Special Functions, Scripts |
+| Wording | "Pre-start Checks" reads "Startup checks" on surface radios |
+
+How the rates strip is read: **D/R** and **EXP** come from the input line of Input 1 (steering)
+that is active right now (switch and drive mode respected); **BRK** is the weight of the active
+Input 2 (throttle) line that covers the brake side (`x<0` or both sides).
+
 ## Roadmap
 
 1. **Base:** build flag, CI, startup safety, wording *(in progress)*

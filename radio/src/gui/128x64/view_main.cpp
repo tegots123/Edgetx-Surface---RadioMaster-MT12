@@ -26,6 +26,12 @@
 #include "switches.h"
 #include "input_mapping.h"
 
+#if defined(CAR_FORK)
+#include "view_main_car.h"
+// Car driving page shown on the main screen (not saved: always opens on Drive)
+static uint8_t carMainPage = CAR_VIEW_DRIVE;
+#endif
+
 #define BIGSIZE       DBLSIZE
 #if defined (PCBTARANIS)
   #define LBOX_CENTERX  (LCD_W/4 + 12)
@@ -386,6 +392,10 @@ void menuMainView(event_t event)
       */
     case EVT_KEY_NEXT_PAGE:
     case EVT_KEY_PREVIOUS_PAGE:
+#if defined(CAR_FORK)
+      carMainPage = (carMainPage + 1) % CAR_VIEW_COUNT;
+      break;
+#endif
       if (view_base == VIEW_INPUTS)
         g_eeGeneral.view ^= ALTERNATE_VIEW;
       else
@@ -418,6 +428,10 @@ void menuMainView(event_t event)
       // TODO try to split those 2 cases on 9X
     case EVT_KEY_PREVIOUS_VIEW:
     case EVT_KEY_NEXT_VIEW:
+#if defined(CAR_FORK)
+      carMainPage = (carMainPage + 1) % CAR_VIEW_COUNT;
+      break;
+#endif
       // TODO try to split those 2 cases on 9X
       g_eeGeneral.view = (event == EVT_KEY_PREVIOUS_VIEW ? (view_base == VIEW_COUNT - 1 ? 0 : view_base + 1) : (view_base == 0 ? VIEW_COUNT - 1 : view_base -
                                                                                                                                                   1));
@@ -425,6 +439,10 @@ void menuMainView(event_t event)
       break;
 #else
     case EVT_KEY_NEXT_VIEW:
+#if defined(CAR_FORK)
+      carMainPage = (carMainPage + 1) % CAR_VIEW_COUNT;
+      break;
+#endif
       g_eeGeneral.view = (view_base == 0 ? VIEW_COUNT - 1 : view_base - 1);
       storageDirty(EE_GENERAL);
       break;
@@ -450,6 +468,13 @@ void menuMainView(event_t event)
       break;
   }
 
+#if defined(CAR_FORK)
+  (void)view;
+  drawCarMainView(carMainPage);
+  if (isAsteriskDisplayed()) {  // unexpected shutdown marker, as in stock
+    lcdDrawChar(0, 11, '!', INVERS | BLINK);
+  }
+#else
   switch (view_base) {
     case VIEW_CHAN_MONITOR:
       menuChannelsViewCommon(event);
@@ -603,6 +628,7 @@ void menuMainView(event_t event)
       lcdDrawChar(REBOOT_X, 1, '!', INVERS|BLINK);
     }
   }
+#endif  // CAR_FORK
 
 #if defined(GVARS)
   if (gvarDisplayTimer > 0) {
@@ -627,7 +653,7 @@ void menuMainView(event_t event)
     lcdDrawText(15 * FW, 0, "BIND", 0);
   }
 #endif
-#if defined(RTCLOCK)
+#if defined(RTCLOCK) && !defined(CAR_FORK)  // car pages draw the clock in the top line
   if (view_base != VIEW_CHAN_MONITOR && rtcIsValid()) {
     drawRtcTime(CLOCK_X, CLOCK_Y, LEFT|TIMEBLINK);
   }
