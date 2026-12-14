@@ -54,6 +54,14 @@ Input 2 (throttle) line that covers the brake side (`x<0` or both sides).
 3. Optional: put chassis setup sheets in `/CARSETUP/<model name>.yml` (the file name must match the
    model name, e.g. model `MRXME` -> `/CARSETUP/MRXME.yml`).
 
+### Simulator on Windows
+The *edgetx-car Windows Companion* workflow builds `companion-car-windows-<version>.exe` with the
+MT12 car simulator. It installs as **"EdgeTX Companion <version> Car"**, next to a regular
+Companion. In Companion, add a radio profile for the RadioMaster MT12, open a model and start the
+simulator. Companion keeps the car type and the car settings (User Data) when it saves models;
+the car settings themselves are edited on the radio or in the simulator (Car Setup page), not in
+Companion's model editor.
+
 ### Main screen
 - Roller or PAGE keys switch between **Drive**, **Laps** and **Channels**.
 - **Drive** depends on *Model Setup > Car type*: Race (timer, laps, trims, D/R / EXP / BRK),
@@ -116,7 +124,7 @@ edited on the PC.
 | 11 | Chassis setup sheets with history (Lua tool) | Done (`car/setup-tools`) |
 | 12 | Setup tools: gearing, rollout, pinion table, lap graph, track notes | Done (`car/setup-tools`); lap graph has lap times only (no voltage) |
 | 13 | Drift screen | Done (`car/functions`) |
-| 14 | Polish: simulator/Companion support, translated strings, releases | Open |
+| 14 | Polish: Windows Companion with the car simulator (done, `car/setup-tools`); Companion model-editor pages for car settings, translated strings, releases | Partly done |
 
 Not planned: touch-screen features, motion steering, brand-specific servo/ESC programming.
 
