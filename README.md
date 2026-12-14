@@ -1,52 +1,291 @@
-[![GitHub release (latest by date)](https://img.shields.io/github/v/release/Edgetx/edgetx)](https://github.com/EdgeTX/edgetx/releases/latest)
-[![GitHub all releases](https://img.shields.io/github/downloads/EdgeTX/edgetx/total)](https://github.com/EdgeTX/edgetx/releases)
-[![GitHub license](https://img.shields.io/github/license/Edgetx/edgetx)](https://github.com/EdgeTX/edgetx/blob/main/LICENSE)
-[![Commit Tests](https://github.com/EdgeTX/edgetx/actions/workflows/build_fw.yml/badge.svg)](https://github.com/EdgeTX/edgetx/actions/workflows/build_fw.yml)
-[![GitHub CodesSpaces ready-to-code](https://img.shields.io/badge/GitHub%20CodesSpaces-ready--to--code-blue?logo=github)](https://codespaces.new/EdgeTX/edgetx)
-[![Conventional Commits](https://img.shields.io/badge/Conventional%20Commits-1.0.0-%23FE5196?logo=conventionalcommits&logoColor=white)](https://conventionalcommits.org)
-[![Discord](https://img.shields.io/discord/839849772864503828.svg?label=&logo=discord&logoColor=ffffff&color=7389D8&labelColor=6A7EC2)](https://discord.gg/wF9wUKnZ6H)
-[![Support us on OpenCollective](https://img.shields.io/opencollective/all/edgetx)](https://opencollective.com/edgetx)
-[![MemBrowse](https://membrowse.com/badge.svg)](https://membrowse.com/public/EdgeTX/edgetx)
+# edgetx-car
 
+**EdgeTX for RC cars, on the RadioMaster MT12.**
 
-<p align="center">
-<a href="https://raw.githubusercontent.com/EdgeTX/edgetx.github.io/master/docs/assets/logo.png"><img src="https://raw.githubusercontent.com/EdgeTX/edgetx.github.io/master/docs/assets/logo.png" align="center" height="150" width="150" ></a>
+edgetx-car is a fork of [EdgeTX](https://github.com/EdgeTX/edgetx) that turns the MT12 into a
+car radio. On-road, off-road, crawling, drifting, drag and bashing all get screens, menus and
+functions built for driving, not flying. Car functions that other car radios sell as named
+features are built in: ABS, traction control, launch control, 4-wheel steering, dual ESC, gyro
+gain, brake mixing, track keys and knobs. So are EasyLap lap timing, chassis setup sheets and
+a Windows Companion with the car simulator.
 
-# Welcome to EdgeTX!
-**The cutting edge open-source firmware for your R/C radio!**
+> **Safety:** this is experimental firmware for a radio that controls a real vehicle. It has not
+> been tested on a real car yet. Test every build in the simulator, then on the bench with the
+> wheels off the ground, before driving.
 
+> **Base:** the fork follows EdgeTX `main` (3.1 development), not the stable 2.12 release.
 
-### About EdgeTX
-EdgeTX is the cutting edge of OpenTX. It is the place where innovative ideas and cutting-edge features are developed and field-tested by the enthusiasts of our hobby. EdgeTX is a community project – ideas from the community, developed by the community, and enjoyed by the community! The community will always have a say in what EdgeTX is and what EdgeTX will be in the future. Without community feedback and involvement EdgeTX cannot exist.
+Every picture below was drawn by the firmware itself during the automated tests (MT12 screen,
+128 x 64, shown 3x).
 
-### Community
-- [Discord](https://discord.gg/wF9wUKnZ6H)   
+---
 
-- [Facebook](https://www.facebook.com/groups/edgetx)
+## Contents
 
-- [Github Discussions](https://github.com/EdgeTX/edgetx/discussions)
-  
-### Navigation Links
+- [Main screen](#main-screen)
+- [Car Setup](#car-setup)
+- [Car functions](#car-functions)
+- [EasyLap lap timing](#easylap-lap-timing)
+- [Car battery](#car-battery)
+- [Models](#models)
+- [Chassis Setup tool](#chassis-setup-tool-lua)
+- [Companion and simulator](#companion-and-simulator-windows)
+- [Other changes](#other-changes-from-edgetx)
+- [Installing](#installing)
+- [Building and testing](#building-and-testing)
+- [Status](#status)
 
-- [Community Guidelines](https://github.com/EdgeTX/edgetx.github.io/wiki/Community-Guidlines)
+---
 
-- [Installation Guide](https://manual.edgetx.org/installing-and-updating-edgetx/update-from-opentx-to-edgetx)
+## Main screen
 
-- [Installation Video](https://www.youtube.com/watch?v=Y9OvW9XCjOs)
+Each model has a **car type**: Race, Bash, Crawler or Drift. The car type picks the
+**Drive** page. The roller or PAGE keys switch between **Drive**, **Laps** and **Channels**.
 
-- [Reporting Issues / Requesting features](https://github.com/EdgeTX/edgetx/issues/new/choose)
+| Race | Bash |
+|---|---|
+| ![Race drive page](docs/car/drive-race.png) | ![Bash drive page](docs/car/drive-bash.png) |
+| Big timer, last / best lap and difference to the lap target, steering and throttle trims, D/R, steering expo and brake %. | Big timer, car battery in big digits with cell count and volts per cell, trims. |
+| **Crawler** | **Drift** |
+| ![Crawler drive page](docs/car/drive-crawler.png) | ![Drift drive page](docs/car/drive-drift.png) |
+| The car from above with the front and rear wheels turning with the steering outputs, all channels, 4WS mode. | Gyro gain (and which gain is active) and steering expo in big digits, steering output. |
 
-- [Lua Documentation Site](https://luadoc.edgetx.org/)
-  
-- Buddy: [Info](https://github.com/EdgeTX/buddy) - [Downloads](https://github.com/EdgeTX/buddy/releases) 
+Top line on every page: model name, clock, car battery (RxBt), link bars, radio battery and
+page dots.
 
-- SD Card: [Info](https://github.com/EdgeTX/edgetx-sdcard) - [Downloads](https://github.com/EdgeTX/edgetx-sdcard/releases)
+| Laps | All laps |
+|---|---|
+| ![Laps page](docs/car/laps.png) | ![All laps](docs/car/all-laps.png) |
+| Newest lap first, best lap inverted, difference to the target, best and average. **ENTER** opens a menu: mute/unmute lap voice, All laps, **Set target = best**, Clear run. | Every lap of the run with the difference to the best lap and to the target. |
 
-- Sound Packs:  [Info](https://github.com/EdgeTX/edgetx-sdcard-sounds) - [Downloads](https://github.com/EdgeTX/edgetx-sdcard-sounds/releases)
+| Channels | Track key popup | Launch armed |
+|---|---|---|
+| ![Channels page](docs/car/channels.png) | ![Track key popup](docs/car/track-key-popup.png) | ![Launch armed](docs/car/launch-armed.png) |
+| Output channels with names, bars and %. | A trim switch, knob or alarm shows its new value in large text for 2 seconds. | **LAUNCH** shows under the timer when launch control is armed, and blinks while it runs. |
 
-- [Developer Documentation](https://edgetx.org/edgetx/latest/) - [Docker Build Environment](https://github.com/EdgeTX/build-edgetx)
+More on the main screen:
+- **Big timer**: Timer 1, the lap running now, or the whole run (Car Setup > Laps & race).
+- **Racing mode** (on a switch): menus and page keys are locked while racing. The model name
+  shows inverted, and a key press says "RACING MODE LOCKED".
+- Hold **ENTER while switching the radio on** to go straight to the model list.
 
+---
 
-## Acknowledgements
-Some icon assets provided by [ICONS8](https://icons8.com).</br>
-Lua Documentation site powered with the kind support of [GitBook](https://www.gitbook.com).
+## Car Setup
+
+**MDL > CAR SETUP** (page 3 of the model menu) holds every car function. It is a short list,
+not one long page. Each line shows in a few words what that function is doing now
+("standard" = nothing changed). The list order follows the car type: what that kind of car
+uses most comes first.
+
+| Race | Crawler | Drift |
+|---|---|---|
+| ![Car Setup, race](docs/car/setup-race.png) | ![Car Setup, crawler](docs/car/setup-crawler.png) | ![Car Setup, drift](docs/car/setup-drift.png) |
+
+**ENTER** opens the function's own screen, and **EXIT** goes back. Screens that shape an output
+show a **live preview** on the right while you edit. **Long ENTER** on any line or screen shows
+its help.
+
+| Steering | Throttle | Neutral / idle |
+|---|---|---|
+| ![Steering](docs/car/steering.png) | ![Throttle](docs/car/throttle.png) | ![Neutral and idle](docs/car/neutral-idle.png) |
+| Dual rate and expo (they edit the steering input line in use), left and right end, turn and return servo speed. Preview: steering curve and live wheel position. | Forward and brake rate, where full throttle / full brake is reached on the trigger, forward and brake expo, punch. Preview: throttle curve and live trigger. | Neutral (drag) brake with optional switch, idle up with switch (nitro), engine cut switch and cut position. Preview: throttle output with tags. |
+| **Launch** | **ABS** | **Traction** |
+| ![Launch](docs/car/launch.png) | ![ABS](docs/car/abs.png) | ![Traction, pulse](docs/car/traction.png) |
+| Launch throttle, arm switch, hold time, ramp time. Preview: throttle over time. Title shows SET / READY / GO. | On/off, switch, trigger point, release, pulse rate, duty, delay. Preview: brake over time with the pulses. | Pulse mode (trigger point, cut, pulse rate, duty) or Ramp mode (rise time). Only the rows for the chosen mode are shown. |
+| **Traction, ramp mode** | **4WS** | **Dual ESC** |
+| ![Traction, ramp](docs/car/traction-ramp.png) | ![4WS](docs/car/4ws.png) | ![Dual ESC](docs/car/dual-esc.png) |
+| How fast the throttle may rise from neutral to full. | Rear steering channel, mode (front / counter / crab / rear), rear rate. Preview: the car from above with the wheels turning. | Front ESC channel, mode (4WD / front / rear), front rate. Preview: front and rear outputs. |
+| **Gyro** | **Brake mix** | **Track keys** |
+| ![Gyro](docs/car/gyro.png) | ![Brake mix](docs/car/brake-mix.png) | ![Track keys](docs/car/track-keys.png) |
+| Gain channel, gain 1, gain 2, switch for gain 2. Preview: the active gain. | Brake side of the trigger on a second channel (separate brake servo), rate. | T1..T5: normal trim, or adjust a car setting while driving (see below). |
+| **Knobs** | **Laps & race** | **Safety** |
+| ![Knobs](docs/car/knobs.png) | ![Laps and race](docs/car/laps-race.png) | ![Safety](docs/car/safety.png) |
+| S1..S4: a car setting and its value at the knob's min and max. Preview: knob position and value. | Lap target, big timer, lap voice, lap beeps, racing mode switch. | Throttle warning (always on), cell alarm, cell count, live battery, where failsafe is set. |
+| **Channels** | **Template** | **Help (long ENTER)** |
+| ![Channels](docs/car/setup-channels.png) | ![Template](docs/car/template.png) | ![Help](docs/car/help.png) |
+| The steering and throttle output channels the car functions work on. | Names the channels and sets the presets for the car type (ENTER twice). | Every line and screen explains itself. |
+
+**Knob and trim markers.** When a knob controls a setting, its row shows **S1..S4** (inverted)
+and the knob's live value. You can't edit that row from the menu while the knob is assigned,
+because the knob decides the value. When a trim switch adjusts a setting, its row shows
+**T1..T5**.
+
+![Knob and trim tags](docs/car/knob-trim-tags.png)
+
+All car settings are saved in the model file (User Data entry `car`). Only values that differ
+from the default are written, and switches are written by name, like the rest of the model
+file. With default values the car layer changes nothing in the outputs.
+
+---
+
+## Car functions
+
+They run in the mixer, right before the output limits, on the steering and throttle channels
+you pick (CH1 and CH2 by default).
+
+| Function | What it does |
+|---|---|
+| **Steering ends and speed** | Separate left/right end; turn speed and return speed slow the servo (time for a full sweep). |
+| **Throttle shaping** | Forward and brake rate; *full forward at* / *full brake at* reach full output before the end of the trigger; forward and brake expo; **punch** makes the throttle jump to a set level as soon as it leaves neutral, while full trigger stays full. |
+| **Neutral brake** | Drag brake while the trigger is at neutral, optionally on a switch. |
+| **Idle up** | Raises the idle of a nitro engine, on a switch. |
+| **Engine cut** | A switch holds the throttle at the cut position. |
+| **Launch control** | Arm with a switch and hold the trigger at neutral (READY). Pull: the throttle holds at the launch value for the hold time, then ramps up to the trigger over the ramp time. |
+| **ABS** | Brake pulled past the trigger point: after the delay the brake pulses, letting off by the release amount at the pulse rate and duty. |
+| **Traction control** | *Pulse*: above the trigger point the throttle is cut in pulses. *Ramp*: the throttle can't rise from neutral to full faster than the rise time. |
+| **4-wheel steering** | Rear steering channel follows the steering: front only, counter (tighter turns), crab (same way) or rear only, with a rear rate. |
+| **Dual ESC** | Front ESC channel follows the throttle: 4WD, front only or rear only, with a front rate. |
+| **Gyro gain** | Gain channel sends gain 1, or gain 2 while a switch is on. |
+| **Brake mix** | The brake side of the trigger also goes to a second channel (separate brake servo), with a rate (negative reverses it). |
+| **Track keys** | Each trim switch (T1..T5) can adjust a car setting while driving instead of trimming: steering D/R or expo, forward rate, brake rate, punch, neutral brake, ABS on/off, traction on/off, gyro gain, 4WS mode, ESC mode, lap target. |
+| **Knobs** | Each pot (S1..S4) can set forward rate, brake rate, punch, neutral brake, gyro gain, 4WS rate, ESC rate, ABS release or traction cut, between a min and a max. |
+
+---
+
+## EasyLap lap timing
+
+Lap timing from the EasyLap trackside system is built into the firmware (no Lua script needed):
+
+- The firmware reads the trackside text (`EZ WAIT`, `L0 START`, `L12 23.456`) from the CRSF
+  flight-mode sensor.
+- Laps show on the Drive and Laps pages (up to 80 per run), with best, average and the difference
+  to a lap target.
+- Laps are spoken, or with a lap target the difference to the target is spoken. Beeps are
+  optional, and you can mute from the Laps page.
+- Every lap is logged to `/LOGS/ezlap.csv` as date and time, model, lap, time in ms and car
+  battery volts.
+- With ELRS on both modules, telemetry from the external (trackside) module is ignored, so car
+  voltage and link quality come from the car.
+
+---
+
+## Car battery
+
+- **Cell alarm** in volts per cell (CAR SETUP > Safety). It beeps, vibrates and shows
+  "CAR BATT LOW" when the battery stays under that voltage for 2 seconds, and repeats every
+  15 seconds.
+- **Cell count**: *Auto* counts LiPo/LiFe cells when the battery is connected, or you can set
+  1S..8S (for NiMH and other packs).
+- The Bash page shows the cell count and volts per cell, and they blink under the alarm.
+
+---
+
+## Models
+
+- **Create model** asks the car type. Its template sets the main screen, channel names and
+  presets (for example 4WS on CH3 for a crawler, a gyro on CH3 for a drift car).
+- The **model list** shows each model's car type on the right (RACE / BASH / CRAWL / DRIFT).
+- Model list > ENTER > **Sort by car type** groups the models (Race, Bash, Crawler, Drift) and
+  keeps their order within each type.
+- The model menu is reordered for cars: Select, Setup, **Car Setup**, Drive modes, Telemetry,
+  Display, then Inputs, Mixes, Outputs, Curves, Logical switches, Special functions, Scripts.
+
+---
+
+## Chassis Setup tool (Lua)
+
+`SYS > TOOLS > Chassis Setup` (`sdcard/SCRIPTS/TOOLS/ChassisSetup.lua`) keeps chassis setup
+sheets per model in `/CARSETUP/<model name>.yml`. It is created from a template if a model has
+none.
+
+- **Current setup**: every adjustable value (caster, camber, toe, droop, ride height, shock oil,
+  pistons, springs, tyres, wheel size and more), front and rear, edited with ENTER.
+- **Setups**: several setups per car with date and the best EasyLap lap on each. ENTER makes a
+  setup current, long ENTER copies it.
+- **History**: every change, with the average lap time before and after it.
+- **Gearing**: final drive ratio and rollout from spur, pinion, internal ratio and tyre diameter.
+- **Pinion table**: FDR and rollout for nearby pinions.
+- **Lap graph**: lap times of the last run, plus the car battery per lap when it was logged.
+- **Params**: what can be adjusted (side, step, min, max). Names, option lists and track notes
+  are edited on the PC.
+
+---
+
+## Companion and simulator (Windows)
+
+The *edgetx-car Windows Companion* workflow builds `companion-car-windows-<version>.exe`. It
+installs as **"EdgeTX Companion <version> Car"**, next to a regular Companion, and includes the
+MT12 car simulator.
+
+The model editor has a **Car** tab:
+- car type;
+- every car setting in the same sections as CAR SETUP on the radio, each with an explanation;
+- switch pickers;
+- a *Reset to defaults* button per section;
+- the same previews as the radio: steering and throttle curves, and ABS, traction and launch
+  over time.
+
+---
+
+## Other changes from EdgeTX
+
+- **Throttle warning** is always on, also for a held brake/reverse, and the setting is shown
+  locked.
+- **Wording** for surface radios: "Drive" instead of "Flight", "Startup checks" instead of
+  "Pre-start checks".
+- PAGE UP in the model menu wraps to the last page.
+- Everything in the fork sits behind the `CAR_FORK` build option. It is on for the MT12 and absent
+  on every other radio, so EdgeTX for other radios is unchanged.
+
+---
+
+## Installing
+
+1. Open the **Actions** tab, open the newest green *edgetx-car MT12 firmware* run of the branch
+   you want, and download the firmware artifact (`edgetx-car-mt12-run<N>-<commit>`).
+2. Flash the `.bin` with EdgeTX Buddy, or copy it to `/FIRMWARE` on the SD card and flash from
+   the bootloader.
+3. Copy `sdcard/SCRIPTS/TOOLS/ChassisSetup.lua` to `/SCRIPTS/TOOLS/` on the SD card.
+4. Optional: put your chassis setup sheets in `/CARSETUP/<model name>.yml`.
+5. For the simulator, download `edgetx-cpn-win64-<branch>` from the newest green
+   *edgetx-car Windows Companion* run and install it.
+
+Keep a backup of your SD card and models before flashing.
+
+---
+
+## Building and testing
+
+- Build: CMake preset `mt12` (`PCB=X7`, `PCBREV=MT12`). `CAR_FORK` is on by default for the
+  MT12. Build `-DCAR_FORK=OFF` for stock EdgeTX.
+- Fork code lives in `radio/src/car/` (car functions, laps, settings) and
+  `radio/src/gui/128x64/` (`view_main_car.cpp`, `model_car_setup.cpp`). Changes to EdgeTX
+  files are small and guarded with `#if defined(CAR_FORK)`, so upstream merges stay easy.
+- `radio/src/tests/car_tests.cpp` tests every car function, saving and loading the settings,
+  and editing a setup screen with real key presses.
+- Every push to a `car/**` branch runs the tests and builds the firmware
+  (`.github/workflows/car_fw.yml`) and the Windows Companion
+  (`.github/workflows/car_companion.yml`). The test run also saves a picture of every car screen
+  to the `shots/<branch>` branch; the pictures in this README come from there.
+
+---
+
+## Status
+
+Done: everything above, built on stacked branches `car/phase1-base` → `car/model-menus` →
+`car/functions` → `car/setup-tools` → `car/ux-review` → **`car/ux-polish`** (the latest, with
+everything). The step-by-step roadmap and user guide are in [CAR_FORK.md](CAR_FORK.md).
+
+Still to do:
+- testing on a real MT12 and car;
+- translated text (the car screens are in English);
+- releases;
+- deciding whether to rebase on stable EdgeTX 2.12.
+
+Not planned: touch-screen features, motion steering, brand-specific servo/ESC programming.
+
+---
+
+## Based on EdgeTX
+
+edgetx-car is built on [EdgeTX](https://github.com/EdgeTX/edgetx), the open-source firmware for
+R/C radios, and is licensed under the same [GPLv2](LICENSE). All the radio features of EdgeTX
+are still there. For EdgeTX itself see the [EdgeTX manual](https://manual.edgetx.org),
+[Lua documentation](https://luadoc.edgetx.org/), [Buddy](https://github.com/EdgeTX/buddy) and
+[Discord](https://discord.gg/wF9wUKnZ6H).
+
+edgetx-car is not an official EdgeTX project. Report its problems in this repository, not to
+EdgeTX.
+
+Some icon assets are provided by [ICONS8](https://icons8.com).
