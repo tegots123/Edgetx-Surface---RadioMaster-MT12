@@ -456,8 +456,13 @@ history: []
 -- laps of this model from the lap log: fn(timeText, lapNumber, ms)
 local function eachLap(fn)
   return eachLine(LAPLOG, function(line)
-    local t, name, n, ms = string.match(line, "^([^,]+),([^,]*),(%d+),(%d+)")
-    if t and trim(name) == trim(modelName) then fn(t, tonumber(n), tonumber(ms)) end
+    -- date time,model,lap,ms[,volts]  (volts: car battery at the crossing)
+    local t, name, n, ms, rest = string.match(line, "^([^,]+),([^,]*),(%d+),(%d+)(.*)$")
+    if t and trim(name) == trim(modelName) then
+      local v = rest and tonumber(string.match(rest, "^,%s*([%d%.]+)"))
+      if v and v <= 0 then v = nil end
+      fn(t, tonumber(n), tonumber(ms), v)
+    end
   end)
 end
 
@@ -888,15 +893,18 @@ local function runGraph(e)
   if e == EVT_VIRTUAL_EXIT then go("menu"); return end
   if not graph then
     -- last run of this model: laps after the last lap-number reset
-    local laps, last = {}, nil
-    eachLap(function(t, n, ms)
-      if last == nil or n <= last then laps = {} end
+    local laps, volts, last = {}, {}, nil
+    eachLap(function(t, n, ms, v)
+      if last == nil or n <= last then laps, volts = {}, {} end
       last = n
-      if #laps < 60 then laps[#laps + 1] = ms end
+      if #laps < 60 then
+        laps[#laps + 1] = ms
+        volts[#laps] = v
+      end
     end)
-    graph = { laps = laps }
+    graph = { laps = laps, volts = volts }
   end
-  local laps = graph.laps
+  local laps, volts = graph.laps, graph.volts
   lcd.clear()
   header("LAP GRAPH", tostring(#laps) .. " laps")
   if #laps < 2 then
@@ -922,7 +930,33 @@ local function runGraph(e)
     if px then lcd.drawLine(px, py, x, y, SOLID, 0) end
     px, py = x, y
   end
-  lcd.drawText(1, 57, "top = fastest  " .. lapText(mx) .. " max", SMLSIZE)
+  -- car battery per lap, dotted, on its own scale (only if logged)
+  local vmn, vmx = nil, nil
+  for i = 1, #laps do
+    local v = volts[i]
+    if v then
+      if not vmn or v < vmn then vmn = v end
+      if not vmx or v > vmx then vmx = v end
+    end
+  end
+  if vmn then
+    local span = vmx - vmn
+    if span < 0.1 then span = 0.1 end
+    local qx, qy = nil, nil
+    for i = 1, #laps do
+      local v = volts[i]
+      if v then
+        local x = x0 + 1 + math.floor((i - 1) * (w - 3) / (#laps - 1))
+        local y = y0 + h - 2 - math.floor((v - vmn) * (h - 3) / span)
+        if qx then lcd.drawLine(qx, qy, x, y, DOTTED, 0) end
+        qx, qy = x, y
+      end
+    end
+    lcd.drawText(1, 57, "max " .. lapText(mx), SMLSIZE)
+    lcd.drawText(LCD_W - 1, 57, string.format("..V %.1f-%.1f", vmn, vmx), SMLSIZE + RIGHT)
+  else
+    lcd.drawText(1, 57, "top = fastest  " .. lapText(mx) .. " max", SMLSIZE)
+  end
 end
 
 local function runParams(e)
