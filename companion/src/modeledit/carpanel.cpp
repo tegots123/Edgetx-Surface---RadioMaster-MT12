@@ -280,6 +280,7 @@ void CarPanel::setValue(const Field & f, int v)
   if (!lock) {
     store();
     refreshPreviews(previews);
+    updateWarnings();
   }
 }
 
@@ -570,6 +571,13 @@ QWidget * CarPanel::buildSection(int section)
     previews.append(pv);
   }
 
+  auto * warn = new QLabel(page);
+  warn->setWordWrap(true);
+  warn->setStyleSheet("color: #c00000; font-weight: bold;");
+  warn->hide();
+  v->addWidget(warn);
+  warnings[section] = warn;
+
   auto * reset = new QPushButton(tr("Reset %1 to defaults").arg(tr(sectionNames[section])), page);
   connect(reset, &QPushButton::clicked, this, [this, section]() { resetSection(section); });
   auto * row = new QHBoxLayout();
@@ -580,6 +588,52 @@ QWidget * CarPanel::buildSection(int section)
 
   pageWidgets.append(page);
   return page;
+}
+
+// Same rules as the radio: one car function per channel (steering, throttle,
+// then 4WS, dual ESC, gyro, brake mix: a later one on a taken channel is
+// off), and two knobs on one function: the first one wins.
+void CarPanel::updateWarnings()
+{
+  struct ChUse { const char * key; int section; const char * name; };
+  static const ChUse order[] = {
+    {"stc", S_CHANNELS, "Steering"}, {"thc", S_CHANNELS, "Throttle"}, {"w4c", S_4WS, "4WS"},
+    {"ecc", S_ESC, "Dual ESC"}, {"gyc", S_GYRO, "Gyro"}, {"bmc", S_BMIX, "Brake mix"},
+  };
+  QMap<int, QStringList> text;
+  for (int i = 0; i < 6; i++) {
+    int ch = value(order[i].key);
+    if (ch <= 0) continue;
+    for (int j = 0; j < i; j++) {
+      if (value(order[j].key) == ch) {
+        text[order[i].section] << tr("CH%1 is already used by %2, so %3 is off. Pick a free channel.")
+                                     .arg(ch).arg(tr(order[j].name)).arg(tr(order[i].name));
+        break;
+      }
+    }
+  }
+  const char * knobKeys[4] = {"n1f", "n2f", "n3f", "n4f"};
+  for (int i = 0; i < 4; i++) {
+    int fn = value(knobKeys[i]);
+    if (!fn) continue;
+    for (int j = 0; j < i; j++) {
+      if (value(knobKeys[j]) == fn) {
+        text[S_KNOBS] << tr("S%1 does the same as S%2 and is ignored: the first knob wins.")
+                           .arg(i + 1).arg(j + 1);
+        break;
+      }
+    }
+  }
+  for (auto it = warnings.begin(); it != warnings.end(); ++it) {
+    const QStringList lines = text.value(it.key());
+    it.value()->setText(lines.join("\n"));
+    it.value()->setVisible(!lines.isEmpty());
+  }
+  // mark the sections with a clash in the list
+  for (int sct = 0; sct < S_COUNT && sections; sct++) {
+    auto * item = sections->item(sct);
+    if (item) item->setText(tr(sectionNames[sct]) + (text.contains(sct) ? "  (!)" : ""));
+  }
 }
 
 void CarPanel::resetSection(int section)
@@ -625,4 +679,5 @@ void CarPanel::update()
   }
   lock = false;
   refreshPreviews(previews);
+  updateWarnings();
 }

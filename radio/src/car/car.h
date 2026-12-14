@@ -131,7 +131,22 @@ int32_t carBatteryCentivolts();
 uint8_t carCellCount();
 int32_t carCellCentivolts();
 
-// which knob (0..3) or trim switch (0..4) sets a car setting, -1 = none
+// ---- channel ownership
+// Each output channel can be driven by one car function. Steering and
+// throttle come first, then 4WS, dual ESC, gyro and brake mix in that order;
+// a function whose channel is already taken is switched off (not applied).
+enum CarChannelUser : uint8_t {
+  CAR_CH_FREE, CAR_CH_STEERING, CAR_CH_THROTTLE, CAR_CH_4WS, CAR_CH_ESC,
+  CAR_CH_GYRO, CAR_CH_BRAKEMIX
+};
+extern const char * const carChannelUserNames[];
+// which function owns channel ch (1-based), ignoring the setting 'except'
+CarChannelUser carChannelUser(const CarSettings & c, int16_t ch, const int16_t * except = nullptr);
+// a function's channel is set and it owns it (it will be applied)
+bool carChannelOwned(const CarSettings & c, const int16_t * chField);
+
+// which knob (0..3) or trim switch (0..4) sets a car setting, -1 = none.
+// Two knobs on the same function: the first one (lowest S number) wins.
 int8_t carKnobFor(const int16_t * field);
 int8_t carKeyFor(uint8_t keyFunction);
 

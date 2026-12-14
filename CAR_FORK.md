@@ -120,7 +120,14 @@ How it works:
 - **Launch**: arm with the switch, hold the trigger at neutral (READY), pull: the throttle stays at the
   launch value for the hold time, then ramps to the trigger over the ramp time.
 - **Knobs**: a knob overrides the setting while it is assigned; turning it shows the value.
-- 4WS / dual ESC / gyro / brake mix **replace** the output of the channel you pick, so use a free channel.
+- 4WS / dual ESC / gyro / brake mix **replace** the output of the channel you pick. Only channels no
+  other car function uses can be picked; if two functions end up on one channel (file edited by hand),
+  the first in the order steering, throttle, 4WS, ESC, gyro, brake mix keeps it and the other shows
+  `CHx busy` and is off.
+- Two knobs can't share a function (if a file has it, the first knob wins). A trim switch on a
+  setting a knob controls shows `KNOB S1` and changes nothing.
+- Template resets 4WS, ESC, gyro, brake mix, neutral brake and lap voice first, then applies the
+  car type's presets; channel names from other templates are cleared, your own names are kept.
 
 Settings are stored in the model file as User Data `car` (only values that differ from the default;
 switches by name, as in the rest of the model file).

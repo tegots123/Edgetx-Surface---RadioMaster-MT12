@@ -24,6 +24,7 @@ class CompoundItemModelFactory;
 class FilteredItemModel;
 class CarPreview;
 class QListWidget;
+class QLabel;
 class QStackedWidget;
 class QWidget;
 
@@ -59,4 +60,6 @@ class CarPanel : public ModelPanel
     bool lock = false;
     FilteredItemModel * switchModel = nullptr;
     QList<CarPreview *> previews;
+    QMap<int, QLabel *> warnings;    // per section: channel or knob clashes
+    void updateWarnings();
 };

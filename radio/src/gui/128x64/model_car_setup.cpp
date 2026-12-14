@@ -549,8 +549,8 @@ static const char * liveTemplateType() { return carTypeNames[g_model.carType]; }
 
 static const CarRow rowsTemplate[] = {
   {ROW_LIVE,   "For car type", nullptr, 0, 0, 0, nullptr, nullptr, nullptr, liveTemplateType},
-  {ROW_INFO,   "Names the channels"},
-  {ROW_INFO,   "and sets presets."},
+  {ROW_INFO,   "Replaces 4WS, ESC,"},
+  {ROW_INFO,   "gyro, brake mix."},
   {ROW_ACTION, "Apply"},
 };
 
@@ -585,7 +585,8 @@ SCREEN(scrEsc, "DUAL ESC", rowsEsc, true, previewEsc, nullptr, nullptr, nullptr,
        "Front ESC on its own channel; the rear ESC is the throttle channel. Mode: 4WD, front "
        "only or rear only. Use a free channel: its mixer output is replaced.");
 SCREEN(scrGyro, "GYRO", rowsGyro, true, previewGyro, nullptr, nullptr, nullptr,
-       "The gain channel sends gain 1, or gain 2 while the switch is on. Use a free channel.");
+       "The gain channel sends gain 1, or gain 2 while the switch is on. Only channels no other "
+       "car function uses can be picked; CHx busy means another function has it and this one is off.");
 SCREEN(scrBrakeMix, "BRAKE MIX", rowsBrakeMix, true, previewBrakeMix, nullptr, nullptr, nullptr,
        "The brake side of the trigger also goes to a second channel, for a separate brake "
        "servo. A negative rate reverses it. Use a free channel.");
@@ -608,7 +609,9 @@ SCREEN(scrChannels, "CHANNELS", rowsChannels, false, nullptr, nullptr, nullptr, 
        "Steering and throttle functions work on these output channels.");
 SCREEN(scrTemplate, "TEMPLATE", rowsTemplate, false, nullptr, nullptr, nullptr, carApplyTemplate,
        "Names the channels and sets the presets for the car type: crawler gets 4WS on CH3, "
-       "drift a gyro on CH3, and so on. ENTER twice to apply.");
+       "drift a gyro on CH3, and so on. 4WS, dual ESC, gyro, brake mix, neutral brake and lap "
+       "voice are reset first, so nothing from another template stays on. Other settings and "
+       "channel names you typed are kept. ENTER twice to apply.");
 
 // ================================================================ template
 
@@ -621,9 +624,42 @@ static void setChannelName(uint8_t ch, const char * name)
 }
 
 // names the channels and sets the presets for the model's car type
+// channel names the templates use: cleared when another template is applied
+// (names you typed yourself are kept)
+static const char * const templateNames[] = {"R.ST", "2SPD", "DIG", "WINCH", "GYRO", "LIGHT", "AUX"};
+
+static void clearTemplateName(uint8_t ch)
+{
+  if (ch >= MAX_OUTPUT_CHANNELS) return;
+  char name[sizeof(g_model.limitData[ch].name) + 1];
+  memset(name, 0, sizeof(name));
+  memcpy(name, g_model.limitData[ch].name, sizeof(g_model.limitData[ch].name));
+  for (const char * t : templateNames)
+    if (!strcmp(name, t)) memset(g_model.limitData[ch].name, 0, sizeof(g_model.limitData[ch].name));
+}
+
 void carApplyTemplate()
 {
   CarSettings & c = carSettings;
+
+  // start clean: every function a template can set goes back to its
+  // default first, so nothing from an earlier template stays on
+  {
+    CarSettings saved = c;
+    carSettingsDefaults();
+    CarSettings def = c;
+    c = saved;
+    c.ws4Ch = def.ws4Ch;   c.ws4Mode = def.ws4Mode;   c.ws4Rate = def.ws4Rate;
+    c.escCh = def.escCh;   c.escMode = def.escMode;   c.escRate = def.escRate;
+    c.gyroCh = def.gyroCh; c.gyroGain1 = def.gyroGain1; c.gyroGain2 = def.gyroGain2;
+    c.gyroSw = def.gyroSw;
+    c.bmixCh = def.bmixCh; c.bmixRate = def.bmixRate;
+    c.thNeutBrk = def.thNeutBrk;
+    c.lapVoice = def.lapVoice;
+    c.lapBeep = def.lapBeep;
+    for (uint8_t ch = 2; ch < 6; ch++) clearTemplateName(ch);
+  }
+
   c.stCh = 1;
   c.thCh = 2;
   setChannelName(0, "ST");
@@ -806,6 +842,37 @@ static int knobRowIndex()
   return limit(0, sub / 3, 3);
 }
 
+// ---- what can be picked: a channel no other car function uses, a knob
+// function no other knob has
+static const int16_t * pickingField = nullptr;
+
+static bool isCarChannelFree(int v)
+{
+  return v == 0 || carChannelUser(carSettings, v, pickingField) == CAR_CH_FREE;
+}
+
+static int8_t knobIndexOf(const int16_t * field)
+{
+  const int16_t * f[4] = {&carSettings.kn1Fn, &carSettings.kn2Fn, &carSettings.kn3Fn, &carSettings.kn4Fn};
+  for (int8_t i = 0; i < 4; i++)
+    if (f[i] == field) return i;
+  return -1;
+}
+
+// first knob (other than 'self') set to function fn, or -1
+static int8_t knobWithFunction(int fn, int8_t self)
+{
+  const int16_t k[4] = {carSettings.kn1Fn, carSettings.kn2Fn, carSettings.kn3Fn, carSettings.kn4Fn};
+  for (int8_t i = 0; i < 4; i++)
+    if (i != self && k[i] == fn) return i;
+  return -1;
+}
+
+static bool isKnobFunctionFree(int fn)
+{
+  return fn == CAR_KNOB_NONE || knobWithFunction(fn, knobIndexOf(pickingField)) < 0;
+}
+
 // value text of a row (right aligned at xr), and its editing
 static void drawRowValue(const CarRow & r, coord_t xr, coord_t y, LcdFlags font, LcdFlags attr,
                          event_t event)
@@ -823,10 +890,20 @@ static void drawRowValue(const CarRow & r, coord_t xr, coord_t y, LcdFlags font,
       break;
     }
 
-    case ROW_CH:
+    case ROW_CH: {
+      const bool selected = attr & INVERS;
       chText(buf, sizeof(buf), v);
-      if (attr & INVERS) CHECK_INCDEC_MODELVAR(event, v, r.min, min<int>(r.max, MAX_OUTPUT_CHANNELS));
+      // set but taken by a function that comes first: this one is off
+      if (carChannelValid(v) && !carChannelOwned(carSettings, r.field)) {
+        snprintf(buf, sizeof(buf), "CH%d busy", v);
+        attr |= INVERS;
+      }
+      if (selected) {
+        pickingField = r.field;
+        CHECK_INCDEC_MODELVAR_CHECK(event, v, r.min, min<int>(r.max, MAX_OUTPUT_CHANNELS), isCarChannelFree);
+      }
       break;
+    }
 
     case ROW_SW:
       snprintf(buf, sizeof(buf), "%s", swText(v));
@@ -842,7 +919,18 @@ static void drawRowValue(const CarRow & r, coord_t xr, coord_t y, LcdFlags font,
 
     case ROW_CHOICE:
       snprintf(buf, sizeof(buf), "%s", r.names[limit<int>(r.min, v, r.max)]);
-      if (attr & INVERS) CHECK_INCDEC_MODELVAR(event, v, r.min, r.max);
+      if (r.names == carKnobNames) {
+        // a knob on the same function as an earlier knob is ignored
+        int8_t self = knobIndexOf(r.field);
+        int8_t first = v ? knobWithFunction(v, self) : -1;
+        if (first >= 0 && first < self) snprintf(buf, sizeof(buf), "same as S%d", first + 1);
+        if (attr & INVERS) {
+          pickingField = r.field;
+          CHECK_INCDEC_MODELVAR_CHECK(event, v, r.min, r.max, isKnobFunctionFree);
+        }
+      } else if (attr & INVERS) {
+        CHECK_INCDEC_MODELVAR(event, v, r.min, r.max);
+      }
       break;
 
     case ROW_ST_DR:
@@ -1083,25 +1171,34 @@ static void sumTraction(char * b, size_t n)
   else snprintf(b, n, "Pulse %d%%", c.tcCut);
 }
 
-static void sumChMode(char * b, size_t n, int16_t ch, const char * mode)
+// "CH3 busy: Gyro" when the channel is taken by a function that comes first
+static bool sumBusy(char * b, size_t n, const int16_t * chField)
 {
-  if (ch <= 0) snprintf(b, n, "OFF");
-  else snprintf(b, n, "CH%d %s", ch, mode);
+  if (!carChannelValid(*chField) || carChannelOwned(carSettings, chField)) return false;
+  snprintf(b, n, "CH%d busy", *chField);
+  return true;
 }
 
-static void sum4ws(char * b, size_t n) { sumChMode(b, n, carSettings.ws4Ch, car4wsModeNames[carSettings.ws4Mode]); }
-static void sumEsc(char * b, size_t n) { sumChMode(b, n, carSettings.escCh, carEscModeNames[carSettings.escMode]); }
+static void sumChMode(char * b, size_t n, const int16_t * chField, const char * mode)
+{
+  if (*chField <= 0) snprintf(b, n, "OFF");
+  else if (!sumBusy(b, n, chField)) snprintf(b, n, "CH%d %s", *chField, mode);
+}
+
+static void sum4ws(char * b, size_t n) { sumChMode(b, n, &carSettings.ws4Ch, car4wsModeNames[carSettings.ws4Mode]); }
+static void sumEsc(char * b, size_t n) { sumChMode(b, n, &carSettings.escCh, carEscModeNames[carSettings.escMode]); }
 
 static void sumGyro(char * b, size_t n)
 {
   if (carSettings.gyroCh <= 0) snprintf(b, n, "OFF");
-  else snprintf(b, n, "CH%d %d/%d%%", carSettings.gyroCh, carSettings.gyroGain1, carSettings.gyroGain2);
+  else if (!sumBusy(b, n, &carSettings.gyroCh))
+    snprintf(b, n, "CH%d %d/%d%%", carSettings.gyroCh, carSettings.gyroGain1, carSettings.gyroGain2);
 }
 
 static void sumBrakeMix(char * b, size_t n)
 {
   if (carSettings.bmixCh <= 0) snprintf(b, n, "OFF");
-  else snprintf(b, n, "CH%d %d%%", carSettings.bmixCh, carSettings.bmixRate);
+  else if (!sumBusy(b, n, &carSettings.bmixCh)) snprintf(b, n, "CH%d %d%%", carSettings.bmixCh, carSettings.bmixRate);
 }
 
 // one assignment: "T3 ABS"; several: "T1 T3 T5"

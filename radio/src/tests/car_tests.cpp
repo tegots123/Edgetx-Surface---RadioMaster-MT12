@@ -410,6 +410,80 @@ TEST_F(CarTest, ManualCellCount)
   EXPECT_EQ(carCellCentivolts(), -1);   // no telemetry in the test
 }
 
+// ---- channel ownership: one function per channel
+
+TEST_F(CarTest, GyroCantTakeTheThrottleChannel)
+{
+  carSettings.gyroCh = 2;          // the throttle channel
+  carSettings.gyroGain1 = 40;
+  run(1000, 0, 700);
+  EXPECT_EQ(out(1), 700);          // throttle untouched, gyro is off
+  EXPECT_FALSE(carChannelOwned(carSettings, &carSettings.gyroCh));
+  EXPECT_EQ(carChannelUser(carSettings, 2, &carSettings.gyroCh), CAR_CH_THROTTLE);
+}
+
+TEST_F(CarTest, SharedAuxChannelFirstFunctionWins)
+{
+  carSettings.ws4Ch = 3;
+  carSettings.ws4Mode = 1;
+  carSettings.ws4Rate = 50;
+  carSettings.escCh = 3;           // same channel as 4WS
+  carSettings.bmixCh = 3;
+  run(1000, 1024, 1024);
+  EXPECT_EQ(out(2), -512);         // 4WS output, not ESC or brake mix
+  EXPECT_TRUE(carChannelOwned(carSettings, &carSettings.ws4Ch));
+  EXPECT_FALSE(carChannelOwned(carSettings, &carSettings.escCh));
+  EXPECT_FALSE(carChannelOwned(carSettings, &carSettings.bmixCh));
+}
+
+TEST_F(CarTest, SteeringAndThrottleOnOneChannel)
+{
+  carSettings.thCh = 1;            // same as steering
+  carSettings.thFwdRate = 50;
+  run(1000, 1024, 0);
+  EXPECT_EQ(out(0), 1024);         // the throttle shaping is not applied to it
+}
+
+TEST_F(CarTest, TwoKnobsOnOneFunctionFirstWins)
+{
+  carSettings.kn1Fn = CAR_KNOB_PUNCH;
+  carSettings.kn1Min = 5;
+  carSettings.kn1Max = 5;
+  carSettings.kn2Fn = CAR_KNOB_PUNCH;
+  carSettings.kn2Min = 25;
+  carSettings.kn2Max = 25;
+  run(1000, 0, 0);
+  EXPECT_EQ(carEffectiveSettings().thPunch, 5);
+  EXPECT_EQ(carKnobFor(&carSettings.thPunch), 0);
+}
+
+TEST_F(CarTest, TrimKeyDoesNotFightAKnob)
+{
+  carSettings.kn1Fn = CAR_KNOB_PUNCH;
+  carSettings.key1 = CAR_KEY_PUNCH;
+  int16_t before = carSettings.thPunch;
+  EXPECT_TRUE(carTrackKey(0, true, true));
+  EXPECT_EQ(carSettings.thPunch, before);
+  EXPECT_STREQ(carPopupValue(), "KNOB S1");
+}
+
+TEST_F(CarTest, TemplateClearsTheLastTemplate)
+{
+  g_model.carType = CAR_TYPE_CRAWLER;
+  carApplyTemplate();
+  EXPECT_EQ(carSettings.ws4Ch, 3);
+  strcpy(g_model.limitData[6].name, "MYLT");    // a name you typed
+  g_model.carType = CAR_TYPE_DRIFT;
+  carApplyTemplate();
+  EXPECT_EQ(carSettings.ws4Ch, 0);                 // rear steering removed
+  EXPECT_EQ(carSettings.gyroCh, 3);
+  EXPECT_EQ(carSettings.thNeutBrk, 0);
+  EXPECT_TRUE(carChannelOwned(carSettings, &carSettings.gyroCh));
+  EXPECT_EQ(g_model.limitData[3].name[0], '\0');   // "2SPD" from the crawler cleared
+  EXPECT_STREQ(g_model.limitData[6].name, "MYLT");
+  memset(g_model.limitData, 0, sizeof(g_model.limitData));
+}
+
 TEST_F(CarTest, LapFormat)
 {
   char buf[16];

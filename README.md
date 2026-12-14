@@ -104,7 +104,7 @@ its help.
 | S1..S4: a car setting and its value at the knob's min and max. Preview: knob position and value. | Lap target, big timer, lap voice, lap beeps, racing mode switch. | Throttle warning (always on), cell alarm, cell count, live battery, where failsafe is set. |
 | **Channels** | **Template** | **Help (long ENTER)** |
 | ![Channels](docs/car/setup-channels.png) | ![Template](docs/car/template.png) | ![Help](docs/car/help.png) |
-| The steering and throttle output channels the car functions work on. | Names the channels and sets the presets for the car type (ENTER twice). | Every line and screen explains itself. |
+| The steering and throttle output channels the car functions work on. | Names the channels and sets the presets for the car type (ENTER twice). 4WS, ESC, gyro, brake mix, neutral brake and lap voice are reset first, so nothing from an earlier template stays on. | Every line and screen explains itself. |
 
 **Knob and trim markers.** When a knob controls a setting, its row shows **S1..S4** (inverted)
 and the knob's live value. You can't edit that row from the menu while the knob is assigned,
@@ -123,6 +123,14 @@ file. With default values the car layer changes nothing in the outputs.
 
 They run in the mixer, right before the output limits, on the steering and throttle channels
 you pick (CH1 and CH2 by default).
+
+**One function per channel.** Steering, throttle, 4WS, dual ESC, gyro and brake mix each need
+their own output channel. In CAR SETUP only free channels can be picked. If a model file has
+two functions on one channel anyway (for example edited by hand), the one that comes first in
+that order keeps the channel. The other is switched off and shows **CHx busy** in CAR SETUP;
+Companion's Car tab explains the clash. **Knobs**: two knobs can't be set to the same function;
+if a file has that, the first knob (lowest S number) wins and the other shows "same as S1".
+A trim switch on a setting that a knob controls says **KNOB S1** instead of changing it.
 
 | Function | What it does |
 |---|---|

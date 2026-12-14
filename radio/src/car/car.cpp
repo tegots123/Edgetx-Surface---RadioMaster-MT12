@@ -134,6 +134,36 @@ bool carChannelValid(int16_t ch)
   return ch >= 1 && ch <= MAX_OUTPUT_CHANNELS;
 }
 
+const char * const carChannelUserNames[] = {
+  "free", "Steering", "Throttle", "4WS", "Dual ESC", "Gyro", "Brake mix",
+};
+
+CarChannelUser carChannelUser(const CarSettings & c, int16_t ch, const int16_t * except)
+{
+  if (!carChannelValid(ch)) return CAR_CH_FREE;
+  struct { const int16_t * f; CarChannelUser u; } order[] = {
+    {&c.stCh, CAR_CH_STEERING}, {&c.thCh, CAR_CH_THROTTLE}, {&c.ws4Ch, CAR_CH_4WS},
+    {&c.escCh, CAR_CH_ESC}, {&c.gyroCh, CAR_CH_GYRO}, {&c.bmixCh, CAR_CH_BRAKEMIX},
+  };
+  for (auto & o : order) {
+    if (o.f == except) continue;
+    if (*o.f == ch) return o.u;
+  }
+  return CAR_CH_FREE;
+}
+
+bool carChannelOwned(const CarSettings & c, const int16_t * chField)
+{
+  if (!carChannelValid(*chField)) return false;
+  // owned when no function before it in the order uses the same channel
+  const int16_t * order[] = {&c.stCh, &c.thCh, &c.ws4Ch, &c.escCh, &c.gyroCh, &c.bmixCh};
+  for (const int16_t * f : order) {
+    if (f == chField) return true;
+    if (*f == *chField) return false;
+  }
+  return true;
+}
+
 // ================================================================ helpers
 
 static bool swOn(int16_t sw)            // switch set and active
@@ -237,6 +267,9 @@ static void applyKnobs(CarSettings & e)
   const int16_t lo[4] = {e.kn1Min, e.kn2Min, e.kn3Min, e.kn4Min};
   const int16_t hi[4] = {e.kn1Max, e.kn2Max, e.kn3Max, e.kn4Max};
   for (uint8_t i = 0; i < 4; i++) {
+    bool taken = false;
+    for (uint8_t j = 0; j < i; j++) taken = taken || fn[j] == fn[i];
+    if (taken) continue;   // an earlier knob already sets this function
     int mn, mx;
     int16_t * target = knobTarget(e, fn[i], mn, mx);
     if (!target) continue;
@@ -438,8 +471,8 @@ void carApplyFunctionsAt(int32_t * q, uint8_t count, uint32_t now)
   if (dt > 100) dt = 100;
   mixLastMs = now;
 
-  const bool stOk = carChannelValid(c.stCh) && c.stCh <= count;
-  const bool thOk = carChannelValid(c.thCh) && c.thCh <= count;
+  const bool stOk = carChannelOwned(c, &c.stCh) && c.stCh <= count;
+  const bool thOk = carChannelOwned(c, &c.thCh) && c.thCh <= count;
   const uint8_t st = c.stCh - 1, th = c.thCh - 1;
 
   int32_t steer = 0, thr = 0;
@@ -458,7 +491,7 @@ void carApplyFunctionsAt(int32_t * q, uint8_t count, uint32_t now)
   }
 
   // 4WS: rear steering from the steering output
-  if (stOk && carChannelValid(c.ws4Ch) && c.ws4Ch <= count && c.ws4Ch != c.stCh) {
+  if (stOk && carChannelOwned(c, &c.ws4Ch) && c.ws4Ch <= count) {
     int32_t rear = pct(steer, c.ws4Rate);
     switch (c.ws4Mode) {
       case 0: rear = 0; break;                       // front only
@@ -470,7 +503,7 @@ void carApplyFunctionsAt(int32_t * q, uint8_t count, uint32_t now)
   }
 
   // dual ESC: front ESC from the throttle output
-  if (thOk && carChannelValid(c.escCh) && c.escCh <= count && c.escCh != c.thCh) {
+  if (thOk && carChannelOwned(c, &c.escCh) && c.escCh <= count) {
     int32_t front = pct(thr, c.escRate);
     if (c.escMode == 1) q[th] = 0;          // front only
     if (c.escMode == 2) front = 0;          // rear only
@@ -478,13 +511,13 @@ void carApplyFunctionsAt(int32_t * q, uint8_t count, uint32_t now)
   }
 
   // gyro gain on its own channel
-  if (carChannelValid(c.gyroCh) && c.gyroCh <= count) {
+  if (carChannelOwned(c, &c.gyroCh) && c.gyroCh <= count) {
     int16_t gain = swOn(c.gyroSw) ? c.gyroGain2 : c.gyroGain1;
     q[c.gyroCh - 1] = pct(RESX, gain) * 256;
   }
 
   // brake mixing: brake part of the throttle on a second channel
-  if (thOk && carChannelValid(c.bmixCh) && c.bmixCh <= count && c.bmixCh != c.thCh) {
+  if (thOk && carChannelOwned(c, &c.bmixCh) && c.bmixCh <= count) {
     q[c.bmixCh - 1] = (thr < 0 ? pct(thr, c.bmixRate) : 0) * 256;
   }
 }
@@ -539,6 +572,29 @@ bool carTrackKey(uint8_t trimIdx, bool up, bool first)
 
   CarSettings & c = carSettings;
   const char * name = carKeyNames[fn];
+
+  // the knob decides this value: say so instead of changing a stored value
+  // that would have no effect
+  {
+    const int16_t * target = nullptr;
+    switch (fn) {
+      case CAR_KEY_TH_FWD: target = &c.thFwdRate; break;
+      case CAR_KEY_TH_BRAKE: target = &c.thBrkRate; break;
+      case CAR_KEY_PUNCH: target = &c.thPunch; break;
+      case CAR_KEY_NEUT_BRAKE: target = &c.thNeutBrk; break;
+      case CAR_KEY_GYRO: target = swOn(c.gyroSw) ? &c.gyroGain2 : &c.gyroGain1; break;
+      default: break;
+    }
+    int8_t knob = target ? carKnobFor(target) : -1;
+    if (knob >= 0) {
+      if (first) {
+        char buf[16];
+        snprintf(buf, sizeof(buf), "KNOB S%d", knob + 1);
+        showPopup(name, buf);
+      }
+      return true;
+    }
+  }
 
   switch (fn) {
     case CAR_KEY_ST_DR: {

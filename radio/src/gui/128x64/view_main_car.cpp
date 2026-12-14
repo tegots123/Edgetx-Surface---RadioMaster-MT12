@@ -534,12 +534,15 @@ static void drawCarChannelsPage()
 
 static void drawCarDriftPage()
 {
-  const CarSettings & c = carSettings;
+  // the values the mixer uses now (knobs applied)
+  const CarSettings & c = carEffectiveSettings();
   char buf[24];
 
-  // gyro gain, big
+  // gyro gain, big ("BUSY" when its channel is taken by another function)
   lcdDrawText(2, 12, "GYRO", SMLSIZE);
-  if (carChannelValid(c.gyroCh)) {
+  if (carChannelValid(c.gyroCh) && !carChannelOwned(c, &c.gyroCh)) {
+    lcdDrawText(2, 19, "BUSY", DBLSIZE);
+  } else if (carChannelValid(c.gyroCh)) {
     bool g2 = c.gyroSw != SWSRC_NONE && getSwitch(c.gyroSw);
     snprintf(buf, sizeof(buf), "%d", g2 ? c.gyroGain2 : c.gyroGain1);
     lcdDrawText(2, 19, buf, DBLSIZE);
