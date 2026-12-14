@@ -702,6 +702,11 @@ void evalInputs(uint8_t mode)
   CI1302_voiceMotionControlApplyToInputs(pots_offset);
 #endif
 
+#if defined(CAR_FORK)
+  // edgetx-car: racing mode can hold knobs where they were
+  carFreezeKnobs(&calibratedAnalogs[pots_offset], adcGetMaxInputs(ADC_INPUT_FLEX));
+#endif
+
   // EXPOs
   applyExpos(anas, mode);
 

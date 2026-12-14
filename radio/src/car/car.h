@@ -32,9 +32,9 @@
   /* channels (1-based output channel numbers, 0 = off) */ \
   X(stCh,       "stc", 1, 16, 1)                \
   X(thCh,       "thc", 1, 16, 2)                \
-  /* steering */                                \
-  X(stLeft,     "stl", 0, 100, 100)             \
-  X(stRight,    "str", 0, 100, 100)             \
+  /* steering (end points are the channel's output limits: Servos) */ \
+  X(stDr,       "sdr", 0, 100, 100)             \
+  X(stExpo,     "sex", -100, 100, 0)            \
   X(stTurnSpd,  "sts", 0, 100, 0)               \
   X(stRetSpd,   "srs", 0, 100, 0)               \
   /* throttle */                                \
@@ -114,6 +114,9 @@
   X(cellAlarm,  "vca", 0, 420, 0)               \
   X(cells,      "vcn", 0, 8, 0)                 \
   X(battSensor, "vbs", 0, MAX_TELEMETRY_SENSORS, 0) \
+  /* racing mode: trims (bits T1..T5) and knobs (bits S1..S4) it locks */ \
+  X(raceLockT,  "rlt", 0, 31, 0)                \
+  X(raceLockS,  "rls", 0, 15, 0)                \
   X(rxSensor,   "vrs", 0, MAX_TELEMETRY_SENSORS, 0) \
   X(rxAlarm,    "vra", 0, 120, 0)
 
@@ -126,6 +129,22 @@ struct CarSettings {
 extern CarSettings carSettings;
 
 void carPopupHide();
+
+// default values of all car settings
+const CarSettings & carDefaults();
+
+// ---- racing mode locks
+// a trim switch (0..4) locked while racing mode is on
+bool carTrimLocked(uint8_t trimIdx);
+void carTrimLockedFeedback(uint8_t trimIdx);   // popup on a locked trim press
+// mixer, after the pots are read: pots locked while racing hold the value
+// they had when racing mode came on
+void carFreezeKnobs(int16_t * pots, uint8_t count);
+
+// ---- servo test: sweep a channel (1-based) slowly while the Servos screen
+// asks for it (call at least every 200 ms); never on throttle / ESC channels
+bool carServoTestAllowed(int16_t ch);
+void carServoTest(int16_t ch);
 
 // car battery: pack in 0.01 V (-1 = no fresh telemetry), cell count in use
 // (manual, or detected from the first reading; 0 = not known yet), and the
@@ -199,6 +218,8 @@ enum CarKnobFunction {
   CAR_KNOB_ESC_RATE,
   CAR_KNOB_ABS_RELEASE,
   CAR_KNOB_TC_CUT,
+  CAR_KNOB_ST_DR,
+  CAR_KNOB_ST_EXPO,
   CAR_KNOB_COUNT
 };
 extern const char * const carKnobNames[CAR_KNOB_COUNT];

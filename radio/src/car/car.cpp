@@ -224,7 +224,7 @@ static bool knobPrimed = false;
 
 const char * const carKnobNames[CAR_KNOB_COUNT] = {
   "---", "Fwd rate", "Brake rate", "Punch", "Neut brk", "Gyro gain",
-  "4WS rate", "ESC rate", "ABS release", "TC cut",
+  "4WS rate", "ESC rate", "ABS release", "TC cut", "ST D/R", "ST expo",
 };
 const char * const carBigTimerNames[3] = {"Timer 1", "Lap", "Run"};
 
@@ -273,6 +273,8 @@ static int16_t * knobTarget(CarSettings & e, int16_t fn, int & mn, int & mx)
     case CAR_KNOB_ESC_RATE: return &e.escRate;
     case CAR_KNOB_ABS_RELEASE: return &e.absRelease;
     case CAR_KNOB_TC_CUT: return &e.tcCut;
+    case CAR_KNOB_ST_DR: return &e.stDr;
+    case CAR_KNOB_ST_EXPO: mn = -100; return &e.stExpo;
     default: return nullptr;
   }
 }
@@ -350,9 +352,12 @@ int32_t carShapeThrottleStatic(const CarSettings & c, int32_t x)
   return neutralOut(c, x, idle);
 }
 
+// steering movement (no trims): expo, then dual rate. End points are the
+// channel's output limits (Car Setup > Servos), applied after the car layer.
 int32_t carShapeSteeringStatic(const CarSettings & c, int32_t x)
 {
-  return x > 0 ? pct(x, c.stRight) : pct(x, c.stLeft);
+  if (c.stExpo) x = expo(x, c.stExpo);
+  return pct(x, c.stDr);
 }
 
 static int32_t pulse(uint32_t now, uint32_t startMs, int16_t rateHz, int16_t duty)
@@ -374,7 +379,7 @@ static int32_t speedStepQ(int32_t span, uint32_t dt, int16_t t10)
 static int32_t carSteering(const CarSettings & c, int32_t wheel, int32_t x, uint32_t dt, int32_t & base)
 {
   if (abs(wheel) <= NEUTRAL_BAND) stNeutral = x;   // wheel at rest: trims
-  const int32_t target = x - stNeutral;
+  const int32_t target = carShapeSteeringStatic(c, x - stNeutral);
   const int32_t targetQ = target * 256;
 
   if (c.stTurnSpd == 0 && c.stRetSpd == 0) {
@@ -392,7 +397,7 @@ static int32_t carSteering(const CarSettings & c, int32_t wheel, int32_t x, uint
       else stPosQ = max<int32_t>(targetQ, stPosQ - step);
     }
   }
-  base = carShapeSteeringStatic(c, stPosQ / 256);
+  base = stPosQ / 256;
   return stNeutral + base;
 }
 
@@ -591,6 +596,18 @@ void carApplyFunctionsAt(int32_t * q, uint8_t count, uint32_t now, int32_t wheel
   if (thOk && carChannelOwned(c, &c.bmixCh) && c.bmixCh <= count) {
     q[c.bmixCh - 1] = (thrBase < 0 ? pct(thrBase, c.bmixRate) : 0) * 256;
   }
+
+  // servo test (Car Setup > Servos): a slow sweep, end to end in 2 s, while
+  // the screen is open; output limits, sub-trim and reverse still apply
+  if (servoTestCh && (int32_t)(servoTestUntil - now) > 0 && servoTestCh <= count &&
+      carServoTestAllowed(servoTestCh)) {
+    uint32_t phase = now % 4000;
+    int32_t v = phase < 2000 ? -RESX + (int32_t)(2 * RESX * phase / 2000)
+                             : RESX - (int32_t)(2 * RESX * (phase - 2000) / 2000);
+    q[servoTestCh - 1] = v * 256;
+  } else {
+    servoTestCh = 0;
+  }
 }
 
 void carApplyFunctions(int32_t * q, uint8_t count)
@@ -651,7 +668,38 @@ bool carTrackKey(uint8_t trimIdx, bool up, bool first)
   {
     const int16_t * target = nullptr;
     switch (fn) {
+      case CAR_KEY_ST_DR: target = &c.stDr; break;
+      case CAR_KEY_ST_EXPO: target = &c.stExpo; break;
       case CAR_KEY_TH_FWD: target = &c.thFwdRate; break;
+      case CAR_KEY_TH_BRAKE: target = &c.thBrkRate; break;
+      case CAR_KEY_PUNCH: target = &c.thPunch; break;
+      case CAR_KEY_NEUT_BRAKE: target = &c.thNeutBrk; break;
+      case CAR_KEY_GYRO: target = swOn(c.gyroSw) ? &c.gyroGain2 : &c.gyroGain1; break;
+      default: break;
+    }
+    int8_t knob = target ? carKnobFor(target) : -1;
+    if (knob >= 0) {
+      if (first) {
+        char buf[16];
+        snprintf(buf, sizeof(buf), "KNOB S%d", knob + 1);
+        showPopup(name, buf);
+      }
+      return true;
+    }
+  }
+
+  switch (fn) {
+    case CAR_KEY_ST_DR:
+      c.stDr = stepSetting(c.stDr, up, 0, 100);
+      showPopupNum(name, c.stDr, "%");
+      break;
+
+    case CAR_KEY_ST_EXPO:
+      c.stExpo = stepSetting(c.stExpo, up, -100, 100);
+      showPopupNum(name, c.stExpo, "%");
+      break;
+
+    case CAR_KEY_TH_FWD: target = &c.thFwdRate; break;
       case CAR_KEY_TH_BRAKE: target = &c.thBrkRate; break;
       case CAR_KEY_PUNCH: target = &c.thPunch; break;
       case CAR_KEY_NEUT_BRAKE: target = &c.thNeutBrk; break;
@@ -782,6 +830,72 @@ bool carTrackKey(uint8_t trimIdx, bool up, bool first)
 bool carRacingMode()
 {
   return swOn(carSettings.raceSw);
+}
+
+const CarSettings & carDefaults()
+{
+  static CarSettings d;
+  static bool done = false;
+  if (!done) {
+#define CAR_DEFVAL(f, k, mn, mx, dv) d.f = dv;
+    CAR_SETTINGS(CAR_DEFVAL)
+#undef CAR_DEFVAL
+    done = true;
+  }
+  return d;
+}
+
+// ---- racing mode locks
+
+bool carTrimLocked(uint8_t trimIdx)
+{
+  return trimIdx < 5 && (carSettings.raceLockT & (1 << trimIdx)) && carRacingMode();
+}
+
+void carTrimLockedFeedback(uint8_t trimIdx)
+{
+  char buf[16];
+  snprintf(buf, sizeof(buf), "T%d LOCKED", trimIdx + 1);
+  showPopup("RACING MODE", buf);
+}
+
+static int16_t frozenKnob[4];
+static uint8_t frozenMask = 0;
+
+void carFreezeKnobs(int16_t * pots, uint8_t count)
+{
+  const bool racing = carRacingMode();
+  for (uint8_t i = 0; i < 4 && i < count; i++) {
+    bool lock = racing && (carSettings.raceLockS & (1 << i));
+    if (!lock) {
+      frozenMask &= ~(1 << i);
+      continue;
+    }
+    if (!(frozenMask & (1 << i))) {
+      frozenKnob[i] = pots[i];   // racing mode came on: keep this position
+      frozenMask |= (1 << i);
+    }
+    pots[i] = frozenKnob[i];
+  }
+}
+
+// ---- servo test
+
+static int16_t servoTestCh = 0;
+static uint32_t servoTestUntil = 0;
+
+bool carServoTestAllowed(int16_t ch)
+{
+  const CarSettings & c = carSettings;
+  // never on a motor: throttle, front ESC
+  return carChannelValid(ch) && ch != c.thCh && ch != c.escCh;
+}
+
+void carServoTest(int16_t ch)
+{
+  if (!carServoTestAllowed(ch)) return;
+  servoTestCh = ch;
+  servoTestUntil = time_get_ms() + 200;
 }
 
 // ================================================================ laps
