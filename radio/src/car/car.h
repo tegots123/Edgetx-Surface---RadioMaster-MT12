@@ -87,11 +87,11 @@
   X(bmixCh,     "bmc", 0, 16, 0)                \
   X(bmixRate,   "bmr", -100, 100, 100)          \
   /* track keys: function for trims T1..T5 (0 = normal trim) */ \
-  X(key1,       "k1", 0, 12, 0)                 \
-  X(key2,       "k2", 0, 12, 0)                 \
-  X(key3,       "k3", 0, 12, 0)                 \
-  X(key4,       "k4", 0, 12, 0)                 \
-  X(key5,       "k5", 0, 12, 0)                 \
+  X(key1,       "k1", 0, 13, 0)                 \
+  X(key2,       "k2", 0, 13, 0)                 \
+  X(key3,       "k3", 0, 13, 0)                 \
+  X(key4,       "k4", 0, 13, 0)                 \
+  X(key5,       "k5", 0, 13, 0)                 \
   /* knobs S1..S4: function, value at knob min and max */ \
   X(kn1Fn,      "n1f", 0, 9, 0)                 \
   X(kn1Min,     "n1a", -100, 100, 0)            \
@@ -106,7 +106,16 @@
   X(kn4Min,     "n4a", -100, 100, 0)            \
   X(kn4Max,     "n4b", -100, 100, 100)          \
   /* laps, racing mode, alarms */               \
-  X(bigTimer,   "btm", 0, 2, 0)                 \
+  X(bigTimer,   "btm", 0, 3, 0)                 \
+  /* lap key / switch (laps without EasyLap), shortest lap (0.1 s) */ \
+  X(lapSw,      "lsw", -512, 512, 0)            \
+  X(lapMin,     "lmn", 10, 600, 30)             \
+  /* race timer: length (15 s units, 0 = off), start (0 throttle, 1 run */ \
+  /* start / first lap, 2 switch), its switch, racing mode while running */ \
+  X(raceLen,    "rln", 0, 240, 0)               \
+  X(raceStart,  "rst", 0, 2, 0)                 \
+  X(raceStartSw,"rss", -512, 512, 0)            \
+  X(raceAuto,   "ral", 0, 1, 0)                 \
   X(lapTarget,  "lpt", 0, 9999, 0)              \
   X(lapVoice,   "lpv", 0, 1, 1)                 \
   X(lapBeep,    "lpb", 0, 1, 1)                 \
@@ -210,6 +219,7 @@ enum CarKeyFunction {
   CAR_KEY_4WS_MODE,
   CAR_KEY_ESC_MODE,
   CAR_KEY_LAP_TARGET,
+  CAR_KEY_LAP,          // a lap (laps without EasyLap)
   CAR_KEY_COUNT
 };
 extern const char * const carKeyNames[CAR_KEY_COUNT];
@@ -232,7 +242,7 @@ enum CarKnobFunction {
   CAR_KNOB_COUNT
 };
 extern const char * const carKnobNames[CAR_KNOB_COUNT];
-extern const char * const carBigTimerNames[3];
+extern const char * const carBigTimerNames[4];
 
 // launch control state, for the main screen
 enum CarLaunchState { CAR_LAUNCH_OFF, CAR_LAUNCH_READY, CAR_LAUNCH_ACTIVE };
@@ -314,6 +324,66 @@ void carLapText(uint8_t module, const char * text);
 void carLapsClear();
 // laps, pending lap events and the "first text" state (model load, tests)
 void carLapsReset();
+// a lap from the lap key or lap switch: the first press starts the run,
+// then each press is a lap (presses closer than the shortest lap are ignored)
+void carManualLap();
+
+// ---- race timer (Car Setup > Laps & race)
+struct CarRaceState {
+  bool running;        // counting down
+  bool timeUp;         // time is over: the next lap finishes the race
+  bool finished;       // done; Reset race (Laps menu) arms it again
+  uint32_t startMs;
+  uint32_t endMs;
+};
+extern CarRaceState carRace;
+void carRaceReset();
+void carRaceStart();
+// lap switch, race timer calls and run statistics: carPeriodic runs it
+void carTimingTick();
+int32_t carRaceRemainingMs();   // < 0 = over time
+
+// ---- run statistics: from the start of a run (start message, first lap
+// key press, race start) to its end (race finished, new run, Clear run)
+struct CarRunStats {
+  bool active;
+  uint32_t startMs;
+  uint32_t endMs;      // 0 while running
+  int32_t minCv;       // lowest car battery, 0.01 V (-1 = none)
+  int32_t maxTemp10;   // highest temperature sensor, 0.1 degC (INT32_MIN = none)
+  int32_t topSpeed10;  // highest speed, 0.1 km/h (-1 = none)
+};
+extern CarRunStats carRun;
+
+// what the run summary shows: the run going on now, else the last one
+struct CarRunSummary {
+  bool valid;
+  uint16_t total, received, missed;
+  uint32_t bestMs;
+  uint16_t bestLap;
+  uint32_t avgMs;
+  uint32_t durationMs;
+  int32_t minCv, maxTemp10, topSpeed10;   // as in CarRunStats
+};
+void carRunSummaryGet(CarRunSummary & s);
+// a race finished: the main screen shows the run summary
+extern bool carRunSummaryPending;
+// Laps page > Clear run: the run ends (logged), laps cleared, race reset
+void carRunClear();
+
+// the clock of laps, race timer and run statistics (time_get_ms; tests can
+// set carTestClockMs)
+uint32_t carClockMs();
+#if defined(SIMU)
+extern uint32_t carTestClockMs;
+#endif
+
+// current setup of the Chassis Setup sheet /CARSETUP/<model name>.yml
+// ("" = no sheet). Reads the file again when it changes (UI task).
+const char * carSetupName();
+#if defined(SIMU)
+const char * carSetupNameFromText(const char * text);   // tests
+#endif
 bool carLapsMuted();
 void carLapsToggleMute();
 

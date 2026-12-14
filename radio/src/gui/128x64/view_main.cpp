@@ -37,6 +37,9 @@ static const char CAR_MENU_UNMUTE[] = "Unmute lap voice";
 static const char CAR_MENU_ALL_LAPS[] = "All laps";
 static const char CAR_MENU_CLEAR[] = "Clear run";
 static const char CAR_MENU_TARGET[] = "Set target = best";
+static const char CAR_MENU_SUMMARY[] = "Run summary";
+static const char CAR_MENU_RACE_START[] = "Start race";
+static const char CAR_MENU_RACE_RESET[] = "Reset race";
 
 static void onCarLapsMenu(const char * result)
 {
@@ -45,9 +48,15 @@ static void onCarLapsMenu(const char * result)
   } else if (result == CAR_MENU_ALL_LAPS) {
     pushMenu(menuCarAllLaps);
   } else if (result == CAR_MENU_CLEAR) {
-    carLapsClear();
+    carRunClear();
   } else if (result == CAR_MENU_TARGET) {
     carSetTargetFromBest();
+  } else if (result == CAR_MENU_SUMMARY) {
+    pushMenu(menuCarRunSummary);
+  } else if (result == CAR_MENU_RACE_START) {
+    carRaceStart();
+  } else if (result == CAR_MENU_RACE_RESET) {
+    carRaceReset();
   }
 }
 #endif
@@ -418,9 +427,20 @@ void menuMainView(event_t event)
     POPUP_MENU_ADD_ITEM(carLapsMuted() ? CAR_MENU_UNMUTE : CAR_MENU_MUTE);
     POPUP_MENU_ADD_ITEM(CAR_MENU_ALL_LAPS);
     if (carLaps.bestMs) POPUP_MENU_ADD_ITEM(CAR_MENU_TARGET);
+    POPUP_MENU_ADD_ITEM(CAR_MENU_SUMMARY);
+    if (carSettings.raceLen) {
+      bool started = carRace.running || carRace.timeUp || carRace.finished;
+      POPUP_MENU_ADD_ITEM(started ? CAR_MENU_RACE_RESET : CAR_MENU_RACE_START);
+    }
     POPUP_MENU_ADD_ITEM(CAR_MENU_CLEAR);
     POPUP_MENU_START(onCarLapsMenu);
     event = 0;
+  }
+  if (carRunSummaryPending) {
+    // a race just finished: its summary
+    carRunSummaryPending = false;
+    pushMenu(menuCarRunSummary);
+    return;
   }
 #endif
 

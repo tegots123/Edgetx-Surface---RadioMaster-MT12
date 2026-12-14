@@ -43,27 +43,45 @@ enum CarFieldKind { CF_NUM, CF_CH, CF_SW, CF_ONOFF, CF_CHOICE, CF_SENSOR, CF_BIT
 
 static const QStringList keyNames = {
   "Trim", "ST D/R", "ST expo", "TH fwd", "Brake", "Punch", "Neut brk",
-  "ABS", "Traction", "Gyro", "4WS mode", "ESC mode", "Lap tgt"};
+  "ABS", "Traction", "Gyro", "4WS mode", "ESC mode", "Lap tgt", "Lap"};
 static const QStringList knobNames = {
   "---", "Fwd rate", "Brake rate", "Punch", "Neut brk", "Gyro gain",
   "4WS rate", "ESC rate", "ABS release", "TC cut", "ST D/R", "ST expo"};
 static const QStringList ws4Names = {"Front", "Counter", "Crab", "Rear"};
 static const QStringList escNames = {"4WD", "Front", "Rear"};
 static const QStringList tcNames = {"Pulse", "Ramp"};
-static const QStringList timerNames = {"Timer 1", "Lap", "Run"};
+static const QStringList timerNames = {"Timer 1", "Lap", "Run", "Race"};
+static const QStringList feedbackNames = {"Off", "Beeps", "Voice"};
+static const QStringList raceStartNames = {"Throttle", "Start line", "Switch"};
+// race length: 15 s steps, OFF then 0:15 .. 60:00
+static const QStringList & raceLenNames()
+{
+  static QStringList names;
+  if (names.isEmpty()) {
+    names << "OFF";
+    for (int i = 1; i <= 240; i++)
+      names << QString("%1:%2").arg(i * 15 / 60).arg(i * 15 % 60, 2, 10, QChar('0'));
+  }
+  return names;
+}
+// quick adjust items: "---" (the car type's list) then the radio's items
+static const QStringList quickNames = {
+  "---", "ST D/R", "ST expo", "Fwd rate", "Brake rate", "Fwd expo", "Brake expo", "Punch",
+  "Neutral brk", "ABS", "ABS release", "Traction", "TC cut", "TC rise", "Gyro gain 1",
+  "Gyro gain 2", "4WS mode", "ESC mode", "Lap target", "Turn speed", "Launch thr"};
 static const QStringList carTypeNames = {"Race", "Bash", "Crawler", "Drift"};
 static const QStringList cellNames = {"Auto", "1S", "2S", "3S", "4S", "5S", "6S", "7S", "8S"};
 
 enum CarSection {
   S_SERVOS, S_STEERING, S_THROTTLE, S_ENGINE, S_LAUNCH, S_ABS, S_TRACTION, S_4WS,
-  S_ESC, S_GYRO, S_BMIX, S_KEYS, S_KNOBS, S_LAPS, S_RACING, S_SAFETY, S_CHANNELS,
-  S_COUNT
+  S_ESC, S_GYRO, S_BMIX, S_KEYS, S_KNOBS, S_LAPS, S_RACE, S_RACING, S_QUICK, S_SAFETY,
+  S_CHANNELS, S_COUNT
 };
 
 static const char * const sectionNames[S_COUNT] = {
   "Servos", "Steering", "Throttle", "Neutral / engine", "Launch", "ABS", "Traction",
   "4WS", "Dual ESC", "Gyro", "Brake mix", "Track keys", "Knobs",
-  "Laps & race", "Racing mode", "Safety", "Channels"};
+  "Laps", "Race timer", "Racing mode", "Quick adjust", "Safety", "Channels"};
 
 static const char * const sectionHelp[S_COUNT] = {
   "Reverse, sub-trim (centre) and end points of each output channel are the "
@@ -86,12 +104,23 @@ static const char * const sectionHelp[S_COUNT] = {
   "Gyro gain on its own channel, two gains chosen by a switch.",
   "Brake side of the trigger on a second channel (separate brake servo).",
   "What each trim switch adjusts while driving. The new value pops up on the "
-  "main screen.",
+  "main screen. Feedback: Beeps gives a beep per step and on/off tones; Voice also "
+  "speaks the value once the key is still. Lap: each press is a lap (laps without "
+  "EasyLap).",
   "Pots S1..S4 can set a car function live, between the Min and Max values.",
-  "EasyLap lap timing and the big timer on the Drive page.",
+  "Laps come from EasyLap telemetry. Without EasyLap, a lap switch (or a trim set to "
+  "Lap in Track keys) marks each lap: the first press starts the run, presses closer "
+  "than the shortest lap are ignored. The big timer on the Drive page shows Timer 1, "
+  "the current lap, the whole run or the race time left.",
+  "A count-down for heats and finals: it starts on the first throttle, at the start "
+  "line (EasyLap start or the first lap press) or by a switch, and calls each minute, "
+  "30 s and the last 10 s. At time up you finish the lap you are on; then the radio "
+  "shows the run summary. Racing mode: menus lock while the race runs.",
   "While the racing switch is on, the radio's menus and pages are locked. Choose which "
   "trims and knobs are locked too: a locked knob keeps the value it had when racing "
   "mode came on. Leave free the ones you adjust while driving.",
+  "ENTER on the radio's Drive page opens a short list of settings to change at the "
+  "track. Pick up to six items; with none picked the list follows the car type.",
   "The throttle warning is always on. Battery sensor: the telemetry sensor that reads the car "
   "battery (RxBt unless you pick another). Some receivers report their own supply on RxBt "
   "instead of the pack: a steady 6 V or 7.4 V is the receiver, not the battery. Cells Auto "
@@ -183,6 +212,7 @@ static const QList<CarPanel::Field> & fields()
     CH(S_BMIX, "Brake channel", "bmc", 0, 0),
     NUM(S_BMIX, "Rate", "bmr", -100, 100, 100, 0, "%", nullptr),
 
+    CHOICE(S_KEYS, "Feedback", "kvo", 1, feedbackNames),
     CHOICE(S_KEYS, "T1", "k1", 0, keyNames),
     CHOICE(S_KEYS, "T2", "k2", 0, keyNames),
     CHOICE(S_KEYS, "T3", "k3", 0, keyNames),
@@ -206,6 +236,12 @@ static const QList<CarPanel::Field> & fields()
     CHOICE(S_LAPS, "Big timer", "btm", 0, timerNames),
     ONOFF(S_LAPS, "Lap voice", "lpv", 1),
     ONOFF(S_LAPS, "Lap beeps", "lpb", 1),
+    SW(S_LAPS, "Lap switch", "lsw"),
+    NUM(S_LAPS, "Shortest lap", "lmn", 10, 600, 30, 1, " s", nullptr),
+    CHOICE(S_RACE, "Length", "rln", 0, raceLenNames()),
+    CHOICE(S_RACE, "Starts on", "rst", 0, raceStartNames),
+    SW(S_RACE, "Start switch", "rss"),
+    ONOFF(S_RACE, "Racing mode while the race runs", "ral", 0),
     SW(S_RACING, "Racing mode switch", "rcs"),
     BIT(S_RACING, "Lock trim T1", "rlt", 0),
     BIT(S_RACING, "Lock trim T2", "rlt", 1),
@@ -216,6 +252,12 @@ static const QList<CarPanel::Field> & fields()
     BIT(S_RACING, "Lock knob S2", "rls", 1),
     BIT(S_RACING, "Lock knob S3", "rls", 2),
     BIT(S_RACING, "Lock knob S4", "rls", 3),
+    CHOICE(S_QUICK, "Item 1", "q1", 0, quickNames),
+    CHOICE(S_QUICK, "Item 2", "q2", 0, quickNames),
+    CHOICE(S_QUICK, "Item 3", "q3", 0, quickNames),
+    CHOICE(S_QUICK, "Item 4", "q4", 0, quickNames),
+    CHOICE(S_QUICK, "Item 5", "q5", 0, quickNames),
+    CHOICE(S_QUICK, "Item 6", "q6", 0, quickNames),
 
     SENSOR(S_SAFETY, "Battery sensor", "vbs", "RxBt (default)"),
     CHOICE(S_SAFETY, "Cells", "vcn", 0, cellNames),

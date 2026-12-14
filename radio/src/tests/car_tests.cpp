@@ -19,8 +19,11 @@
 #include "crc.h"
 #include "simulcd.h"
 #include "stb/stb_image_write.h"
+#include "location.h"
 
 #include <stdlib.h>
+#include <filesystem>
+#include <fstream>
 #include <string>
 #include <vector>
 
@@ -819,8 +822,247 @@ extern int carSetupItemCount();
 extern const char * carSetupItemLabel(int k);
 extern void carSetupRunItem(int k, event_t event);
 extern void carSetupDrawHelp(int k);
+extern void carSetupRunServo(int ch, event_t event);
 
 // editing on a setup screen with the real key handling
+// ---- laps without EasyLap, race timer, run summary, setup name
+
+class CarTimingTest : public CarTest
+{
+ protected:
+  void TearDown() override
+  {
+    carTestClockMs = 0;
+    carLapsReset();
+    CarTest::TearDown();
+  }
+};
+
+TEST_F(CarTimingTest, ManualLapsFromTheLapKey)
+{
+  carSettings.lapMin = 30;                    // 3.0 s
+  carTestClockMs = 1000;
+  carManualLap();                             // first press: the run starts
+  EXPECT_EQ(carLaps.lastCrossMs, 1000u);
+  EXPECT_EQ(carLaps.total, 0);
+  EXPECT_TRUE(carRun.active);
+  carTestClockMs = 2000;
+  carManualLap();                             // too soon: ignored
+  EXPECT_EQ(carLaps.total, 0);
+  carTestClockMs = 16000;
+  carManualLap();
+  carTestClockMs = 30500;
+  carManualLap();
+  EXPECT_EQ(carLaps.total, 2);
+  EXPECT_EQ(carLaps.received, 2);
+  EXPECT_EQ(carLaps.laps[0].ms, 15000u);
+  EXPECT_EQ(carLaps.bestMs, 14500u);
+  EXPECT_EQ(carLaps.bestLap, 2);
+}
+
+TEST_F(CarTimingTest, LapKeyWorksInRacingMode)
+{
+  carSettings.key3 = CAR_KEY_LAP;
+  carSettings.raceLockT = 0x1f;               // every trim locked
+  carSettings.raceSw = SWSRC_ON;
+  EXPECT_FALSE(carTrimLocked(2));             // but not the lap key
+  EXPECT_TRUE(carTrimLocked(1));
+  carTestClockMs = 5000;
+  EXPECT_TRUE(carTrackKey(2, true, true));
+  EXPECT_EQ(carLaps.lastCrossMs, 5000u);      // the run started
+}
+
+TEST_F(CarTimingTest, LapSwitchCountsEachTimeItComesOn)
+{
+  carSettings.lapMin = 10;
+  carSettings.lapSw = SWSRC_ON;               // on when the model loads: no lap
+  carTestClockMs = 1000;
+  carTimingTick();
+  EXPECT_EQ(carLaps.lastCrossMs, 0u);
+  carSettings.lapSw = SWSRC_NONE;             // off...
+  carTimingTick();
+  carSettings.lapSw = SWSRC_ON;               // ...on: the run starts
+  carTestClockMs = 2000;
+  carTimingTick();
+  EXPECT_EQ(carLaps.lastCrossMs, 2000u);
+  carTestClockMs = 3000;
+  carTimingTick();                            // still on: nothing
+  carSettings.lapSw = SWSRC_NONE;
+  carTimingTick();
+  carSettings.lapSw = SWSRC_ON;
+  carTestClockMs = 21000;
+  carTimingTick();
+  EXPECT_EQ(carLaps.total, 1);
+  EXPECT_EQ(carLaps.bestMs, 19000u);
+}
+
+TEST_F(CarTimingTest, RaceTimerFinishesOnTheLapAfterTimeUp)
+{
+  carSettings.raceLen = 4;                    // 1:00
+  carSettings.raceStart = 1;                  // at the start line
+  carSettings.raceAuto = 1;
+  carSettings.lapMin = 10;
+  EXPECT_EQ(carRaceRemainingMs(), 60000);     // not started: the full length
+  carTestClockMs = 1000;
+  carManualLap();                             // start line: run and race start
+  EXPECT_TRUE(carRace.running);
+  EXPECT_TRUE(carRacingMode());               // racing mode while it runs
+  carTestClockMs = 21000;
+  carManualLap();
+  carTestClockMs = 31000;
+  EXPECT_EQ(carRaceRemainingMs(), 30000);
+  carTestClockMs = 41000;
+  carManualLap();
+  carTestClockMs = 61500;
+  carTimingTick();
+  EXPECT_TRUE(carRace.timeUp);
+  EXPECT_FALSE(carRace.finished);             // the lap being driven ends it
+  carTestClockMs = 75000;
+  carManualLap();
+  EXPECT_TRUE(carRace.finished);
+  EXPECT_FALSE(carRacingMode());
+  EXPECT_TRUE(carRunSummaryPending);
+  CarRunSummary r;
+  carRunSummaryGet(r);
+  EXPECT_TRUE(r.valid);
+  EXPECT_EQ(r.total, 3);
+  EXPECT_EQ(r.bestMs, 20000u);
+  EXPECT_EQ(r.avgMs, (20000u + 20000u + 34000u) / 3);
+  EXPECT_EQ(r.durationMs, 74000u);
+  // the next start line press arms a new race
+  carTestClockMs = 90000;
+  carManualLap();
+  EXPECT_TRUE(carRace.running);
+  EXPECT_FALSE(carRace.finished);
+}
+
+TEST_F(CarTimingTest, RaceTimerStartsOnTheSwitch)
+{
+  carSettings.raceLen = 8;
+  carSettings.raceStart = 2;
+  carSettings.raceStartSw = SWSRC_ON;         // on at load: no start
+  carTestClockMs = 1000;
+  carTimingTick();
+  EXPECT_FALSE(carRace.running);
+  carSettings.raceStartSw = SWSRC_NONE;
+  carTimingTick();
+  carSettings.raceStartSw = SWSRC_ON;
+  carTestClockMs = 5000;
+  carTimingTick();
+  EXPECT_TRUE(carRace.running);
+  EXPECT_EQ(carRace.endMs, 5000u + 120000u);
+  carTestClockMs = 125000;                    // time up without laps: race over
+  carTimingTick();
+  EXPECT_TRUE(carRace.finished);
+  EXPECT_TRUE(carRunSummaryPending);
+}
+
+TEST_F(CarTimingTest, ClearRunEndsTheRunAndResetsTheRace)
+{
+  carSettings.raceLen = 4;
+  carSettings.raceStart = 1;
+  carSettings.lapMin = 10;
+  carTestClockMs = 1000;
+  carManualLap();
+  carTestClockMs = 16000;
+  carManualLap();
+  carTestClockMs = 20000;
+  carRunClear();
+  EXPECT_FALSE(carRun.active);
+  EXPECT_FALSE(carRace.running);
+  EXPECT_EQ(carLaps.total, 0);
+  CarRunSummary r;
+  carRunSummaryGet(r);                        // the run that just ended
+  EXPECT_EQ(r.total, 1);
+  EXPECT_EQ(r.durationMs, 19000u);
+}
+
+TEST_F(CarTimingTest, EasyLapStartBeginsTheRace)
+{
+  carSettings.raceLen = 4;
+  carSettings.raceStart = 1;
+  carTestClockMs = 1000;
+  carLapText(EXTERNAL_MODULE, "EZ WAIT");     // first text: only primes
+  carLapText(EXTERNAL_MODULE, "L0 START");
+  EXPECT_TRUE(carRace.running);
+  EXPECT_EQ(carRace.startMs, 1000u);
+  carTestClockMs = 18000;
+  carLapText(EXTERNAL_MODULE, "L1 17.000");
+  EXPECT_EQ(carLaps.total, 1);
+  CarRunSummary r;
+  carRunSummaryGet(r);
+  EXPECT_EQ(r.durationMs, 17000u);
+}
+
+// a scratch SD card with the chassis sheet of "MRX ME"
+static std::filesystem::path carScratchSd(const char * setup)
+{
+  namespace fs = std::filesystem;
+  std::error_code ec;
+  fs::path dir = fs::temp_directory_path() / "car_sd_test";
+  fs::remove_all(dir, ec);
+  fs::create_directories(dir / "CARSETUP", ec);
+  std::ofstream f(dir / "CARSETUP" / "MRX ME.yml");
+  f << "setups:\n  - name: Base\n    current: false\n  - name: " << setup
+    << "\n    current: true\n";
+  f.close();
+  simuFatfsSetPaths(dir.string().c_str(), nullptr);
+  return dir;
+}
+
+TEST_F(CarTimingTest, LapLogHasTheSetupAndRunsAreLogged)
+{
+  auto dir = carScratchSd("Wet track");
+  strcpy(g_model.header.name, "MRX ME");
+  carLapsReset();                             // model load: the sheet is read again
+  EXPECT_STREQ(carSetupName(), "Wet track");
+
+  carSettings.lapMin = 10;
+  carTestClockMs = 1000;
+  carManualLap();
+  carTestClockMs = 18000;
+  carManualLap();
+  carPeriodic();                              // logs the lap
+  carRunClear();
+  carPeriodic();                              // logs the run
+
+  std::string line;
+  std::ifstream laps(dir / "LOGS" / "ezlap.csv");
+  std::getline(laps, line);
+  EXPECT_NE(line.find(",MRX ME,1,17000,,Wet track"), std::string::npos) << line;
+  std::ifstream runs(dir / "LOGS" / "carruns.csv");
+  std::getline(runs, line);
+  EXPECT_NE(line.find(",MRX ME,Wet track,1,17000,17000,17,,,"), std::string::npos) << line;
+
+  simuFatfsSetPaths(TESTS_PATH, nullptr);
+  std::error_code ec;
+  std::filesystem::remove_all(dir, ec);
+  carLapsReset();
+}
+
+TEST_F(CarTimingTest, ChassisSetupNameFromTheSheet)
+{
+  const char * sheet =
+      "# edgetx-car chassis setup sheet - MRX ME\n"
+      "params:\n"
+      "  - {name: Spring, side: F+R, type: list, options: [\"Soft\", \"Hard\"]}\n"
+      "\n"
+      "setups:\n"
+      "  - name: Base\n"
+      "    current: false\n"
+      "    values:\n"
+      "      Spring: Soft\n"
+      "  - name: Wet track\n"
+      "    current: true\n"
+      "    date: 2026-12-14\n"
+      "\n"
+      "history: []\n";
+  EXPECT_STREQ(carSetupNameFromText(sheet), "Wet track");
+  EXPECT_STREQ(carSetupNameFromText("setups:\n  - name: \"Dry\"\n    current: true"), "Dry");
+  EXPECT_STREQ(carSetupNameFromText("setups:\n  - name: A\n    current: false\n"), "");
+  EXPECT_STREQ(carSetupNameFromText("history:\n  - name: A\n    current: true\n"), "");
+}
+
 TEST_F(CarTest, SetupScreenEditing)
 {
 #if defined(ROTARY_ENCODER_NAVIGATION)
@@ -995,6 +1237,163 @@ TEST_F(CarTest, Screenshots)
   s_editMode = 0;
   carSettings.kn1Fn = 0;
   carSettings.key2 = 0;
+
+  // servo screen of the steering channel, with a sub-trim and an end point set
+  {
+    LimitData * ld = limitAddress(0);
+    ld->offset = makeLimitNumVal(25);
+    ld->min = makeLimitNumVal(1000 - 850);   // left end 85 %
+    lcdClear();
+    menuVerticalPosition = 0;
+    menuVerticalOffset = 0;
+    s_editMode = 0;
+    carSetupRunServo(1, EVT_ENTRY);
+    lcdClear();
+    carSetupRunServo(1, 0);
+    shot(dir, "servo_ch1");
+    memset(ld, 0, sizeof(LimitData));
+  }
+
+  // quick adjust (Drive page ENTER), for each car type's default list
+  for (uint8_t type = 0; type < CAR_TYPE_COUNT; type++) {
+    g_model.carType = type;
+    lcdClear();
+    menuVerticalPosition = 0;
+    menuVerticalOffset = 0;
+    s_editMode = 0;
+    menuCarQuick(EVT_ENTRY);
+    lcdClear();
+    menuCarQuick(0);
+    shot(dir, std::string("quick_") + carTypeNames[type]);
+  }
+  g_model.carType = 0;
+
+  // setup wizard pages (ENTER moves on; the last page is not left)
+  lcdClear();
+  menuCarWizard(EVT_ENTRY);
+  shot(dir, "wizard_1");
+  for (int step = 2; step <= 9; step++) {
+    lcdClear();
+    menuCarWizard(EVT_KEY_BREAK(KEY_ENTER));   // goes to the next page
+    lcdClear();
+    menuCarWizard(0);
+    shot(dir, "wizard_" + std::to_string(step));
+  }
+
+  // race timer: setup screen, Drive pages while it runs and after time up,
+  // the run summary, and laps from the lap key (chassis sheet on the SD card)
+  {
+    auto sd = carScratchSd("Wet track");
+    carSettings.raceLen = 20;                 // 5:00
+    carSettings.raceStart = 1;
+    carSettings.bigTimer = 3;                 // big timer shows the race
+    carSettings.key5 = CAR_KEY_LAP;
+    carSettings.thLaunch = 0;                 // launch tag off: the race tags show
+    carSettings.thLaunchSw = SWSRC_NONE;
+    carPopupHide();
+    for (int k = 1; k < carSetupItemCount(); k++) {
+      if (strcmp(carSetupItemLabel(k), "Race timer")) continue;
+      lcdClear();
+      menuVerticalPosition = 0;
+      menuVerticalOffset = 0;
+      s_editMode = 0;
+      carSetupRunItem(k, 0);
+      shot(dir, "setup_race_timer_on");
+    }
+    for (int k = 1; k < carSetupItemCount(); k++) {
+      if (strcmp(carSetupItemLabel(k), "Laps")) continue;
+      lcdClear();
+      menuVerticalPosition = 0;
+      menuVerticalOffset = 0;
+      carSetupRunItem(k, 0);
+      shot(dir, "setup_laps_manual");
+    }
+
+    carLapsReset();
+    carResetState();
+    run(6000, 0, 0);
+    carSettings.lapMin = 100;
+    lcdClear();
+    drawCarMainView(CAR_VIEW_LAPS);
+    shot(dir, "main_Race_1_lapkey");          // no laps yet, lap key set
+    lcdClear();
+    drawCarMainView(CAR_VIEW_DRIVE);
+    shot(dir, "main_Race_ready");             // race armed: READY
+
+    // a 5 minute heat of ~17 s laps
+    const uint32_t start = 100000, end = start + 300000;
+    carTestClockMs = start;
+    carManualLap();                           // start line: run and race
+    const uint32_t lapsMs[] = {17412, 17069, 16988, 17230, 17105, 16950, 17320, 17001, 16890};
+    uint32_t t = start;
+    for (int i = 0; t + 17500 < end; i++) {
+      t += lapsMs[i % DIM(lapsMs)];
+      carTestClockMs = t;
+      carManualLap();
+      if (t > start + 120000 && t < start + 140000) {
+        carPopupHide();
+        carTestClockMs = t + 6300;
+        lcdClear();
+        drawCarMainView(CAR_VIEW_DRIVE);
+        shot(dir, "main_Race_race");
+        g_model.carType = CAR_TYPE_BASH;
+        lcdClear();
+        drawCarMainView(CAR_VIEW_DRIVE);
+        shot(dir, "main_Bash_race");
+        g_model.carType = 0;
+      }
+    }
+    carRun.minCv = 742;                       // as telemetry would give
+    carRun.maxTemp10 = 685;
+    carRun.topSpeed10 = 523;
+
+    carTestClockMs = end + 1500;              // time up during a lap
+    carTimingTick();
+    lcdClear();
+    drawCarMainView(CAR_VIEW_DRIVE);
+    shot(dir, "main_Race_timeup");            // with the TIME UP popup
+    carPopupHide();
+    lcdClear();
+    drawCarMainView(CAR_VIEW_DRIVE);
+    shot(dir, "main_Race_lastlap");
+    carTestClockMs = t + 17150;
+    carManualLap();                           // the last lap: race finished
+    carPopupHide();
+    lcdClear();
+    drawCarMainView(CAR_VIEW_DRIVE);
+    shot(dir, "main_Race_finish");
+    lcdClear();
+    menuCarRunSummary(0);
+    shot(dir, "run_summary");
+    lcdClear();
+    drawCarMainView(CAR_VIEW_LAPS);
+    shot(dir, "main_Race_1_after");
+
+    // a crawler course: laps over 100 s fit the list
+    carLapsReset();
+    carSettings.lapTarget = 15000;            // 150 s
+    carSettings.lapMin = 10;
+    carTestClockMs = 1000;
+    carManualLap();
+    for (uint32_t ms : {151234u, 139870u, 212480u, 98760u}) {
+      carTestClockMs += ms;
+      carManualLap();
+    }
+    carPopupHide();
+    lcdClear();
+    drawCarMainView(CAR_VIEW_LAPS);
+    shot(dir, "main_Race_1_long");
+    carSettings.lapTarget = 1700;
+
+    carTestClockMs = 0;
+    carLapsReset();
+    carSettings.raceLen = 0;
+    carSettings.bigTimer = 0;
+    carSettings.key5 = 0;
+    simuFatfsSetPaths(TESTS_PATH, nullptr);
+    std::error_code ec;
+    std::filesystem::remove_all(sd, ec);
+  }
 
   // traction in ramp mode (rows change)
   carSettings.tcOn = 1;

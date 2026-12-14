@@ -205,25 +205,44 @@ static void drawCarTrim(coord_t y, const char * label, uint8_t control)
   lcdDrawNumber(LCD_W - 2, y - 2, val, RIGHT | SMLSIZE);
 }
 
-// big timer: Timer 1, the lap running now, or the run since the first crossing
+// m:ss in big digits, tenths after it
+static void drawBigTime(coord_t x, coord_t y, uint32_t ms, LcdFlags flags)
+{
+  char buf[12];
+  snprintf(buf, sizeof(buf), "%u:%02u", (unsigned)(ms / 60000), (unsigned)(ms / 1000 % 60));
+  lcdDrawText(x, y, buf, DBLSIZE | flags);
+  snprintf(buf, sizeof(buf), ".%u", (unsigned)(ms / 100 % 10));
+  lcdDrawText(lcdNextPos, y + 7, buf, MIDSIZE | flags);
+}
+
+// big timer: Timer 1, the lap running now, the run since the first
+// crossing, or the race time left
 static void drawBigTimer(coord_t x, coord_t y)
 {
   switch (carSettings.bigTimer) {
+    case 3:  // race: counts down; at time up 0:00 blinks until the last lap
+      if (!carSettings.raceLen) {
+        lcdDrawText(x, y, "-:--", DBLSIZE);
+      } else if (carRace.finished) {
+        lcdDrawText(x, y, "0:00", DBLSIZE);
+      } else if (carRace.timeUp) {
+        lcdDrawText(x, y, "0:00", DBLSIZE | BLINK);
+      } else {
+        int32_t left = carRaceRemainingMs();
+        if (left < 0) left = 0;
+        drawBigTime(x, y, (uint32_t)left + 99, 0);   // rounded up to a tenth
+      }
+      break;
     case 1:  // lap
     case 2:  // run
       if (carLaps.lastCrossMs) {
-        uint32_t now = time_get_ms();
+        uint32_t now = carClockMs();
         uint32_t ms = now - carLaps.lastCrossMs;
         if (carSettings.bigTimer == 2) {
           // run: from "L0 START"; without it, the laps received so far
           ms = carLaps.runStartMs ? now - carLaps.runStartMs : ms + carLaps.sumMs;
         }
-        char buf[12];
-        // mm:ss up to 10 min, then mmm:ss
-        snprintf(buf, sizeof(buf), "%u:%02u", (unsigned)(ms / 60000), (unsigned)(ms / 1000 % 60));
-        lcdDrawText(x, y, buf, DBLSIZE);
-        snprintf(buf, sizeof(buf), ".%u", (unsigned)(ms / 100 % 10));
-        lcdDrawText(lcdNextPos, y + 7, buf, MIDSIZE);
+        drawBigTime(x, y, ms, 0);   // mm:ss up to 10 min, then mmm:ss
       } else {
         lcdDrawText(x, y, "-:--", DBLSIZE);
       }
@@ -249,6 +268,17 @@ static bool drawLaunchTag(coord_t x, coord_t y)
   }
 }
 
+// race timer state tag; returns true when drawn
+static bool drawRaceTag(coord_t x, coord_t y)
+{
+  if (!carSettings.raceLen) return false;
+  if (carRace.finished) lcdDrawText(x, y, "FINISH", SMLSIZE | INVERS);
+  else if (carRace.timeUp) lcdDrawText(x, y, "LAST LAP", SMLSIZE | INVERS | BLINK);
+  else if (!carRace.running) lcdDrawText(x, y, "READY", SMLSIZE | INVERS);
+  else return false;
+  return true;
+}
+
 static void drawLapLine(coord_t y, const char * label, const char * value)
 {
   lcdDrawText(73, y, label, SMLSIZE);
@@ -259,8 +289,9 @@ static void drawCarRacePage()
 {
   drawBigTimer(4, 12);
 
-  // under the timer: launch state first, else the drive mode name
-  if (drawLaunchTag(3, 30)) {
+  // under the timer: launch state first, then the race state, else the
+  // drive mode name
+  if (drawLaunchTag(3, 30) || drawRaceTag(3, 30)) {
   } else if (modelUsesDriveModes()) {
     const FlightModeData & fm = g_model.flightModeData[mixerCurrentFlightMode];
     if (fm.name[0]) {
@@ -347,15 +378,16 @@ static void drawCarVoltageBig(coord_t x, coord_t y)
 
 static void drawCarBashPage()
 {
-  // launch tag replaces the timer name while launch is armed
-  if (!drawLaunchTag(2, 12)) lcdDrawText(2, 12, carBigTimerNames[carSettings.bigTimer], SMLSIZE);
+  // launch tag (then the race state) replaces the timer name
+  if (!drawLaunchTag(2, 12) && !drawRaceTag(2, 12))
+    lcdDrawText(2, 12, carBigTimerNames[carSettings.bigTimer], SMLSIZE);
   drawBigTimer(4, 19);
   lcdDrawSolidVerticalLine(66, 11, 26);
   lcdDrawText(71, 12, "CAR", SMLSIZE);
   // cell count and volts per cell, blinking under the alarm level
   int32_t cell = carCellCentivolts();
   if (cell >= 0) {
-    char buf[16];
+    char buf[32];
     snprintf(buf, sizeof(buf), "%dS %d.%02d", carCellCount(), (int)(cell / 100), (int)(cell % 100));
     bool low = carSettings.cellAlarm && cell < carSettings.cellAlarm;
     lcdDrawText(LCD_W - 1, 12, buf, SMLSIZE | RIGHT | (low ? INVERS | BLINK : 0));
@@ -578,6 +610,23 @@ static void drawCarDriftPage()
 
 // ---------------------------------------------------------------- laps page
 
+// lap time in at most 6 characters: 17.105, then 1:51.4 from 100 s
+static void formatLapShort(char * buf, size_t len, uint32_t ms)
+{
+  if (ms < 100000) carFormatLap(buf, ms);
+  else snprintf(buf, len, "%u:%02u.%u", (unsigned)(ms / 60000), (unsigned)(ms / 1000 % 60), (unsigned)(ms / 100 % 10));
+}
+
+// difference in 0.01 s in at most 5 characters: +0.10, +21.4, +214
+static void formatDeltaShort(char * buf, size_t len, int32_t d)
+{
+  char sign = d < 0 ? '-' : '+';
+  int32_t a = abs(d);
+  if (a < 1000) snprintf(buf, len, "%c%d.%02d", sign, (int)(a / 100), (int)(a % 100));
+  else if (a < 10000) snprintf(buf, len, "%c%d.%d", sign, (int)(a / 100), (int)(a / 10 % 10));
+  else snprintf(buf, len, "%c%d", sign, (int)min<int32_t>(a / 100, 9999));
+}
+
 static void drawCarLapsPage()
 {
   char buf[16];
@@ -587,17 +636,20 @@ static void drawCarLapsPage()
   for (uint8_t r = 0; r < 6; r++) {
     coord_t y = 11 + r * 8;
     if (r >= L.count) {
-      if (r == 0) lcdDrawText(2, y, L.seen ? (L.waiting ? "WAITING" : "NO LAPS") : "NO EASYLAP", SMLSIZE);
+      if (r == 0) {
+        bool manual = carSettings.lapSw != SWSRC_NONE || carKeyFor(CAR_KEY_LAP) >= 0;
+        lcdDrawText(2, y, L.seen ? (L.waiting ? "WAITING" : "NO LAPS") : (manual ? "NO LAPS" : "NO EASYLAP"), SMLSIZE);
+        if (!L.seen && manual) lcdDrawText(2, y + 8, "lap key: start", SMLSIZE);
+      }
       break;
     }
     const CarLap & lap = L.laps[L.count - 1 - r];
     snprintf(buf, sizeof(buf), "%u", (unsigned)lap.number);
     lcdDrawText(16, y, buf, RIGHT | SMLSIZE);
-    carFormatLap(buf, lap.ms);
+    formatLapShort(buf, sizeof(buf), lap.ms);
     lcdDrawText(20, y, buf, (lap.number == L.bestLap && lap.ms == L.bestMs) ? SMLSIZE | INVERS : SMLSIZE);
     if (carSettings.lapTarget > 0) {
-      int32_t d = (int32_t)(lap.ms / 10) - carSettings.lapTarget;
-      snprintf(buf, sizeof(buf), "%c%d.%02d", d < 0 ? '-' : '+', (int)(abs(d) / 100), (int)(abs(d) % 100));
+      formatDeltaShort(buf, sizeof(buf), (int32_t)(lap.ms / 10) - carSettings.lapTarget);
       lcdDrawText(72, y, buf, RIGHT | SMLSIZE);
     }
   }
@@ -629,8 +681,92 @@ static void drawCarLapsPage()
     snprintf(buf, sizeof(buf), "T %d.%02d", carSettings.lapTarget / 100, carSettings.lapTarget % 100);
     lcdDrawText(79, 43, buf, SMLSIZE);
   }
-  lcdDrawText(79, 50, carLapsMuted() ? "MUTED" : "VOICE ON", SMLSIZE | (carLapsMuted() ? INVERS : 0));
+  // the chassis setup in use (Chassis Setup tool), else the voice state
+  const char * setup = carSetupName();
+  if (carLapsMuted()) lcdDrawText(79, 50, "MUTED", SMLSIZE | INVERS);
+  else if (setup[0]) lcdDrawSizedText(79, 50, setup, 12, SMLSIZE);
+  else lcdDrawText(79, 50, "VOICE ON", SMLSIZE);
   lcdDrawText(79, 57, "ENTER:menu", SMLSIZE);
+}
+
+// ---------------------------------------------------------------- run summary
+
+static void drawSummaryLine(coord_t y, const char * label, const char * value, LcdFlags flags = 0)
+{
+  lcdDrawText(1, y, label);
+  lcdDrawText(LCD_W - 1, y, value, RIGHT | flags);
+}
+
+void menuCarRunSummary(event_t event)
+{
+  if (event == EVT_KEY_BREAK(KEY_EXIT) || event == EVT_KEY_BREAK(KEY_ENTER)) {
+    killEvents(event);
+    popMenu();
+    return;
+  }
+
+  CarRunSummary r;
+  carRunSummaryGet(r);
+  char buf[40];
+
+  lcdDrawSolidFilledRect(0, 0, LCD_W, FH - 1);
+  const char * setup = carSetupName();
+  lcdDrawText(1, 0, setup[0] ? "RUN" : "RUN SUMMARY", INVERS);
+  if (setup[0]) lcdDrawSizedText(LCD_W - 1, 0, setup, 14, INVERS | RIGHT);
+  if (!r.valid) {
+    lcdDrawText(LCD_W / 2, 28, "No run yet", CENTERED);
+    return;
+  }
+
+  // laps (lost ones), run time
+  if (r.missed) snprintf(buf, sizeof(buf), "%u (%u lost)", (unsigned)r.total, (unsigned)r.missed);
+  else snprintf(buf, sizeof(buf), "%u", (unsigned)r.total);
+  lcdDrawText(1, 9, "Laps");
+  lcdDrawText(30, 9, buf);
+  snprintf(buf, sizeof(buf), "%u:%02u", (unsigned)(r.durationMs / 60000), (unsigned)(r.durationMs / 1000 % 60));
+  lcdDrawText(LCD_W - 1, 9, buf, RIGHT);
+
+  if (r.bestMs) {
+    char t[16];
+    carFormatLap(t, r.bestMs);
+    snprintf(buf, sizeof(buf), "%s L%u", t, (unsigned)r.bestLap);
+    drawSummaryLine(18, "Best", buf);
+    carFormatLap(buf, r.avgMs);
+    drawSummaryLine(27, "Average", buf);
+  } else {
+    drawSummaryLine(18, "Best", "--.---");
+    drawSummaryLine(27, "Average", "--.---");
+  }
+
+  if (r.minCv >= 0) {
+    int cells = carCellCount();
+    if (cells > 0)
+      snprintf(buf, sizeof(buf), "%d.%02dV %d.%02d/c", (int)(r.minCv / 100), (int)(r.minCv % 100),
+               (int)(r.minCv / cells / 100), (int)(r.minCv / cells % 100));
+    else
+      snprintf(buf, sizeof(buf), "%d.%02dV", (int)(r.minCv / 100), (int)(r.minCv % 100));
+  } else {
+    snprintf(buf, sizeof(buf), "---");
+  }
+  drawSummaryLine(36, "Batt min", buf);
+
+  if (r.maxTemp10 != INT32_MIN)
+    snprintf(buf, sizeof(buf), "%s%d.%dC", r.maxTemp10 < 0 ? "-" : "", (int)(abs(r.maxTemp10) / 10), (int)(abs(r.maxTemp10) % 10));
+  else
+    snprintf(buf, sizeof(buf), "---");
+  drawSummaryLine(45, "Temp max", buf);
+
+  if (r.topSpeed10 >= 0) {
+    if (g_eeGeneral.imperial) {
+      int32_t mph = r.topSpeed10 * 1000 / 1609;
+      snprintf(buf, sizeof(buf), "%d.%dmph", (int)(mph / 10), (int)(mph % 10));
+    } else {
+      snprintf(buf, sizeof(buf), "%d.%dkm/h", (int)(r.topSpeed10 / 10), (int)(r.topSpeed10 % 10));
+    }
+  } else {
+    snprintf(buf, sizeof(buf), "---");
+  }
+  drawSummaryLine(54, "Top speed", buf);
 }
 
 // ---------------------------------------------------------------- all laps

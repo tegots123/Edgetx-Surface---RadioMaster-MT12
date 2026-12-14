@@ -456,12 +456,16 @@ history: []
 -- laps of this model from the lap log: fn(timeText, lapNumber, ms)
 local function eachLap(fn)
   return eachLine(LAPLOG, function(line)
-    -- date time,model,lap,ms[,volts]  (volts: car battery at the crossing)
+    -- date time,model,lap,ms[,volts[,setup]]  (volts: car battery at the
+    -- crossing; setup: the setup that was current, written by the radio)
     local t, name, n, ms, rest = string.match(line, "^([^,]+),([^,]*),(%d+),(%d+)(.*)$")
     if t and trim(name) == trim(modelName) then
-      local v = rest and tonumber(string.match(rest, "^,%s*([%d%.]+)"))
+      local vtext, su = string.match(rest or "", "^,([^,]*),?(.*)$")
+      local v = vtext and tonumber(string.match(vtext, "^%s*([%d%.]+)"))
       if v and v <= 0 then v = nil end
-      fn(t, tonumber(n), tonumber(ms), v)
+      su = su and trim(su) or ""
+      if su == "" then su = nil end
+      fn(t, tonumber(n), tonumber(ms), v, su)
     end
   end)
 end
@@ -487,8 +491,9 @@ local bestCache = nil
 local function bestPerSetup()
   if bestCache then return bestCache end
   bestCache = {}
-  eachLap(function(t, n, ms)
-    local s = setupAt(t)
+  eachLap(function(t, n, ms, v, su)
+    -- the setup the radio logged with the lap, else the one current then
+    local s = su or setupAt(t)
     if s and (not bestCache[s] or ms < bestCache[s]) then bestCache[s] = ms end
   end)
   return bestCache

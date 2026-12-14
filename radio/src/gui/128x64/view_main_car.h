@@ -40,6 +40,8 @@ void carNewModelWizard();
 
 // full lap list (Laps page menu); include after edgetx.h
 void menuCarAllLaps(event_t event);
+// run summary: laps, best, average, lowest battery, highest temperature, top speed
+void menuCarRunSummary(event_t event);
 
 // Drive page ENTER: quick adjust; setup wizard; copy from another model
 void menuCarQuick(event_t event);

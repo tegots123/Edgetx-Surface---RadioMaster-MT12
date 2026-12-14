@@ -32,7 +32,7 @@ bool carQuickPick = false;
 
 const char * const carKeyNames[CAR_KEY_COUNT] = {
   "Trim", "ST D/R", "ST expo", "TH fwd", "Brake", "Punch", "Neut brk",
-  "ABS", "Traction", "Gyro", "4WS mode", "ESC mode", "Lap tgt",
+  "ABS", "Traction", "Gyro", "4WS mode", "ESC mode", "Lap tgt", "Lap",
 };
 const char * const car4wsModeNames[4] = {"Front", "Counter", "Crab", "Rear"};
 const char * const carEscModeNames[3] = {"4WD", "Front", "Rear"};
@@ -204,6 +204,13 @@ static constexpr int32_t NEUTRAL_BAND = 20;  // about 2 % of travel
 static void showPopup(const char * label, const char * value);
 static void showPopupNum(const char * label, int v, const char * unit);
 
+#if defined(SIMU)
+uint32_t carTestClockMs = 0;
+uint32_t carClockMs() { return carTestClockMs ? carTestClockMs : time_get_ms(); }
+#else
+uint32_t carClockMs() { return time_get_ms(); }
+#endif
+
 static uint32_t mixLastMs = 0;
 static int16_t servoTestCh = 0;        // Car Setup > Servos test sweep (1-based, 0 = off)
 static uint32_t servoTestUntil = 0;
@@ -228,7 +235,7 @@ const char * const carKnobNames[CAR_KNOB_COUNT] = {
   "---", "Fwd rate", "Brake rate", "Punch", "Neut brk", "Gyro gain",
   "4WS rate", "ESC rate", "ABS release", "TC cut", "ST D/R", "ST expo",
 };
-const char * const carBigTimerNames[3] = {"Timer 1", "Lap", "Run"};
+const char * const carBigTimerNames[4] = {"Timer 1", "Lap", "Run", "Race"};
 
 void carResetState()
 {
@@ -826,6 +833,10 @@ bool carTrackKey(uint8_t trimIdx, bool up, bool first)
       showPopup(name, carEscModeNames[c.escMode]);
       break;
 
+    case CAR_KEY_LAP:
+      if (first) carManualLap();
+      return true;
+
     case CAR_KEY_LAP_TARGET: {
       c.lapTarget = stepSetting(c.lapTarget, up, 0, 9999, 10);
       char buf[16];
@@ -847,7 +858,9 @@ bool carTrackKey(uint8_t trimIdx, bool up, bool first)
 
 bool carRacingMode()
 {
-  return swOn(carSettings.raceSw);
+  // the racing switch, or the race timer running with "racing mode" on
+  return swOn(carSettings.raceSw) ||
+         (carSettings.raceAuto && carRace.running && !carRace.finished);
 }
 
 const CarSettings & carDefaults()
@@ -867,7 +880,11 @@ const CarSettings & carDefaults()
 
 bool carTrimLocked(uint8_t trimIdx)
 {
-  return trimIdx < 5 && (carSettings.raceLockT & (1 << trimIdx)) && carRacingMode();
+  if (trimIdx >= 5) return false;
+  const int16_t keys[5] = {carSettings.key1, carSettings.key2, carSettings.key3,
+                           carSettings.key4, carSettings.key5};
+  if (keys[trimIdx] == CAR_KEY_LAP) return false;   // the lap key always works
+  return (carSettings.raceLockT & (1 << trimIdx)) && carRacingMode();
 }
 
 void carTrimLockedFeedback(uint8_t trimIdx)
@@ -953,12 +970,175 @@ static void pushLapEvent(const CarLapEvent & e)
   lapEvtHead = next;
 }
 
+static void setupNameInvalidate();
+
+CarRaceState carRace;
+CarRunStats carRun;
+bool carRunSummaryPending = false;
+static bool lapSwPrimed = false;      // lap switch: first look after a model load
+static bool lapSwPrev = false;
+static bool raceSwPrimed = false;     // race start switch: as for the lap switch
+static bool raceSwPrev = false;
+
+static void runStatsStart(uint32_t now)
+{
+  memset(&carRun, 0, sizeof(carRun));
+  carRun.active = true;
+  carRun.startMs = now;
+  carRun.minCv = -1;
+  carRun.maxTemp10 = INT32_MIN;
+  carRun.topSpeed10 = -1;
+}
+
+static volatile bool runEndPending = false;   // log it from carPeriodic (SD access)
+static CarRunSummary lastRun;
+
+static void fillSummary(CarRunSummary & r, uint32_t now)
+{
+  r.valid = true;
+  r.total = carLaps.total;
+  r.received = carLaps.received;
+  r.missed = carLaps.missed;
+  r.bestMs = carLaps.bestMs;
+  r.bestLap = carLaps.bestLap;
+  r.avgMs = carLaps.received ? carLaps.sumMs / carLaps.received : 0;
+  r.durationMs = (carRun.endMs ? carRun.endMs : now) - carRun.startMs;
+  r.minCv = carRun.minCv;
+  r.maxTemp10 = carRun.maxTemp10;
+  r.topSpeed10 = carRun.topSpeed10;
+}
+
+void carRunSummaryGet(CarRunSummary & r)
+{
+  if (carRun.active) fillSummary(r, carClockMs());
+  else r = lastRun;
+}
+
+// the run ends: a copy for the summary, logged later (if it had laps)
+static void runStatsEnd(uint32_t now)
+{
+  if (!carRun.active) return;
+  carRun.active = false;
+  carRun.endMs = now;
+  fillSummary(lastRun, now);
+  if (lastRun.received) runEndPending = true;
+}
+
 void carLapsReset()
 {
   carLapsClear();
   lapEvtHead = lapEvtTail = 0;
   lapTextPrimed = false;
   lastLapText[0] = '\0';
+  lapSwPrimed = false;
+  raceSwPrimed = false;
+  setupNameInvalidate();       // another model: another sheet
+  carRunSummaryPending = false;
+  memset(&carRun, 0, sizeof(carRun));
+  memset(&lastRun, 0, sizeof(lastRun));
+  runEndPending = false;
+  carRaceReset();
+}
+
+void carRunClear()
+{
+  runStatsEnd(carClockMs());
+  carLapsClear();
+  carRaceReset();
+}
+
+// a new run: laps cleared, the start beep, the race timer if it starts on
+// the first lap
+static void startRun(uint32_t now)
+{
+  runStatsEnd(now);
+  if (carRace.finished) carRaceReset();   // a new run arms the race timer again
+  carLapsClear();
+  carLaps.seen = true;
+  carLaps.lastCrossMs = carLaps.runStartMs = now;
+  CarLapEvent e = {LAP_EVT_START, false, false, 0, 0, -1};
+  pushLapEvent(e);
+  runStatsStart(now);
+  if (carSettings.raceLen && carSettings.raceStart == 1 && !carRace.running && !carRace.finished)
+    carRaceStart();
+}
+
+// lap n took ms: stored, announced and logged; after "time up" it finishes
+// the race
+static void recordLap(uint16_t n, uint32_t ms, uint32_t now)
+{
+  CarLapEvent e = {LAP_EVT_LAP, false, false, n, ms, -1};
+  e.best = carLaps.bestMs == 0 || ms < carLaps.bestMs;
+  e.slower = carLaps.bestMs != 0 && !e.best;
+
+  if (carLaps.count == CAR_MAX_LAPS) {
+    memmove(&carLaps.laps[0], &carLaps.laps[1], sizeof(CarLap) * (CAR_MAX_LAPS - 1));
+    carLaps.count--;
+  }
+  carLaps.laps[carLaps.count].number = n;
+  carLaps.laps[carLaps.count].ms = ms;
+  carLaps.count++;
+  carLaps.total = n;
+  carLaps.received++;
+  carLaps.sumMs += ms;
+  if (e.best) {
+    carLaps.bestMs = ms;
+    carLaps.bestLap = n;
+  }
+  carLaps.lastCrossMs = now;
+  if (!carRun.active) runStatsStart(now - ms);
+  pushLapEvent(e);
+
+  if (carRace.timeUp && !carRace.finished) {
+    carRace.finished = true;
+    carRace.running = false;
+    runStatsEnd(now);
+    carRunSummaryPending = true;
+  }
+}
+
+void carManualLap()
+{
+  uint32_t now = carClockMs();
+  if (!carLaps.lastCrossMs || carRace.finished) {
+    startRun(now);   // the first press starts the run
+    showPopup("LAPS", "START");
+    return;
+  }
+  if (now - carLaps.lastCrossMs < (uint32_t)carSettings.lapMin * 100) return;   // too soon
+  uint32_t ms = now - carLaps.lastCrossMs;
+  recordLap(carLaps.total + 1, ms, now);
+  char label[12], buf[16];
+  snprintf(label, sizeof(label), "LAP %u", (unsigned)carLaps.total);
+  carFormatLap(buf, ms);
+  showPopup(label, buf);
+}
+
+// ---- race timer
+
+void carRaceReset()
+{
+  memset(&carRace, 0, sizeof(carRace));
+}
+
+void carRaceStart()
+{
+  uint32_t now = carClockMs();
+  carRace.running = true;
+  carRace.timeUp = false;
+  carRace.finished = false;
+  carRace.startMs = now;
+  carRace.endMs = now + (uint32_t)carSettings.raceLen * 15000;
+  if (!carRun.active) runStatsStart(now);
+  audioQueue.playTone(2000, 300, 0);
+  haptic.play(30, 10, PLAY_NOW);
+}
+
+int32_t carRaceRemainingMs()
+{
+  if (!carRace.running && !carRace.timeUp && !carRace.finished)
+    return (int32_t)carSettings.raceLen * 15000;   // not started: the full length
+  return (int32_t)(carRace.endMs - carClockMs());
 }
 
 void carLapText(uint8_t module, const char * text)
@@ -999,11 +1179,7 @@ void carLapText(uint8_t module, const char * text)
 
   if (n == 0) {
     // "L0 START": new run
-    carLapsClear();
-    carLaps.seen = true;
-    carLaps.lastCrossMs = carLaps.runStartMs = time_get_ms();
-    CarLapEvent e = {LAP_EVT_START, false, false, 0, 0, -1};
-    pushLapEvent(e);
+    startRun(carClockMs());
     return;
   }
 
@@ -1027,36 +1203,15 @@ void carLapText(uint8_t module, const char * text)
   if (carLaps.total && n <= carLaps.total) {
     // the lap number went back without "L0 START" (that message was lost):
     // a new run
-    carLapsClear();
-    carLaps.seen = true;
-    CarLapEvent st = {LAP_EVT_START, false, false, 0, 0, -1};
-    pushLapEvent(st);
+    startRun(carClockMs());
+    carLaps.runStartMs = 0;   // its real start is not known
   }
   if (carLaps.total && n > carLaps.total + 1) {
     // lap messages lost on the way: count them, the lap numbers show the gap
     carLaps.missed += (uint16_t)(n - carLaps.total - 1);
   }
 
-  CarLapEvent e = {LAP_EVT_LAP, false, false, (uint16_t)n, ms, -1};
-  e.best = carLaps.bestMs == 0 || ms < carLaps.bestMs;
-  e.slower = carLaps.bestMs != 0 && !e.best;
-
-  if (carLaps.count == CAR_MAX_LAPS) {
-    memmove(&carLaps.laps[0], &carLaps.laps[1], sizeof(CarLap) * (CAR_MAX_LAPS - 1));
-    carLaps.count--;
-  }
-  carLaps.laps[carLaps.count].number = (uint16_t)n;
-  carLaps.laps[carLaps.count].ms = ms;
-  carLaps.count++;
-  carLaps.total = (uint16_t)n;
-  carLaps.received++;
-  carLaps.sumMs += ms;
-  if (e.best) {
-    carLaps.bestMs = ms;
-    carLaps.bestLap = (uint16_t)n;
-  }
-  carLaps.lastCrossMs = time_get_ms();
-  pushLapEvent(e);
+  recordLap((uint16_t)n, ms, carClockMs());
 }
 
 // ---- voltages from telemetry
@@ -1116,19 +1271,23 @@ static void logLap(const CarLapEvent & e)
   name[LEN_MODEL_NAME] = '\0';
   for (char * c = name; *c; c++)
     if (*c == ',') *c = ' ';
-  // date time,model,lap,ms,car volts (5th column empty without telemetry)
-  char volts[12] = "";
+  // date time,model,lap,ms,car volts,chassis setup (empty when unknown)
+  char volts[24] = "";
   if (e.cv >= 0) snprintf(volts, sizeof(volts), "%d.%02d", (int)(e.cv / 100), (int)(e.cv % 100));
-  char line[112];
+  char setup[24];
+  snprintf(setup, sizeof(setup), "%s", carSetupName());
+  for (char * c = setup; *c; c++)
+    if (*c == ',') *c = ' ';
+  char line[140];
 #if defined(RTCLOCK)
   struct gtm t;
   gettime(&t);
-  snprintf(line, sizeof(line), "%04d-%02d-%02d %02d:%02d:%02d,%s,%u,%lu,%s\n",
+  snprintf(line, sizeof(line), "%04d-%02d-%02d %02d:%02d:%02d,%s,%u,%lu,%s,%s\n",
            t.tm_year + 1900, t.tm_mon + 1, t.tm_mday, t.tm_hour, t.tm_min,
-           t.tm_sec, name, (unsigned)e.number, (unsigned long)e.ms, volts);
+           t.tm_sec, name, (unsigned)e.number, (unsigned long)e.ms, volts, setup);
 #else
-  snprintf(line, sizeof(line), "0000-00-00 00:00:00,%s,%u,%lu,%s\n", name,
-           (unsigned)e.number, (unsigned long)e.ms, volts);
+  snprintf(line, sizeof(line), "0000-00-00 00:00:00,%s,%u,%lu,%s,%s\n", name,
+           (unsigned)e.number, (unsigned long)e.ms, volts, setup);
 #endif
   f_puts(line, &file);
   f_close(&file);
@@ -1293,9 +1452,281 @@ bool carSetTargetFromBest()
   return true;
 }
 
-void carPeriodic()
+// ---- chassis setup name: /CARSETUP/<model name>.yml, the setup with
+// "current: true" (Chassis Setup tool). Read again when the file changes.
+
+static char setupName[24];
+static uint32_t setupCheckedAt = 0;
+static WORD setupDate = 0, setupTime = 0;
+static bool setupRead = false;
+
+static void setupNameInvalidate()
+{
+  setupCheckedAt = 0;
+  setupRead = false;
+  setupName[0] = '\0';
+}
+
+static void modelFileName(char * buf, size_t len)
+{
+  char name[LEN_MODEL_NAME + 1];
+  memcpy(name, g_model.header.name, LEN_MODEL_NAME);
+  name[LEN_MODEL_NAME] = '\0';
+  for (int i = LEN_MODEL_NAME - 1; i >= 0 && (name[i] == ' ' || name[i] == '\0'); i--) name[i] = '\0';
+  snprintf(buf, len, "%s", name);
+}
+
+// reads the sheet line by line: the setup under "setups:" with "current: true"
+struct SetupScan {
+  char line[64];
+  uint8_t len;
+  bool inSetups;
+  char candidate[24];
+};
+
+// one character of the sheet; true once the current setup is found (in out)
+static bool setupScanChar(SetupScan & st, char c, char * out, size_t outLen)
+{
+  if (c == '\r') return false;
+  if (c != '\n') {
+    if (st.len < sizeof(st.line) - 1) st.line[st.len++] = c;
+    return false;
+  }
+  st.line[st.len] = '\0';
+  st.len = 0;
+  const char * line = st.line;
+  if (line[0] != ' ' && line[0] != '#' && line[0] != '\0')
+    st.inSetups = !strncmp(line, "setups:", 7);   // a new top-level key
+  if (!st.inSetups) return false;
+  if (!strncmp(line, "  - name: ", 10)) {
+    const char * n = line + 10;
+    size_t len = strlen(n);
+    if (len >= 2 && (n[0] == '"' || n[0] == '\'') && n[len - 1] == n[0]) {
+      n++;          // a quoted name
+      len -= 2;
+    }
+    if (len > sizeof(st.candidate) - 1) len = sizeof(st.candidate) - 1;
+    memcpy(st.candidate, n, len);
+    st.candidate[len] = '\0';
+  } else if (!strncmp(line, "    current: true", 17) && st.candidate[0]) {
+    snprintf(out, outLen, "%s", st.candidate);
+    return true;
+  }
+  return false;
+}
+
+static void parseSetupName(FIL * file)
+{
+  setupName[0] = '\0';
+  SetupScan st;
+  memset(&st, 0, sizeof(st));
+  char buf[128];
+  UINT got;
+  while (f_read(file, buf, sizeof(buf), &got) == FR_OK && got > 0) {
+    for (UINT i = 0; i < got; i++)
+      if (setupScanChar(st, buf[i], setupName, sizeof(setupName))) return;
+  }
+  setupScanChar(st, '\n', setupName, sizeof(setupName));   // a last line without newline
+}
+
+#if defined(SIMU)
+const char * carSetupNameFromText(const char * text)
+{
+  static char name[24];
+  name[0] = '\0';
+  SetupScan st;
+  memset(&st, 0, sizeof(st));
+  for (const char * c = text; *c; c++)
+    if (setupScanChar(st, *c, name, sizeof(name))) return name;
+  setupScanChar(st, '\n', name, sizeof(name));
+  return name;
+}
+#endif
+
+const char * carSetupName()
 {
   uint32_t now = time_get_ms();
+  if (setupCheckedAt && now - setupCheckedAt < 5000) return setupName;
+  setupCheckedAt = now ? now : 1;
+  char name[LEN_MODEL_NAME + 1];
+  modelFileName(name, sizeof(name));
+  char path[48];
+  snprintf(path, sizeof(path), "/CARSETUP/%s.yml", name);
+  FILINFO info;
+  if (!name[0] || f_stat(path, &info) != FR_OK) {
+    setupName[0] = '\0';
+    setupRead = false;
+    return setupName;
+  }
+  if (setupRead && info.fdate == setupDate && info.ftime == setupTime) return setupName;
+  FIL file;
+  if (f_open(&file, path, FA_READ) != FR_OK) return setupName;
+  parseSetupName(&file);
+  f_close(&file);
+  setupDate = info.fdate;
+  setupTime = info.ftime;
+  setupRead = true;
+  return setupName;
+}
+
+// ---- run statistics from telemetry: lowest battery, highest temperature
+// and speed (sensors found by their unit)
+
+static int32_t speed10kmh(int32_t v, uint8_t unit, uint8_t prec)
+{
+  // to 0.1 km/h
+  for (uint8_t p = prec; p > 1; p--) v /= 10;
+  if (prec == 0) v *= 10;
+  switch (unit) {
+    case UNIT_KMH: return v;
+    case UNIT_METERS_PER_SECOND: return v * 36 / 10;
+    case UNIT_MPH: return v * 1609 / 1000;
+    case UNIT_KTS: return v * 1852 / 1000;
+    default: return -1;
+  }
+}
+
+static void sampleRunStats()
+{
+  int32_t cv = carBatteryCentivolts();
+  if (cv > 0 && (carRun.minCv < 0 || cv < carRun.minCv)) carRun.minCv = cv;
+  for (int i = 0; i < MAX_TELEMETRY_SENSORS; i++) {
+    const TelemetrySensor & s = g_model.telemetrySensors[i];
+    if (!s.isAvailable() || !telemetryItems[i].isAvailable() || telemetryItems[i].isOld()) continue;
+    int32_t v = telemetryItems[i].value;
+    if (s.unit == UNIT_CELSIUS) {
+      int32_t t10 = v;
+      for (uint8_t p = s.prec; p > 1; p--) t10 /= 10;
+      if (s.prec == 0) t10 *= 10;
+      if (t10 > carRun.maxTemp10) carRun.maxTemp10 = t10;
+    } else {
+      int32_t sp = speed10kmh(v, s.unit, s.prec);
+      if (sp > carRun.topSpeed10) carRun.topSpeed10 = sp;
+    }
+  }
+}
+
+// one line per run: /LOGS/carruns.csv
+// date time,model,setup,laps,best ms,avg ms,run s,top speed km/h,max temp C,min volts
+static void logRun()
+{
+  const CarRunSummary & r = lastRun;
+  FIL file;
+  if (f_open(&file, "/LOGS/carruns.csv", FA_OPEN_ALWAYS | FA_WRITE | FA_OPEN_APPEND) != FR_OK) {
+    f_mkdir("/LOGS");
+    if (f_open(&file, "/LOGS/carruns.csv", FA_OPEN_ALWAYS | FA_WRITE | FA_OPEN_APPEND) != FR_OK)
+      return;
+  }
+  char name[LEN_MODEL_NAME + 1];
+  modelFileName(name, sizeof(name));
+  for (char * c = name; *c; c++)
+    if (*c == ',') *c = ' ';
+  char setup[24];
+  snprintf(setup, sizeof(setup), "%s", carSetupName());
+  for (char * c = setup; *c; c++)
+    if (*c == ',') *c = ' ';
+  char volts[24] = "", temp[24] = "", speed[24] = "";
+  if (r.minCv >= 0) snprintf(volts, sizeof(volts), "%d.%02d", (int)(r.minCv / 100), (int)(r.minCv % 100));
+  if (r.maxTemp10 != INT32_MIN)
+    snprintf(temp, sizeof(temp), "%s%d.%d", r.maxTemp10 < 0 ? "-" : "", (int)(abs(r.maxTemp10) / 10), (int)(abs(r.maxTemp10) % 10));
+  if (r.topSpeed10 >= 0) snprintf(speed, sizeof(speed), "%d.%d", (int)(r.topSpeed10 / 10), (int)(r.topSpeed10 % 10));
+  char line[224];
+#if defined(RTCLOCK)
+  struct gtm t;
+  gettime(&t);
+  snprintf(line, sizeof(line), "%04d-%02d-%02d %02d:%02d:%02d,%s,%s,%u,%lu,%lu,%lu,%s,%s,%s\n",
+           t.tm_year + 1900, t.tm_mon + 1, t.tm_mday, t.tm_hour, t.tm_min, t.tm_sec, name, setup,
+           (unsigned)r.total, (unsigned long)r.bestMs, (unsigned long)r.avgMs,
+           (unsigned long)(r.durationMs / 1000), speed, temp, volts);
+#else
+  snprintf(line, sizeof(line), "0000-00-00 00:00:00,%s,%s,%u,%lu,%lu,%lu,%s,%s,%s\n", name, setup,
+           (unsigned)r.total, (unsigned long)r.bestMs, (unsigned long)r.avgMs,
+           (unsigned long)(r.durationMs / 1000), speed, temp, volts);
+#endif
+  f_puts(line, &file);
+  f_close(&file);
+}
+
+// ---- race timer: start, minute calls, last seconds, time up
+static int32_t raceLastCall = -1;   // last announced second
+
+static void raceTick(uint32_t now)
+{
+  const CarSettings & c = carSettings;
+  if (!c.raceLen) return;
+
+  // start: first throttle or the start switch
+  if (!carRace.running && !carRace.timeUp && !carRace.finished) {
+    bool sw = swOn(c.raceStartSw);
+    if (!raceSwPrimed) {           // the position at load doesn't start a race
+      raceSwPrev = sw;
+      raceSwPrimed = true;
+    }
+    // throttle: only on the main screen (not while setting up the ESC in a menu)
+    if (c.raceStart == 0 && menuLevel == 0 && getValue(MIXSRC_FIRST_STICK + ADC_MAIN_TH) > RESX / 10)
+      carRaceStart();
+    else if (c.raceStart == 2 && sw && !raceSwPrev) carRaceStart();
+    raceSwPrev = sw;
+    raceLastCall = -1;
+    return;
+  }
+  if (!carRace.running) return;
+
+  int32_t left = (int32_t)(carRace.endMs - now);
+  int32_t sec = (left + 999) / 1000;   // whole seconds left, rounded up
+  if (left > 0) {
+    if (sec != raceLastCall) {
+      raceLastCall = sec;
+      if (sec % 60 == 0 && sec < (int32_t)c.raceLen * 15) {
+        playDuration(sec, 0, 0);            // each full minute
+      } else if (sec == 30) {
+        playDuration(30, 0, 0);
+      } else if (sec <= 10) {
+        audioQueue.playTone(sec <= 3 ? 1800 : 1200, 80, 0);   // the last ten seconds
+      }
+    }
+    return;
+  }
+
+  // time up: finish the lap (or the race ends now without laps)
+  if (!carRace.timeUp) {
+    carRace.timeUp = true;
+    audioQueue.playTone(900, 600, 0);
+    haptic.play(60, 20, PLAY_NOW);
+    showPopup("TIME UP", carLaps.received ? "LAST LAP" : "FINISH");
+    if (!carLaps.received) {
+      carRace.finished = true;
+      carRace.running = false;
+      runStatsEnd(now);
+      carRunSummaryPending = true;
+    }
+  }
+}
+
+// lap switch, race timer and run statistics (no SD card access)
+void carTimingTick()
+{
+  uint32_t now = carClockMs();
+
+  // lap switch: each time it comes on (not the position it had at load)
+  bool on = swOn(carSettings.lapSw);
+  if (lapSwPrimed && on && !lapSwPrev) carManualLap();
+  lapSwPrev = on;
+  lapSwPrimed = true;
+
+  raceTick(now);
+
+  // run statistics, a few times a second
+  static uint32_t statsAt = 0;
+  if (carRun.active && now - statsAt >= 200) {
+    statsAt = now;
+    sampleRunStats();
+  }
+}
+
+void carPeriodic()
+{
+  uint32_t now = carClockMs();
 
   if (carSettingsDirty) {
     carSettingsDirty = false;
@@ -1314,6 +1745,12 @@ void carPeriodic()
 
   checkVoltageAlarm(now);
   checkReceiverAlarm(now);
+
+  carTimingTick();
+  if (runEndPending) {
+    runEndPending = false;
+    logRun();
+  }
 
   // track key feedback, once the key is still
   if (feedbackFn && now - feedbackAt > 500) {

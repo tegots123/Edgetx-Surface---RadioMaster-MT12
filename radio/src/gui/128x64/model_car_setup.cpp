@@ -52,6 +52,7 @@ enum CarRowType : uint8_t {
   ROW_ACTION,   // ENTER twice runs the screen's action
   ROW_LIVE,     // live text from a function, not selectable
   ROW_SENSOR,   // a voltage telemetry sensor (0 = zero text)
+  ROW_TIME,     // a time in 15 s steps, shown m:ss (0 = zero text)
 };
 
 struct CarRow {
@@ -371,7 +372,7 @@ static void previewKnob()
   const int16_t fn[4] = {c.kn1Fn, c.kn2Fn, c.kn3Fn, c.kn4Fn};
   const int16_t lo[4] = {c.kn1Min, c.kn2Min, c.kn3Min, c.kn4Min};
   const int16_t hi[4] = {c.kn1Max, c.kn2Max, c.kn3Max, c.kn4Max};
-  char buf[12];
+  char buf[16];
   snprintf(buf, sizeof(buf), "S%d", i + 1);
   lcdDrawText(PV_X + 2, PV_Y + 2, buf, SMLSIZE | INVERS);
   int v = carKnobPercent(i);
@@ -520,9 +521,42 @@ static const CarRow rowsKnobs[] = {
 
 static const CarRow rowsLaps[] = {
   {ROW_NUM,    "Lap target", C(lapTarget), 0, 9999, 2, "s", "OFF"},
-  {ROW_CHOICE, "Big timer", C(bigTimer), 0, 2, 0, nullptr, nullptr, carBigTimerNames},
+  {ROW_CHOICE, "Big timer", C(bigTimer), 0, 3, 0, nullptr, nullptr, carBigTimerNames},
   {ROW_ONOFF,  "Lap voice", C(lapVoice), 0, 1},
   {ROW_ONOFF,  "Lap beeps", C(lapBeep), 0, 1},
+  {ROW_SW,     "Lap switch", C(lapSw), 0, 0},
+  {ROW_NUM,    "Shortest lap", C(lapMin), 10, 600, 1, "s"},
+};
+
+static const char * const raceStartNames[] = {"Throttle", "Start line", "Switch"};
+
+static bool raceFilter(const CarRow & r)
+{
+  if (r.field == C(raceLen)) return true;
+  if (!carSettings.raceLen) return false;   // timer off: only its length
+  if (r.field == C(raceStartSw)) return carSettings.raceStart == 2;
+  return true;
+}
+
+static const char * liveRace()
+{
+  static char buf[20];
+  if (!carSettings.raceLen) return "off";
+  if (carRace.finished) return "finished";
+  if (carRace.timeUp) return "time up";
+  if (!carRace.running) return "ready";
+  int32_t left = carRaceRemainingMs();
+  if (left < 0) left = 0;
+  snprintf(buf, sizeof(buf), "%d:%02d left", (int)(left / 60000), (int)(left / 1000 % 60));
+  return buf;
+}
+
+static const CarRow rowsRace[] = {
+  {ROW_TIME,   "Length", C(raceLen), 0, 240, 0, nullptr, "OFF"},
+  {ROW_CHOICE, "Starts on", C(raceStart), 0, 2, 0, nullptr, nullptr, raceStartNames},
+  {ROW_SW,     "Start switch", C(raceStartSw), 0, 0},
+  {ROW_ONOFF,  "Racing mode", C(raceAuto), 0, 1},
+  {ROW_LIVE,   "Race", nullptr, 0, 0, 0, nullptr, nullptr, nullptr, liveRace},
 };
 
 static const char * const cellNames[] = {"Auto", "1S", "2S", "3S", "4S", "5S", "6S", "7S", "8S"};
@@ -707,10 +741,17 @@ SCREEN(scrKeys, "TRACK KEYS", rowsKeys, false, nullptr, nullptr, nullptr, nullpt
 SCREEN(scrKnobs, "KNOBS", rowsKnobs, true, previewKnob, nullptr, nullptr, nullptr,
        "A knob sets a car setting between its Min and Max. While assigned, the knob decides the "
        "value: the setting shows S1..S4 and the knob's value on its screen.");
-SCREEN(scrLaps, "LAPS & RACE", rowsLaps, false, nullptr, nullptr, nullptr, nullptr,
-       "EasyLap laps are spoken; with a lap target, the difference to it. Laps page > ENTER > "
-       "Set target sets it from your best lap. Big timer: Timer 1, current lap or whole run. "
-       "The racing switch locks menus and pages while racing.");
+SCREEN(scrLaps, "LAPS", rowsLaps, false, nullptr, nullptr, nullptr, nullptr,
+       "Laps come from EasyLap telemetry. Without EasyLap, a lap switch (or a trim set to Lap "
+       "in Track keys) marks each lap: the first press starts the run, presses closer than "
+       "the shortest lap are ignored. Laps are spoken; with a lap target, the difference to it. "
+       "Laps page > ENTER > Set target sets it from your best lap. Big timer: Timer 1, current "
+       "lap, whole run or race time left.");
+SCREEN(scrRace, "RACE TIMER", rowsRace, false, nullptr, nullptr, raceFilter, nullptr,
+       "A count-down for heats and finals. It starts on the first throttle, the first lap or a "
+       "switch, calls each minute, 30 s and the last 10 s. At time up you finish the lap you "
+       "are on; then the run summary shows. Racing mode on: menus lock while the race runs. "
+       "Laps page > ENTER > Reset race arms it again.");
 SCREEN(scrSafety, "SAFETY", rowsSafety, false, nullptr, nullptr, nullptr, nullptr,
        "The throttle warning is always on. Batt sensor: the telemetry sensor that reads the car "
        "battery (RxBt unless you pick another). Some receivers report their own supply on RxBt "
@@ -1056,7 +1097,7 @@ static bool rowHasSetting(const CarRow & r)
 {
   switch (r.type) {
     case ROW_NUM: case ROW_CH: case ROW_SW: case ROW_ONOFF: case ROW_CHOICE:
-    case ROW_SENSOR: case ROW_BIT:
+    case ROW_SENSOR: case ROW_BIT: case ROW_TIME:
       return r.field != nullptr;
     case ROW_LIM_END: case ROW_LIM_SUB: case ROW_LIM_REV:
       return true;
@@ -1146,6 +1187,12 @@ static void drawRowValue(const CarRow & r, coord_t xr, coord_t y, LcdFlags font,
       if (attr & INVERS)
         CHECK_INCDEC_MODELSWITCH(event, v, SWSRC_FIRST_IN_MIXES, SWSRC_LAST_IN_MIXES,
                                  isSwitchAvailableInMixes);
+      break;
+
+    case ROW_TIME:
+      if (r.zero && v == 0) snprintf(buf, sizeof(buf), "%s", r.zero);
+      else snprintf(buf, sizeof(buf), "%d:%02d", v * 15 / 60, v * 15 % 60);
+      if (attr & INVERS) CHECK_INCDEC_MODELVAR(event, v, r.min, r.max);
       break;
 
     case ROW_ONOFF:
@@ -1339,7 +1386,7 @@ static void runCarScreen(event_t event, const CarScreen & s)
     if (r.type == ROW_INFO) continue;
 
     // set by a knob (inverted S1..S4) or a trim switch (T1..T5)
-    char tag[4] = "";
+    char tag[8] = "";
     LcdFlags tagAttr = SMLSIZE;
     int8_t knob = rowKnob(r);
     int8_t key = rowKeyFunction(r) != CAR_KEY_TRIM ? carKeyFor(rowKeyFunction(r)) : -1;
@@ -1385,6 +1432,7 @@ SCREEN_MENU(menuCarSteering, scrSteering)
 SCREEN_MENU(menuCarThrottle, scrThrottle)
 SCREEN_MENU(menuCarEngine, scrEngine)
 SCREEN_MENU(menuCarLaunch, scrLaunch)
+SCREEN_MENU(menuCarRace, scrRace)
 SCREEN_MENU(menuCarAbs, scrAbs)
 SCREEN_MENU(menuCarTraction, scrTraction)
 SCREEN_MENU(menuCar4ws, scr4ws)
@@ -1436,7 +1484,7 @@ static void menuCarServos(event_t event)
     int ofs = limIsSource(ld->offset) ? 0 : LIMIT_OFS(ld);
     int l = limIsSource(ld->min) ? -1 : limEndPercent(ld, -1);
     int r = limIsSource(ld->max) ? -1 : limEndPercent(ld, +1);
-    char ofsText[10] = "";
+    char ofsText[16] = "";
     if (ofs) snprintf(ofsText, sizeof(ofsText), "%+d.%d ", ofs / 10, abs(ofs) % 10);
     snprintf(right, sizeof(right), "%s%s%d/%d", ld->revert ? "REV " : "", ofsText, l, r);
     lcdDrawText(LCD_W - 1, y + 1, right, SMLSIZE | RIGHT);
@@ -1705,7 +1753,8 @@ static bool readCarData(uint8_t idx, std::string & value, uint8_t & type)
 {
   char model_idx[MODELIDX_STRLEN + sizeof(YAML_EXT)];
   getModelNumberStr(idx, model_idx);
-  char path[sizeof(MODELS_PATH) + sizeof(model_idx) + 2];
+  // "/MODELS" "/" model_idx ".yml": room for the longest model_idx
+  char path[sizeof(MODELS_PATH) + 1 + sizeof(model_idx) + sizeof(YAML_EXT)];
   snprintf(path, sizeof(path), MODELS_PATH "/%s" YAML_EXT, model_idx);
   FIL file;
   if (f_open(&file, path, FA_READ) != FR_OK) return false;
@@ -1935,7 +1984,15 @@ static void sumKnobs(char * b, size_t n)
 static void sumLaps(char * b, size_t n)
 {
   if (carSettings.lapTarget) snprintf(b, n, "Tgt %d.%02ds", carSettings.lapTarget / 100, carSettings.lapTarget % 100);
+  else if (carSettings.lapSw != SWSRC_NONE) snprintf(b, n, "Sw %s", swText(carSettings.lapSw));
   else snprintf(b, n, "no target");
+}
+
+static void sumRace(char * b, size_t n)
+{
+  int v = carSettings.raceLen * 15;
+  if (v) snprintf(b, n, "%d:%02d", v / 60, v % 60);
+  else snprintf(b, n, "OFF");
 }
 
 static void sumSafety(char * b, size_t n)
@@ -1968,7 +2025,7 @@ struct HubItem {
 enum HubId {
   H_TYPE, H_STEER, H_THR, H_ENGINE, H_LAUNCH, H_ABS, H_TC, H_4WS, H_ESC, H_GYRO,
   H_BMIX, H_KEYS, H_KNOBS, H_LAPS, H_SAFETY, H_CH, H_TEMPLATE, H_SERVOS, H_RACING,
-  H_QUICK, H_WIZARD, H_COPY, H_COUNT
+  H_QUICK, H_WIZARD, H_COPY, H_RACE, H_COUNT
 };
 
 static void sumQuick(char * b, size_t n)
@@ -1998,7 +2055,7 @@ static const HubItem hubItems[H_COUNT] = {
   {"Brake mix", sumBrakeMix, menuCarBrakeMix, &scrBrakeMix},
   {"Track keys", sumKeys, menuCarKeys, &scrKeys},
   {"Knobs", sumKnobs, menuCarKnobs, &scrKnobs},
-  {"Laps & race", sumLaps, menuCarLaps, &scrLaps},
+  {"Laps", sumLaps, menuCarLaps, &scrLaps},
   {"Safety", sumSafety, menuCarSafety, &scrSafety},
   {"Channels", sumChannels, menuCarChannels, &scrChannels},
   {"Template", sumTemplate, menuCarTemplate, &scrTemplate},
@@ -2011,6 +2068,7 @@ static const HubItem hubItems[H_COUNT] = {
   {"Copy from model", sumCopy, menuCarCopy, nullptr,
    "Copies another model's car type and CAR SETUP settings to this model (not its "
    "channels, end points or mixes). ENTER twice on the model to copy from."},
+  {"Race timer", sumRace, menuCarRace, &scrRace},
 };
 
 #define HUB_ROWS ((int)H_COUNT)
@@ -2018,21 +2076,21 @@ static const HubItem hubItems[H_COUNT] = {
 // order of the hub for each car type: what that kind of car uses most first
 static const uint8_t hubOrder[CAR_TYPE_COUNT][H_COUNT] = {
   // race
-  {H_TYPE, H_SERVOS, H_STEER, H_THR, H_LAPS, H_QUICK, H_RACING, H_ABS, H_TC, H_LAUNCH,
-   H_ENGINE, H_KEYS, H_KNOBS, H_4WS, H_ESC, H_GYRO, H_BMIX, H_SAFETY, H_CH, H_TEMPLATE,
-   H_WIZARD, H_COPY},
+  {H_TYPE, H_SERVOS, H_STEER, H_THR, H_LAPS, H_RACE, H_QUICK, H_RACING, H_ABS, H_TC,
+   H_LAUNCH, H_ENGINE, H_KEYS, H_KNOBS, H_4WS, H_ESC, H_GYRO, H_BMIX, H_SAFETY, H_CH,
+   H_TEMPLATE, H_WIZARD, H_COPY},
   // bash
   {H_TYPE, H_SERVOS, H_STEER, H_THR, H_ENGINE, H_TC, H_ABS, H_QUICK, H_LAUNCH, H_KEYS,
-   H_KNOBS, H_SAFETY, H_4WS, H_ESC, H_BMIX, H_GYRO, H_LAPS, H_RACING, H_CH, H_TEMPLATE,
-   H_WIZARD, H_COPY},
+   H_KNOBS, H_SAFETY, H_4WS, H_ESC, H_BMIX, H_GYRO, H_LAPS, H_RACE, H_RACING, H_CH,
+   H_TEMPLATE, H_WIZARD, H_COPY},
   // crawler
   {H_TYPE, H_SERVOS, H_STEER, H_4WS, H_THR, H_ENGINE, H_ESC, H_QUICK, H_KEYS, H_KNOBS,
-   H_SAFETY, H_TC, H_BMIX, H_GYRO, H_ABS, H_LAUNCH, H_LAPS, H_RACING, H_CH, H_TEMPLATE,
-   H_WIZARD, H_COPY},
+   H_SAFETY, H_TC, H_BMIX, H_GYRO, H_ABS, H_LAUNCH, H_LAPS, H_RACE, H_RACING, H_CH,
+   H_TEMPLATE, H_WIZARD, H_COPY},
   // drift
   {H_TYPE, H_SERVOS, H_GYRO, H_STEER, H_THR, H_QUICK, H_KEYS, H_KNOBS, H_ENGINE, H_TC,
-   H_LAUNCH, H_ABS, H_4WS, H_ESC, H_BMIX, H_LAPS, H_RACING, H_SAFETY, H_CH, H_TEMPLATE,
-   H_WIZARD, H_COPY},
+   H_LAUNCH, H_ABS, H_4WS, H_ESC, H_BMIX, H_LAPS, H_RACE, H_RACING, H_SAFETY, H_CH,
+   H_TEMPLATE, H_WIZARD, H_COPY},
 };
 
 static const char * const carTypeHelp =
@@ -2118,6 +2176,11 @@ void carSetupDrawHelp(int k)
     helpBody = carTypeHelp;
   }
   menuCarHelp(EVT_ENTRY);
+}
+void carSetupRunServo(int ch, event_t event)
+{
+  servoCh = ch;
+  menuCarServo(event);
 }
 void carSetupRunItem(int k, event_t event)
 {
