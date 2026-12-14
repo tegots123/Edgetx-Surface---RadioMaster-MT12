@@ -1,0 +1,86 @@
+---
+# edgetx-car release build. Pushing a tag car-v* (or "Run workflow" with
+# "Only build" off) builds the MT12 firmware and the Windows Companion and puts
+# them on a DRAFT release: nothing is public until the draft is published by
+# hand on GitHub (Releases > the draft > Publish release).
+# "Run workflow" with "Only build" on (the default) is a dry run: the files are
+# kept as the run's artifacts and no release is made.
+name: edgetx-car release
+on:
+  push:
+    tags:
+      - 'car-v*'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Only build (no draft release)'
+        type: boolean
+        default: true
+      tag:
+        description: 'Tag for the draft release (car-v...); empty = car-dev-<run number>'
+        type: string
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  firmware:
+    name: MT12 firmware
+    uses: ./.github/workflows/car_fw.yml
+
+  companion:
+    name: Windows Companion
+    uses: ./.github/workflows/car_companion.yml
+
+  draft:
+    name: Draft release
+    needs: [firmware, companion]
+    if: github.event_name == 'push' || !inputs.dry_run
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the repo
+        uses: actions/checkout@v7
+
+      - name: Download the builds
+        uses: actions/download-artifact@v8
+        with:
+          path: dist
+
+      - name: Make the draft release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          RUN: ${{ github.run_number }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -e
+          if [ "$REF_TYPE" = "tag" ]; then TAG="$REF_NAME"
+          elif [ -n "$INPUT_TAG" ]; then TAG="$INPUT_TAG"
+          else TAG="car-dev-$RUN"; fi
+          mkdir -p files
+          # firmware: the MT12 .bin (named after the tag) and fw.json
+          for f in dist/edgetx-car-mt12-*/*.bin; do
+            cp "$f" "files/edgetx-car-mt12-$TAG.bin"
+          done
+          cp dist/edgetx-car-mt12-*/fw.json files/ 2>/dev/null || true
+          # Companion: the installer
+          find dist -path '*edgetx-cpn-win64*' -name '*.exe' ! -path '*-logs*' -exec cp {} files/ \;
+          ls -l files
+          cat > notes.md <<NOTES
+          edgetx-car $TAG: EdgeTX for the RadioMaster MT12, made for RC cars.
+
+          - **edgetx-car-mt12-$TAG.bin**: the radio firmware. Flash it like an EdgeTX
+            firmware (bootloader, or EdgeTX Buddy / Companion with the file).
+          - **companion-car-windows-*.exe**: Companion with the car simulator, installs
+            as "Companion ... Car" next to a regular Companion.
+
+          What is in it: see CAR_FORK.md and the README. Built from $SHA.
+          Back up your models before flashing.
+          NOTES
+          sed -i 's/^          //' notes.md
+          gh release create "$TAG" files/* --draft --target "$SHA" \
+            --title "edgetx-car $TAG" --notes-file notes.md
+          echo "Draft release $TAG made: publish it on GitHub when it is checked."

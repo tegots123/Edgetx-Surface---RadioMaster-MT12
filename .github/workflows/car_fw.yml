@@ -1,12 +1,18 @@
 ---
 # edgetx-car: test and build only the RadioMaster MT12 firmware.
-# Runs on every push to a car/** branch, and on demand from the Actions tab.
+# Runs on every push to a car/** branch, on pull requests into car/main (the
+# EdgeTX updates), on demand from the Actions tab, and from the release
+# workflow.
 name: edgetx-car MT12 firmware
 on:
   push:
     branches:
       - 'car/**'
+  pull_request:
+    branches:
+      - 'car/main'
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: write   # the test job publishes screen captures to the shots branch
@@ -42,7 +48,7 @@ jobs:
       # Screen captures go to the shots/<branch> branch (one commit, replaced
       # each run) so they can be looked at without downloading artifacts.
       - name: Publish screen captures
-        if: always() && github.event_name == 'push'
+        if: always() && github.event_name == 'push' && startsWith(github.ref, 'refs/heads/')
         env:
           BRANCH: ${{ github.ref_name }}
           SHA: ${{ github.sha }}

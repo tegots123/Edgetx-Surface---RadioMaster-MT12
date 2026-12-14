@@ -891,7 +891,7 @@ static const CarRow rowsServo[] = {
   {ROW_LIM_SUB, "Sub-trim", nullptr, 0},
   {ROW_LIM_END, "End left", nullptr, 0, -1},
   {ROW_LIM_END, "End right", nullptr, 0, +1},
-  {ROW_TEST,    "Test sweep", nullptr, 0},
+  {ROW_TEST,    "Sweep", nullptr, 0},
 };
 
 static void channelName(char * buf, size_t len, int16_t ch)

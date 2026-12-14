@@ -1,0 +1,152 @@
+---
+# edgetx-car: keep up with EdgeTX. Every Monday (and on demand) this checks
+# EdgeTX's main branch (the 3.1 development line). If it has new commits, it
+# opens a pull request "EdgeTX:main -> car/main" (or keeps the open one, which
+# follows EdgeTX's main by itself), test-merges it, runs the MT12 tests on the
+# merged code and writes the result on the pull request. Merging stays a
+# manual step: press Merge when the result is good.
+name: edgetx-car EdgeTX update
+on:
+  schedule:
+    - cron: '17 9 * * 1'   # Mondays 09:17 UTC (06:17 in Brazil)
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: car-upstream
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: Look for EdgeTX commits
+    runs-on: ubuntu-latest
+    outputs:
+      new: ${{ steps.look.outputs.new }}
+      upstream: ${{ steps.look.outputs.upstream }}
+      clean: ${{ steps.merge.outputs.clean }}
+      conflicts: ${{ steps.merge.outputs.conflicts }}
+    steps:
+      - name: Check out car/main
+        uses: actions/checkout@v7
+        with:
+          ref: car/main
+          fetch-depth: 0
+
+      - name: Compare with EdgeTX main
+        id: look
+        run: |
+          git fetch --quiet https://github.com/EdgeTX/edgetx.git main
+          UP=$(git rev-parse FETCH_HEAD)
+          NEW=$(git rev-list --count HEAD..FETCH_HEAD)
+          echo "upstream=$UP" >> "$GITHUB_OUTPUT"
+          echo "new=$NEW" >> "$GITHUB_OUTPUT"
+          echo "EdgeTX main is at $UP: $NEW commit(s) not in car/main"
+
+      - name: Test merge
+        id: merge
+        if: steps.look.outputs.new != '0'
+        run: |
+          git config user.name "edgetx-car ci"
+          git config user.email "ci@users.noreply.github.com"
+          if git merge --no-commit --no-ff "${{ steps.look.outputs.upstream }}" > merge.log 2>&1; then
+            echo "clean=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "clean=false" >> "$GITHUB_OUTPUT"
+            {
+              echo "conflicts<<CONFLICTS"
+              git diff --name-only --diff-filter=U
+              echo "CONFLICTS"
+            } >> "$GITHUB_OUTPUT"
+          fi
+          git merge --abort 2>/dev/null || git reset --hard -q HEAD
+
+  tests:
+    name: MT12 tests on the merged code
+    needs: check
+    if: needs.check.outputs.clean == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    container:
+      image: ghcr.io/edgetx/edgetx-dev:latest
+      volumes:
+        - ${{ github.workspace }}:/src
+    steps:
+      - name: Check out car/main
+        uses: actions/checkout@v7
+        with:
+          ref: car/main
+          fetch-depth: 0
+
+      - name: Merge EdgeTX main
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git config user.name "edgetx-car ci"
+          git config user.email "ci@users.noreply.github.com"
+          git fetch --quiet https://github.com/EdgeTX/edgetx.git main
+          git merge --no-edit --no-ff "${{ needs.check.outputs.upstream }}"
+          git submodule update --init --recursive
+
+      - name: Fetch build dependencies
+        uses: ./.github/actions/fetch_deps
+
+      - name: Test mt12
+        env:
+          FLAVOR: mt12
+          CMAKE_BUILD_PARALLEL_LEVEL: 4
+        run: ./tools/commit-tests.sh
+
+  report:
+    name: Pull request
+    needs: [check, tests]
+    if: always() && needs.check.outputs.new != '0' && needs.check.result == 'success'
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      REPO: ${{ github.repository }}
+      NEW: ${{ needs.check.outputs.new }}
+      UP: ${{ needs.check.outputs.upstream }}
+      CLEAN: ${{ needs.check.outputs.clean }}
+      CONFLICTS: ${{ needs.check.outputs.conflicts }}
+      TESTS: ${{ needs.tests.result }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - name: Open or update the pull request
+        run: |
+          find_pr() {
+            gh pr list --repo "$REPO" --base car/main --head main --state open \
+              --json number,headRepositoryOwner \
+              --jq '.[] | select(.headRepositoryOwner.login == "EdgeTX") | .number' | head -1
+          }
+          PR=$(find_pr)
+          if [ -z "$PR" ]; then
+            {
+              echo "EdgeTX's main branch (the 3.1 development line) has commits that car/main does not have."
+              echo ""
+              echo "This pull request follows EdgeTX:main by itself. Every Monday a check writes below"
+              echo "whether it merges cleanly and whether the MT12 tests pass on the merged code."
+            } > body.md
+            gh pr create --repo "$REPO" --base car/main --head EdgeTX:main \
+              --title "Update from EdgeTX main (3.1 development)" --body-file body.md
+            PR=$(find_pr)
+          fi
+          {
+            echo "Check: EdgeTX main at \`${UP:0:10}\`, $NEW commit(s) to bring in."
+            echo ""
+            if [ "$CLEAN" = "true" ]; then
+              echo "- Merge: clean"
+              if [ "$TESTS" = "success" ]; then
+                echo "- MT12 tests on the merged code: passed"
+              else
+                echo "- MT12 tests on the merged code: **failed** (see the run)"
+              fi
+            else
+              echo "- Merge: **conflicts** in:"
+              printf '%s\n' "$CONFLICTS" | sed '/^$/d; s/^/  - /'
+            fi
+            echo ""
+            echo "Run: $RUN_URL"
+          } > comment.md
+          gh pr comment "$PR" --repo "$REPO" --body-file comment.md

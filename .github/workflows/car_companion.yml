@@ -9,10 +9,12 @@ on:
     branches:
       - 'car/**'
   workflow_dispatch:
+  workflow_call:
 
 concurrency:
-  group: car-companion-${{ github.ref }}
-  cancel-in-progress: true
+  # a release build (called from another workflow) is never cancelled
+  group: car-companion-${{ github.ref }}-${{ github.workflow }}
+  cancel-in-progress: ${{ github.workflow == 'edgetx-car Windows Companion' }}
 
 jobs:
   wasm-mt12:
