@@ -43,6 +43,10 @@ static constexpr uint8_t CAR_INPUT_ST = 0;
 
 static volatile bool carSettingsDirty = false;
 
+// switch names (storage/yaml/yaml_datastructs_funcs.cpp)
+int32_t carSwitchParse(const char * val, uint8_t len);
+void carSwitchFormat(int32_t sw, char * buf, size_t len);
+
 void carSettingsDefaults()
 {
 #define CAR_DEF(f, k, mn, mx, d) carSettings.f = d;
@@ -74,8 +78,14 @@ void carSettingsLoad()
     if (klen >= sizeof(key)) klen = sizeof(key) - 1;
     memcpy(key, p, klen);
     key[klen] = '\0';
-    char * end;
-    long v = strtol(eq + 1, &end, 10);
+    const char * val = eq + 1;
+    const char * end = val;
+    while (*end && *end != ';') end++;
+    // numbers, or a switch by name ("SA2", "!SB0"); older files: numbers
+    long v;
+    bool isNum = (*val >= '0' && *val <= '9') || (*val == '-' && val[1] >= '0' && val[1] <= '9');
+    if (isNum) v = strtol(val, nullptr, 10);
+    else v = carSwitchParse(val, (uint8_t)min<size_t>(end - val, 32));
 #define CAR_PARSE(f, k, mn, mx, d) \
     if (!strcmp(key, k)) carSettings.f = clampSetting(v, mn, mx); else
     CAR_SETTINGS(CAR_PARSE)
@@ -99,9 +109,16 @@ static void carSettingsSave()
   int len = 0;
   buf[0] = '\0';
   // only values that differ from the default are written
+  // switches (range -512..512) are written by name, like the model file
 #define CAR_SAVE(f, k, mn, mx, d)                                          \
-  if (carSettings.f != (d) && len < (int)sizeof(buf) - 16)                 \
-    len += snprintf(buf + len, sizeof(buf) - len, "%s=%d;", k, (int)carSettings.f);
+  if (carSettings.f != (d) && len < (int)sizeof(buf) - 24) {               \
+    char sw[16] = "";                                                      \
+    if ((mn) == -512 && (mx) == 512) carSwitchFormat(carSettings.f, sw, sizeof(sw)); \
+    if (sw[0])                                                             \
+      len += snprintf(buf + len, sizeof(buf) - len, "%s=%s;", k, sw);      \
+    else                                                                   \
+      len += snprintf(buf + len, sizeof(buf) - len, "%s=%d;", k, (int)carSettings.f); \
+  }
   CAR_SETTINGS(CAR_SAVE)
 #undef CAR_SAVE
 

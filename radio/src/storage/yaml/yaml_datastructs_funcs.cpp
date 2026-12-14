@@ -1584,6 +1584,41 @@ static bool w_swtchSrc_unquoted(const YamlNode* node, uint32_t val,
     return true; // ignore error
 }
 
+#if defined(CAR_FORK)
+// edgetx-car: switches in the car settings (model User Data "car") are kept
+// by name, as in the model file ("SA2", "!SB0"), so Companion can show them.
+int32_t carSwitchParse(const char* val, uint8_t len)
+{
+  return (int32_t)r_swtchSrc(nullptr, val, len);
+}
+
+struct CarSwitchText {
+  char* p;
+  size_t left;
+};
+
+static bool carSwitchWrite(void* opaque, const char* str, size_t len)
+{
+  auto b = (CarSwitchText*)opaque;
+  if (len >= b->left) return false;
+  memcpy(b->p, str, len);
+  b->p += len;
+  b->left -= len;
+  *b->p = '\0';
+  return true;
+}
+
+void carSwitchFormat(int32_t sw, char* buf, size_t len)
+{
+  YamlNode node;
+  memset(&node, 0, sizeof(node));
+  node.size = 32;
+  CarSwitchText b = {buf, len};
+  buf[0] = '\0';
+  w_swtchSrc_unquoted(&node, (uint32_t)sw, carSwitchWrite, &b);
+}
+#endif
+
 bool w_swtchSrc(const YamlNode* node, uint32_t val, yaml_writer_func wf, void* opaque)
 {
   if (!wf(opaque,"\"",1)

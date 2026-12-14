@@ -80,7 +80,7 @@ ModelEdit::ModelEdit(QWidget * parent, RadioData & radioData, int modelId, Firmw
   s1.report("Setup");
 
   // edgetx-car: car type and car functions (CAR SETUP on the radio)
-  addTab(new CarPanel(this, model, generalSettings, firmware), tr("Car"));
+  addTab(new CarPanel(this, model, generalSettings, firmware, sharedItemModels), tr("Car"));
   s1.report("Car");
 
   if (firmware->getCapability(Heli)) {

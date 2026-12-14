@@ -10,6 +10,16 @@
 
 #include "carpanel.h"
 #include "eeprominterface.h"
+#include "filtereditemmodels.h"
+#include "compounditemmodels.h"
+#include "firmwares/edgetx/yaml_rawswitch.h"
+
+#include <QPainter>
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <QPainterPath>
+#include <functional>
 
 #include <QComboBox>
 #include <QDoubleSpinBox>
@@ -41,6 +51,7 @@ static const QStringList escNames = {"4WD", "Front", "Rear"};
 static const QStringList tcNames = {"Pulse", "Ramp"};
 static const QStringList timerNames = {"Timer 1", "Lap", "Run"};
 static const QStringList carTypeNames = {"Race", "Bash", "Crawler", "Drift"};
+static const QStringList cellNames = {"Auto", "1S", "2S", "3S", "4S", "5S", "6S", "7S", "8S"};
 
 enum CarSection {
   S_STEERING, S_THROTTLE, S_ENGINE, S_LAUNCH, S_ABS, S_TRACTION, S_4WS,
@@ -73,7 +84,9 @@ static const char * const sectionHelp[S_COUNT] = {
   "main screen.",
   "Pots S1..S4 can set a car function live, between the Min and Max values.",
   "EasyLap lap timing, the big timer on the Drive page, and racing mode (menus locked).",
-  "The throttle warning is always on. Failsafe is set in the receiver (ELRS Lua > Failsafe).",
+  "The throttle warning is always on. Cell alarm: warns when the car battery drops under this "
+  "voltage per cell. Cells Auto counts LiPo/LiFe cells when the battery connects; set the "
+  "count for other packs. Failsafe is set in the receiver (ELRS Lua > Failsafe).",
   "The output channels the car functions work on."};
 
 struct CarPanel::Field {
@@ -180,7 +193,8 @@ static const QList<CarPanel::Field> & fields()
     ONOFF(S_LAPS, "Lap beeps", "lpb", 1),
     SW(S_LAPS, "Racing mode switch", "rcs"),
 
-    NUM(S_SAFETY, "Car battery low", "vla", 0, 250, 0, 1, " V", "OFF"),
+    NUM(S_SAFETY, "Cell alarm (per cell)", "vca", 0, 420, 0, 2, " V", "OFF"),
+    CHOICE(S_SAFETY, "Cells", "vcn", 0, cellNames),
 
     CH(S_CHANNELS, "Steering channel", "stc", 1, 1),
     CH(S_CHANNELS, "Throttle channel", "thc", 1, 2),
@@ -216,6 +230,12 @@ void CarPanel::store()
   QMap<QString, QString> rest = values;
   for (const Field & f : fields()) {
     rest.remove(f.key);
+    if (f.kind == CF_SW) {
+      // the radio writes switches by name ("SA2", "!SB0"); none = left out
+      const QString sw = values.value(f.key);
+      if (!sw.isEmpty() && sw != "0" && sw != "NONE") text += QString("%1=%2;").arg(f.key, sw);
+      continue;
+    }
     int v = value(f);
     if (v != f.def) text += QString("%1=%2;").arg(f.key).arg(v);
   }
@@ -245,17 +265,107 @@ int CarPanel::value(const Field & f) const
   return qBound(f.min, v, f.max);
 }
 
+int CarPanel::value(const char * key) const
+{
+  for (const Field & f : fields())
+    if (!strcmp(f.key, key)) return value(f);
+  return 0;
+}
+
 void CarPanel::setValue(const Field & f, int v)
 {
   values[f.key] = QString::number(qBound(f.min, v, f.max));
-  if (!lock) store();
+  if (!lock) {
+    store();
+    for (CarPreview * pv : previews) pv->update();
+  }
 }
+
+// ---------------------------------------------------------------- previews
+//
+// The same shapes the radio draws next to its settings: transfer curves for
+// steering and throttle, output over time for ABS, traction and launch.
+
+static constexpr int RESX = 1024;
+
+static int pct(int x, int p) { return x * p / 100; }
+
+static int expoCurve(int x, int k)
+{
+  if (!k) return x;
+  bool neg = x < 0;
+  double a = std::min(1.0, std::abs(x) / double(RESX));
+  double kk = k / 100.0;
+  double y = kk >= 0 ? kk * a * a * a + (1 - kk) * a
+                     : 1 - (-kk * (1 - a) * (1 - a) * (1 - a) + (1 + kk) * (1 - a));
+  int r = int(y * RESX + 0.5);
+  return neg ? -r : r;
+}
+
+class CarPreview : public QWidget
+{
+  public:
+    enum Kind { CURVE, TIMELINE };
+    CarPreview(QWidget * parent, Kind kind, const QString & label,
+               std::function<int(int)> fn, std::function<int()> span = nullptr):
+      QWidget(parent), kind(kind), label(label), fn(fn), span(span)
+    {
+      setMinimumSize(240, 170);
+      setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
+    }
+
+  protected:
+    void paintEvent(QPaintEvent *) override
+    {
+      QPainter p(this);
+      p.setRenderHint(QPainter::Antialiasing);
+      const QRectF r(30, 8, width() - 40, height() - 34);
+      p.fillRect(rect(), palette().base());
+      p.setPen(QPen(palette().mid().color(), 1, Qt::DotLine));
+      p.drawRect(r);
+      QPainterPath path;
+      if (kind == CURVE) {
+        p.drawLine(QPointF(r.center().x(), r.top()), QPointF(r.center().x(), r.bottom()));
+        p.drawLine(QPointF(r.left(), r.center().y()), QPointF(r.right(), r.center().y()));
+        for (int i = 0; i <= 200; i++) {
+          int in = -RESX + 2 * RESX * i / 200;
+          int out = std::max(-RESX, std::min(RESX, fn(in)));
+          QPointF pt(r.left() + r.width() * i / 200, r.center().y() - r.height() / 2 * out / RESX);
+          i ? path.lineTo(pt) : path.moveTo(pt);
+        }
+        p.setPen(palette().text().color());
+        p.drawText(QRectF(0, r.bottom() + 4, width(), 18), Qt::AlignCenter, label + tr(" in -> out"));
+      } else {
+        int ms = span ? span() : 500;
+        for (int i = 0; i <= 300; i++) {
+          int t = ms * i / 300;
+          int v = std::max(0, std::min(100, fn(t)));
+          QPointF pt(r.left() + r.width() * i / 300, r.bottom() - r.height() * v / 100);
+          i ? path.lineTo(pt) : path.moveTo(pt);
+        }
+        p.setPen(palette().text().color());
+        p.drawText(QRectF(0, r.bottom() + 4, width(), 18), Qt::AlignCenter,
+                   QString("%1 over %2 s").arg(label).arg(ms / 1000.0, 0, 'f', 2));
+      }
+      p.setPen(QPen(palette().highlight().color(), 2));
+      p.drawPath(path);
+    }
+
+  private:
+    Kind kind;
+    QString label;
+    std::function<int(int)> fn;
+    std::function<int()> span;
+};
 
 // ---------------------------------------------------------------- UI
 
-CarPanel::CarPanel(QWidget * parent, ModelData & model, GeneralSettings & generalSettings, Firmware * firmware):
+CarPanel::CarPanel(QWidget * parent, ModelData & model, GeneralSettings & generalSettings, Firmware * firmware,
+                   CompoundItemModelFactory * sharedItemModels):
   ModelPanel(parent, model, generalSettings, firmware)
 {
+  switchModel = new FilteredItemModel(sharedItemModels->getItemModel(AbstractItemModel::IMID_RawSwitch),
+                                      RawSwitch::MixesContext);
   load();
 
   auto * top = new QVBoxLayout(this);
@@ -290,6 +400,11 @@ CarPanel::CarPanel(QWidget * parent, ModelData & model, GeneralSettings & genera
   sections->setCurrentRow(0);
 
   update();
+}
+
+CarPanel::~CarPanel()
+{
+  delete switchModel;
 }
 
 QWidget * CarPanel::buildSection(int section)
@@ -360,16 +475,92 @@ QWidget * CarPanel::buildSection(int section)
       }
 
       case CF_SW: {
-        // switch codes are the radio's own: choose them on the radio
-        auto * l = new QLabel(page);
-        l->setToolTip(tr("Choose the switch on the radio (CAR SETUP)"));
-        w = l;
+        auto * cb = new QComboBox(page);
+        cb->setModel(switchModel);
+        connect(cb, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this, idx, cb](int i) {
+          if (lock || i < 0) return;
+          const Field & f = fields()[idx];
+          bool ok = false;
+          RawSwitch rs(cb->itemData(i).toInt(&ok));
+          if (!ok) return;
+          if (rs.toValue() == 0) values.remove(f.key);
+          else values[f.key] = QString::fromStdString(YamlRawSwitchEncode(rs));
+          store();
+        });
+        w = cb;
         break;
       }
     }
 
     w->setProperty("carField", idx);
     form->addRow(tr(f.label), w);
+  }
+
+  CarPreview * pv = nullptr;
+  auto V = [this](const char * k) { return value(k); };
+  switch (section) {
+    case S_STEERING:
+      pv = new CarPreview(page, CarPreview::CURVE, tr("Steering"), [V](int x) {
+        return x < 0 ? pct(x, V("stl")) : pct(x, V("str"));
+      });
+      break;
+    case S_THROTTLE:
+      pv = new CarPreview(page, CarPreview::CURVE, tr("Throttle"), [V](int x) {
+        if (x > 20) {
+          x = std::min(RESX, x * 100 / V("tff"));
+          x = expoCurve(x, V("tfe"));
+          int pu = pct(RESX, V("tpu"));
+          if (pu) x = pu + x * (RESX - pu) / RESX;
+          return pct(x, V("tfr"));
+        }
+        if (x < -20) {
+          x = std::max(-RESX, x * 100 / V("tbf"));
+          x = expoCurve(x, V("tbe"));
+          return pct(x, V("tbr"));
+        }
+        return V("tns") ? 0 : -pct(RESX, V("tnb"));
+      });
+      break;
+    case S_LAUNCH:
+      pv = new CarPreview(page, CarPreview::TIMELINE, tr("Throttle"), [V](int t) {
+        if (t < 30) return 0;
+        t -= 30;
+        int l = V("tla"), hold = V("lch") * 10, ramp = V("lcr") * 10;
+        if (!l) return 100;
+        if (t < hold) return l;
+        if (t < hold + ramp) return l + (100 - l) * (t - hold) / std::max(1, ramp);
+        return 100;
+      }, [V]() { return std::max(400, (V("lch") + V("lcr")) * 10 * 4 / 3); });
+      break;
+    case S_ABS:
+      pv = new CarPreview(page, CarPreview::TIMELINE, tr("Brake"), [V](int t) {
+        if (t < 40) return 0;
+        t -= 40;
+        if (!V("abo") || t < V("abt") * 10) return 100;
+        int period = 1000 / std::max(1, V("abh"));
+        int phase = (t - V("abt") * 10) % period;
+        return phase < period * V("abd") / 100 ? 100 : 100 - V("abr");
+      }, []() { return 500; });
+      break;
+    case S_TRACTION:
+      pv = new CarPreview(page, CarPreview::TIMELINE, tr("Throttle"), [V](int t) {
+        if (t < 40) return 0;
+        t -= 40;
+        if (!V("tco")) return 100;
+        if (V("tcm") == 1) {
+          int rise = V("tcr") * 10;
+          return t >= rise ? 100 : 100 * t / std::max(1, rise);
+        }
+        int period = 1000 / std::max(1, V("tch"));
+        return t % period < period * V("tcd") / 100 ? 100 : 100 - V("tcc");
+      }, [V]() { return V("tcm") == 1 ? std::max(300, V("tcr") * 15) : 500; });
+      break;
+    default:
+      break;
+  }
+  if (pv) {
+    v->addWidget(pv);
+    previews.append(pv);
   }
 
   auto * reset = new QPushButton(tr("Reset %1 to defaults").arg(tr(sectionNames[section])), page);
@@ -410,12 +601,21 @@ void CarPanel::update()
       } else if (auto * db = qobject_cast<QDoubleSpinBox *>(w)) {
         db->setValue(v / (f.prec == 2 ? 100.0 : 10.0));
       } else if (auto * cb = qobject_cast<QComboBox *>(w)) {
-        if (f.kind == CF_CH) cb->setCurrentIndex(qMax(0, cb->findData(v)));
-        else cb->setCurrentIndex(v);
-      } else if (auto * l = qobject_cast<QLabel *>(w)) {
-        l->setText(v ? tr("assigned (change it on the radio)") : tr("none (assign on the radio)"));
+        if (f.kind == CF_SW) {
+          // switch names as in the model file; old numeric values show as none
+          const QString sw = values.value(f.key);
+          bool numeric = false;
+          sw.toInt(&numeric);
+          int code = (sw.isEmpty() || numeric) ? 0 : YamlRawSwitchDecode(sw.toStdString()).toValue();
+          cb->setCurrentIndex(qMax(0, cb->findData(code)));
+        } else if (f.kind == CF_CH) {
+          cb->setCurrentIndex(qMax(0, cb->findData(v)));
+        } else {
+          cb->setCurrentIndex(v);
+        }
       }
     }
   }
   lock = false;
+  for (CarPreview * pv : previews) pv->update();
 }

@@ -442,14 +442,25 @@ static uint8_t scanCarType(uint8_t id)
   GET_FILENAME(fname, MODELS_PATH, model_idx, YAML_EXT);
   FIL file;
   if (f_open(&file, fname, FA_READ) != FR_OK) return 0;
-  char line[32];
+  // looks for "carType:" at the start of a line (top-level key)
+  static const char key[] = "\ncarType:";
+  const uint8_t keyLen = sizeof(key) - 1;
+  uint8_t matched = 1;   // the file start counts as a line start
+  bool found = false;
   uint8_t type = 0;
-  while (f_gets(line, sizeof(line), &file)) {
-    if (strncmp(line, "carType:", 8) == 0) {
-      const char * p = line + 8;
-      while (*p == ' ') p++;
-      if (*p >= '0' && *p <= '3') type = *p - '0';
-      break;
+  char buf[128];
+  UINT got;
+  while (!found && f_read(&file, buf, sizeof(buf), &got) == FR_OK && got > 0) {
+    for (UINT i = 0; i < got; i++) {
+      char c = buf[i];
+      if (matched == keyLen) {
+        if (c == ' ') continue;
+        if (c >= '0' && c <= '3') type = c - '0';
+        found = true;
+        break;
+      }
+      if (c == key[matched]) matched++;
+      else matched = (c == '\n') ? 1 : 0;
     }
   }
   f_close(&file);

@@ -20,6 +20,9 @@
 #include <QString>
 
 class QComboBox;
+class CompoundItemModelFactory;
+class FilteredItemModel;
+class CarPreview;
 class QListWidget;
 class QStackedWidget;
 class QWidget;
@@ -29,8 +32,9 @@ class CarPanel : public ModelPanel
     Q_OBJECT
 
   public:
-    CarPanel(QWidget * parent, ModelData & model, GeneralSettings & generalSettings, Firmware * firmware);
-    virtual ~CarPanel() {}
+    CarPanel(QWidget * parent, ModelData & model, GeneralSettings & generalSettings, Firmware * firmware,
+             CompoundItemModelFactory * sharedItemModels);
+    virtual ~CarPanel();
     void update() override;
 
     struct Field;   // one car setting (table in car.cpp)
@@ -39,7 +43,11 @@ class CarPanel : public ModelPanel
     QWidget * buildSection(int section);
     void load();
     void store();
+  public:
     int value(const Field & f) const;
+    int value(const char * key) const;
+
+  private:
     void setValue(const Field & f, int v);
     void resetSection(int section);
 
@@ -49,4 +57,6 @@ class CarPanel : public ModelPanel
     QStackedWidget * pages = nullptr;
     QList<QWidget *> pageWidgets;
     bool lock = false;
+    FilteredItemModel * switchModel = nullptr;
+    QList<CarPreview *> previews;
 };
