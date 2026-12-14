@@ -175,7 +175,7 @@ void carLapsClear();
 bool carLapsMuted();
 void carLapsToggleMute();
 
-// lap time text "17.069" (buf >= 10)
+// lap time text "17.069" (buf >= 16)
 void carFormatLap(char * buf, uint32_t ms);
 
 // ENTER held at power-on: open the model list on the first main screen

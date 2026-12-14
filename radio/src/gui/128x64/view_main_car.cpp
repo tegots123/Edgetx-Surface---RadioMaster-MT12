@@ -483,7 +483,7 @@ static void drawCarChannelsPage()
 static void drawCarDriftPage()
 {
   const CarSettings & c = carSettings;
-  char buf[12];
+  char buf[24];
 
   // gyro gain, big
   lcdDrawText(2, 12, "GYRO", SMLSIZE);

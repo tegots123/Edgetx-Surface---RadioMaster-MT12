@@ -448,7 +448,7 @@ bool carTrackKey(uint8_t trimIdx, bool up, bool first)
 
     case CAR_KEY_LAP_TARGET: {
       c.lapTarget = stepSetting(c.lapTarget, up, 0, 9999, 10);
-      char buf[12];
+      char buf[16];
       if (c.lapTarget == 0)
         strcpy(buf, "OFF");
       else
@@ -496,7 +496,8 @@ void carLapsToggleMute() { lapMuted = !lapMuted; }
 
 void carFormatLap(char * buf, uint32_t ms)
 {
-  snprintf(buf, 10, "%u.%03u", (unsigned)(ms / 1000), (unsigned)(ms % 1000));
+  if (ms > 999999) ms = 999999;  // 999.999 s: keeps the text short
+  snprintf(buf, 16, "%u.%03u", (unsigned)(ms / 1000), (unsigned)(ms % 1000));
 }
 
 static void pushLapEvent(const CarLapEvent & e)
@@ -675,7 +676,7 @@ static void checkVoltageAlarm(uint32_t now)
     if (now - voltLowSince > 2000 && (int32_t)(now - voltAlarmNext) >= 0) {
       AUDIO_WARNING1();
       haptic.play(30, 10, PLAY_NOW);
-      char buf[12];
+      char buf[24];
       snprintf(buf, sizeof(buf), "%d.%dV", (int)(v / 10), (int)(v % 10));
       showPopup("CAR BATT LOW", buf);
       voltAlarmNext = now + 15000;
