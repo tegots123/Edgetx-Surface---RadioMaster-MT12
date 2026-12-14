@@ -649,6 +649,77 @@ const char * carPopupValue() { return popupValue; }
 
 // ================================================================ track keys
 
+// ---- feedback for track keys: played from carPeriodic once the key has
+// been still for half a second (a held key steps quickly: say only the end)
+static volatile uint8_t feedbackFn = 0;   // CarKeyFunction, 0 = nothing pending
+static volatile uint32_t feedbackAt = 0;
+
+static void queueFeedback(uint8_t fn)
+{
+  feedbackFn = fn;
+  feedbackAt = time_get_ms();
+}
+
+// "/SOUNDS/<lang>/car/<name>.wav" if it is on the SD card
+static bool playCarSound(const char * name)
+{
+  char path[AUDIO_FILENAME_MAXLEN + 1];
+  char * str = getAudioPath(path);
+  snprintf(str, sizeof(path) - (str - path), "car/%s.wav", name);
+  FILINFO info;
+  if (f_stat(path, &info) != FR_OK) return false;
+  audioQueue.playFile(path);
+  return true;
+}
+
+static void beepOnOff(bool on)
+{
+  if (on) {
+    audioQueue.playTone(1500, 60, 20);
+    audioQueue.playTone(2200, 80, 0);
+  } else {
+    audioQueue.playTone(2200, 60, 20);
+    audioQueue.playTone(1500, 80, 0);
+  }
+}
+
+static void playKeyFeedback(uint8_t fn)
+{
+  const CarSettings & c = carSettings;
+  const bool voice = c.keyVoice == 2;
+  switch (fn) {
+    case CAR_KEY_ABS:
+      if (!(voice && playCarSound(c.absOn ? "abs_on" : "abs_off"))) beepOnOff(c.absOn);
+      return;
+    case CAR_KEY_TC:
+      if (!(voice && playCarSound(c.tcOn ? "tc_on" : "tc_off"))) beepOnOff(c.tcOn);
+      return;
+    case CAR_KEY_4WS_MODE:
+    case CAR_KEY_ESC_MODE: {
+      // one short beep per mode number (1 = first mode)
+      int mode = fn == CAR_KEY_4WS_MODE ? c.ws4Mode : c.escMode;
+      for (int i = 0; i <= mode; i++) audioQueue.playTone(1800, 50, 80);
+      return;
+    }
+    default:
+      break;
+  }
+  if (!voice) return;   // beeps: the trim beep already sounded on each step
+  switch (fn) {
+    case CAR_KEY_ST_DR: playNumber(c.stDr, UNIT_PERCENT, 0, 0); break;
+    case CAR_KEY_ST_EXPO: playNumber(c.stExpo, UNIT_PERCENT, 0, 0); break;
+    case CAR_KEY_TH_FWD: playNumber(c.thFwdRate, UNIT_PERCENT, 0, 0); break;
+    case CAR_KEY_TH_BRAKE: playNumber(c.thBrkRate, UNIT_PERCENT, 0, 0); break;
+    case CAR_KEY_PUNCH: playNumber(c.thPunch, UNIT_PERCENT, 0, 0); break;
+    case CAR_KEY_NEUT_BRAKE: playNumber(c.thNeutBrk, UNIT_PERCENT, 0, 0); break;
+    case CAR_KEY_GYRO:
+      playNumber(swOn(c.gyroSw) ? c.gyroGain2 : c.gyroGain1, UNIT_PERCENT, 0, 0);
+      break;
+    case CAR_KEY_LAP_TARGET: playNumber(c.lapTarget, UNIT_SECONDS, PREC2, 0); break;
+    default: break;
+  }
+}
+
 static int16_t stepSetting(int16_t v, bool up, int mn, int mx, int step = 1)
 {
   return clampSetting(v + (up ? step : -step), mn, mx);
@@ -768,6 +839,7 @@ bool carTrackKey(uint8_t trimIdx, bool up, bool first)
   }
 
   carSettingsChanged();
+  queueFeedback((uint8_t)fn);
   return true;
 }
 
@@ -1242,6 +1314,13 @@ void carPeriodic()
 
   checkVoltageAlarm(now);
   checkReceiverAlarm(now);
+
+  // track key feedback, once the key is still
+  if (feedbackFn && now - feedbackAt > 500) {
+    uint8_t fn = feedbackFn;
+    feedbackFn = 0;
+    playKeyFeedback(fn);
+  }
 }
 
 #endif  // CAR_FORK

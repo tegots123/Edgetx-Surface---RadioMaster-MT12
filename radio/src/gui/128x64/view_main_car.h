@@ -40,3 +40,8 @@ void carNewModelWizard();
 
 // full lap list (Laps page menu); include after edgetx.h
 void menuCarAllLaps(event_t event);
+
+// Drive page ENTER: quick adjust; setup wizard; copy from another model
+void menuCarQuick(event_t event);
+void menuCarWizard(event_t event);
+void menuCarCopy(event_t event);

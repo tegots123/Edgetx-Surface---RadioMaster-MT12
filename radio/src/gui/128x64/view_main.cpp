@@ -409,6 +409,10 @@ void menuMainView(event_t event)
       carShowPopup("RACING MODE", "LOCKED");
     }
     if (event != EVT_ENTRY) event = 0;
+  } else if (carMainPage == CAR_VIEW_DRIVE && event == EVT_KEY_BREAK(KEY_ENTER)) {
+    // Drive page: ENTER opens quick adjust
+    pushMenu(menuCarQuick);
+    event = 0;
   } else if (carMainPage == CAR_VIEW_LAPS && event == EVT_KEY_BREAK(KEY_ENTER)) {
     // Laps page: ENTER opens the run menu
     POPUP_MENU_ADD_ITEM(carLapsMuted() ? CAR_MENU_UNMUTE : CAR_MENU_MUTE);

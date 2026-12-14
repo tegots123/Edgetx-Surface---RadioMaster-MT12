@@ -114,6 +114,15 @@
   X(cellAlarm,  "vca", 0, 420, 0)               \
   X(cells,      "vcn", 0, 8, 0)                 \
   X(battSensor, "vbs", 0, MAX_TELEMETRY_SENSORS, 0) \
+  /* feedback when a track key changes a value: 0 off, 1 beeps, 2 voice */ \
+  X(keyVoice,   "kvo", 0, 2, 1)                 \
+  /* quick adjust (Drive page ENTER): up to 6 items, all 0 = car type list */ \
+  X(quick1,     "q1", 0, 30, 0)                 \
+  X(quick2,     "q2", 0, 30, 0)                 \
+  X(quick3,     "q3", 0, 30, 0)                 \
+  X(quick4,     "q4", 0, 30, 0)                 \
+  X(quick5,     "q5", 0, 30, 0)                 \
+  X(quick6,     "q6", 0, 30, 0)                 \
   /* racing mode: trims (bits T1..T5) and knobs (bits S1..S4) it locks */ \
   X(raceLockT,  "rlt", 0, 31, 0)                \
   X(raceLockS,  "rls", 0, 15, 0)                \

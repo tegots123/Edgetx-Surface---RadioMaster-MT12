@@ -12,6 +12,7 @@
 #if defined(CAR_FORK)
 
 #include "car/car.h"
+#include "os/time.h"
 #include "gui/128x64/view_main_car.h"
 #include "telemetry/telemetry.h"
 #include "telemetry/crossfire.h"
