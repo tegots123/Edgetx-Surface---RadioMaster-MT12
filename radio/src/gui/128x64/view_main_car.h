@@ -11,6 +11,7 @@
 // edgetx-car driving screens (MT12, CAR_FORK only)
 enum CarMainViews {
   CAR_VIEW_DRIVE,
+  CAR_VIEW_LAPS,
   CAR_VIEW_CHANNELS,
   CAR_VIEW_COUNT
 };
@@ -20,7 +21,7 @@ enum CarType {
   CAR_TYPE_RACE,
   CAR_TYPE_BASH,
   CAR_TYPE_CRAWLER,
-  CAR_TYPE_DRIFT,  // uses the Race layout until the drift screen exists
+  CAR_TYPE_DRIFT,
   CAR_TYPE_COUNT
 };
 

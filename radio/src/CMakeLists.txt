@@ -247,6 +247,10 @@ include_directories(${CMAKE_CURRENT_BINARY_DIR}/bitmaps/${BITMAPS_DIR})
 include(gui/CMakeLists.txt)
 
 # TODO: move to storage/
+if(CAR_FORK)
+  set(SRC ${SRC} car/car.cpp)
+endif()
+
 set(SRC ${SRC} storage/storage_common.cpp)
 set(SRC ${SRC} storage/sdcard_common.cpp)
 set(SRC ${SRC} storage/sdcard_yaml.cpp)

@@ -20,6 +20,9 @@
  */
 
 #include "edgetx.h"
+#if defined(CAR_FORK)
+#include "car/car.h"
+#endif
 #include "os/sleep.h"
 #include "timers_driver.h"
 #include "tasks/mixer_task.h"
@@ -172,6 +175,9 @@ static void sanitizeMixerLines()
 
 void postModelLoad(bool alarms)
 {
+#if defined(CAR_FORK)
+  carSettingsLoad();
+#endif
 #if defined(COLORLCD)
   if (!g_model.hasScreenData(0))
     LayoutFactory::loadDefaultLayout();

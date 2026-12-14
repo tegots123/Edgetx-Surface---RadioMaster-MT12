@@ -22,6 +22,7 @@ set(GUI_SRC
 if(CAR_FORK)
   set(GUI_SRC ${GUI_SRC}
     view_main_car.cpp
+    model_car_setup.cpp
   )
 endif()
 

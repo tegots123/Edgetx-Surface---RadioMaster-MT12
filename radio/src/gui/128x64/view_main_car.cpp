@@ -15,9 +15,11 @@
 
 // edgetx-car: driving screens for the RadioMaster MT12 (128x64).
 //
-//  Page 1 "Drive":    top line, race timer + lap block, ST/TH trims,
-//                     steering D/R, steering expo and brake.
-//  Page 2 "Channels": what the car receives, with channel names.
+//  Page 1 "Drive":    layout from the model's car type (Race, Bash,
+//                     Crawler, Drift).
+//  Page 2 "Laps":     EasyLap lap list, best, average, lap navigate.
+//  Page 3 "Channels": what the car receives, with channel names.
+//  A track-key popup is drawn over any page.
 //
 // Only built when CAR_FORK is defined.
 
@@ -28,6 +30,8 @@
 #include "telemetry/sensor_names.h"
 #include "mixes.h"
 #include "view_main_car.h"
+#include "car/car.h"
+#include "os/time.h"
 
 #if defined(CAR_FORK)
 
@@ -144,12 +148,14 @@ static void drawCarVoltage(coord_t xr, coord_t y)  // car battery, from RxBt
 
 static void drawCarTopLine(uint8_t page, bool showVoltage)
 {
-  // model name, first 5 characters (the rest of the line is busy)
+  // model name, first 5 characters (the rest of the line is busy);
+  // shown inverted while racing mode locks the menus
+  LcdFlags nameFlags = carRacingMode() ? INVERS : 0;
   if (g_model.header.name[0]) {
-    lcdDrawSizedText(1, 1, g_model.header.name, 5);
+    lcdDrawSizedText(1, 1, g_model.header.name, 5, nameFlags);
   } else {
-    lcdDrawText(1, 1, "MOD");
-    lcdDrawNumber(lcdNextPos, 1, g_eeGeneral.currModel + 1, LEADING0, 2);
+    lcdDrawText(1, 1, "MOD", nameFlags);
+    lcdDrawNumber(lcdNextPos, 1, g_eeGeneral.currModel + 1, LEADING0 | nameFlags, 2);
   }
 
 #if defined(RTCLOCK)
@@ -210,11 +216,29 @@ static void drawCarRacePage()
     }
   }
 
-  // lap block: filled by EasyLap in a later step
+  // lap block: EasyLap laps
   lcdDrawSolidVerticalLine(76, 11, 25);
-  drawLapLine(12, "LAST", "--.---");
-  drawLapLine(20, "BEST", "--.---");
-  drawLapLine(28, "LAP", "--");
+  char buf[16];
+  if (carLaps.count) {
+    carFormatLap(buf, carLaps.laps[carLaps.count - 1].ms);
+    drawLapLine(12, "LAST", buf);
+    carFormatLap(buf, carLaps.bestMs);
+    drawLapLine(20, "BEST", buf);
+  } else {
+    drawLapLine(12, "LAST", carLaps.waiting ? "WAIT" : "--.---");
+    drawLapLine(20, "BEST", "--.---");
+  }
+  if (carSettings.lapTarget > 0 && carLaps.count) {
+    // lap navigate: last lap against the target (+ slower, - faster)
+    int32_t d = (int32_t)(carLaps.laps[carLaps.count - 1].ms / 10) - carSettings.lapTarget;
+    snprintf(buf, sizeof(buf), "%c%d.%02d", d < 0 ? '-' : '+', (int)(abs(d) / 100), (int)(abs(d) % 100));
+    drawLapLine(28, "NAV", buf);
+  } else if (carLaps.total) {
+    snprintf(buf, sizeof(buf), "%u", (unsigned)carLaps.total);
+    drawLapLine(28, "LAP", buf);
+  } else {
+    drawLapLine(28, "LAP", "--");
+  }
   lcdDrawHorizontalLine(0, 37, LCD_W, DOTTED);
 
   drawCarTrim(42, "ST", ADC_MAIN_ST);
@@ -247,6 +271,7 @@ static void drawCarRacePage()
   }
 
   int brk = lineWeight(br);
+  if (brk >= 0) brk = brk * carSettings.thBrkRate / 100;
   lcdDrawText(LCD_W - 2, 58, "%", RIGHT | SMLSIZE);
   if (brk >= 0)
     lcdDrawNumber(lcdLastLeftPos, 58, brk, RIGHT | SMLSIZE);
@@ -350,7 +375,8 @@ static void drawChannelLabel(coord_t x, coord_t y, uint8_t ch)
 
 static void drawCarCrawlerPage()
 {
-  const int rear = findRearSteerChannel();
+  const int rear = carChannelValid(carSettings.ws4Ch) ? carSettings.ws4Ch - 1
+                                                     : findRearSteerChannel();
   const int front = channelPercent(0);
   const int rearPct = rear >= 0 ? channelPercent(rear) : 0;
 
@@ -399,7 +425,9 @@ static void drawCarCrawlerPage()
   }
 
   const char * mode = "2WS";
-  if (rear >= 0) {
+  if (carChannelValid(carSettings.ws4Ch)) {
+    mode = car4wsModeNames[carSettings.ws4Mode];
+  } else if (rear >= 0) {
     if (abs(front) < 5)
       mode = "4WS";
     else if (abs(rearPct) < 5)
@@ -412,6 +440,7 @@ static void drawCarCrawlerPage()
   lcdDrawText(46, 58, mode, SMLSIZE);
 
   int brk = lineWeight(br);
+  if (brk >= 0) brk = brk * carSettings.thBrkRate / 100;
   lcdDrawText(LCD_W - 2, 58, "%", RIGHT | SMLSIZE);
   if (brk >= 0)
     lcdDrawNumber(lcdLastLeftPos, 58, brk, RIGHT | SMLSIZE);
@@ -449,25 +478,146 @@ static void drawCarChannelsPage()
 
 // ---------------------------------------------------------------- entry
 
+// ---------------------------------------------------------------- drift page
+
+static void drawCarDriftPage()
+{
+  const CarSettings & c = carSettings;
+  char buf[12];
+
+  // gyro gain, big
+  lcdDrawText(2, 12, "GYRO", SMLSIZE);
+  if (carChannelValid(c.gyroCh)) {
+    bool g2 = c.gyroSw != SWSRC_NONE && getSwitch(c.gyroSw);
+    snprintf(buf, sizeof(buf), "%d", g2 ? c.gyroGain2 : c.gyroGain1);
+    lcdDrawText(2, 19, buf, DBLSIZE);
+    lcdDrawChar(lcdNextPos + 1, 26, '%', SMLSIZE);
+    lcdDrawText(26, 12, g2 ? "G2" : "G1", SMLSIZE | INVERS);
+  } else {
+    lcdDrawText(2, 19, "--", DBLSIZE);
+  }
+  lcdDrawSolidVerticalLine(66, 11, 26);
+
+  // steering expo, big
+  lcdDrawText(71, 12, "ST EXP", SMLSIZE);
+  ExpoData * st = activeExpoLine(CAR_INPUT_ST, +1);
+  if (st && st->curve.type == CURVE_REF_EXPO && st->curve.value) {
+    snprintf(buf, sizeof(buf), "%+d", (int)(getSourceNumFieldValue(st->curve.value, -100, 100) / 10));
+    lcdDrawText(71, 19, buf, DBLSIZE);
+  } else {
+    lcdDrawText(71, 19, "0", DBLSIZE);
+  }
+  lcdDrawHorizontalLine(0, 38, LCD_W, DOTTED);
+
+  drawCarTrim(44, "ST", ADC_MAIN_ST);
+  lcdDrawHorizontalLine(0, 50, LCD_W, DOTTED);
+
+  // strip: steering output (counter-steer shows as the opposite sign),
+  // steering D/R, throttle output
+  int stOut = carChannelValid(c.stCh) ? channelPercent(c.stCh - 1) : 0;
+  int thOut = carChannelValid(c.thCh) ? channelPercent(c.thCh - 1) : 0;
+  snprintf(buf, sizeof(buf), "ST %+d%%", stOut);
+  lcdDrawText(1, 55, buf, SMLSIZE);
+  int dr = lineWeight(st);
+  if (dr >= 0) snprintf(buf, sizeof(buf), "D/R %d%%", dr);
+  else strcpy(buf, "D/R --");
+  lcdDrawText(46, 55, buf, SMLSIZE);
+  snprintf(buf, sizeof(buf), "TH %d%%", thOut);
+  lcdDrawText(LCD_W - 2, 55, buf, RIGHT | SMLSIZE);
+}
+
+// ---------------------------------------------------------------- laps page
+
+static void drawCarLapsPage()
+{
+  char buf[16];
+  const CarLapState & L = carLaps;
+
+  // newest first, 6 rows, best lap inverted
+  for (uint8_t r = 0; r < 6; r++) {
+    coord_t y = 11 + r * 8;
+    if (r >= L.count) {
+      if (r == 0) lcdDrawText(2, y, L.seen ? (L.waiting ? "WAITING" : "NO LAPS") : "NO EASYLAP", SMLSIZE);
+      break;
+    }
+    const CarLap & lap = L.laps[L.count - 1 - r];
+    snprintf(buf, sizeof(buf), "%u", (unsigned)lap.number);
+    lcdDrawText(16, y, buf, RIGHT | SMLSIZE);
+    carFormatLap(buf, lap.ms);
+    lcdDrawText(20, y, buf, (lap.number == L.bestLap && lap.ms == L.bestMs) ? SMLSIZE | INVERS : SMLSIZE);
+    if (carSettings.lapTarget > 0) {
+      int32_t d = (int32_t)(lap.ms / 10) - carSettings.lapTarget;
+      snprintf(buf, sizeof(buf), "%c%d.%02d", d < 0 ? '-' : '+', (int)(abs(d) / 100), (int)(abs(d) % 100));
+      lcdDrawText(72, y, buf, RIGHT | SMLSIZE);
+    }
+  }
+
+  lcdDrawSolidVerticalLine(75, 11, 52);
+  lcdDrawText(79, 11, "BEST", SMLSIZE);
+  if (L.bestMs) {
+    snprintf(buf, sizeof(buf), "L%u", (unsigned)L.bestLap);
+    lcdDrawText(LCD_W - 2, 11, buf, RIGHT | SMLSIZE);
+    carFormatLap(buf, L.bestMs);
+    lcdDrawText(79, 18, buf, SMLSIZE);
+  } else {
+    lcdDrawText(79, 18, "--.---", SMLSIZE);
+  }
+  lcdDrawText(79, 27, "AVG", SMLSIZE);
+  if (L.total) {
+    snprintf(buf, sizeof(buf), "%u", (unsigned)L.total);
+    lcdDrawText(LCD_W - 2, 27, buf, RIGHT | SMLSIZE);
+    carFormatLap(buf, L.sumMs / L.total);
+    lcdDrawText(79, 34, buf, SMLSIZE);
+  } else {
+    lcdDrawText(79, 34, "--.---", SMLSIZE);
+  }
+  if (carSettings.lapTarget > 0) {
+    snprintf(buf, sizeof(buf), "T %d.%02d", carSettings.lapTarget / 100, carSettings.lapTarget % 100);
+    lcdDrawText(79, 43, buf, SMLSIZE);
+  }
+  lcdDrawText(79, 52, carLapsMuted() ? "MUTE" : "VOICE", SMLSIZE | (carLapsMuted() ? INVERS : 0));
+}
+
+// ---------------------------------------------------------------- popup
+
+static void drawCarPopup()
+{
+  if (!carPopupActive()) return;
+  const coord_t x = 12, y = 16, w = LCD_W - 24, h = 32;
+  lcdDrawFilledRect(x, y, w, h, SOLID, ERASE);
+  lcdDrawRect(x, y, w, h);
+  lcdDrawRect(x + 1, y + 1, w - 2, h - 2);
+  lcdDrawText(LCD_W / 2, y + 4, carPopupLabel(), CENTERED | SMLSIZE);
+  lcdDrawText(LCD_W / 2, y + 14, carPopupValue(), CENTERED | DBLSIZE);
+}
+
+// ---------------------------------------------------------------- entry
+
 void drawCarMainView(uint8_t page)
 {
   const uint8_t type = g_model.carType;
-  drawCarTopLine(page, type != CAR_TYPE_BASH || page == CAR_VIEW_CHANNELS);
+  drawCarTopLine(page, type != CAR_TYPE_BASH || page != CAR_VIEW_DRIVE);
   if (page == CAR_VIEW_CHANNELS) {
     drawCarChannelsPage();
-    return;
+  } else if (page == CAR_VIEW_LAPS) {
+    drawCarLapsPage();
+  } else {
+    switch (type) {
+      case CAR_TYPE_BASH:
+        drawCarBashPage();
+        break;
+      case CAR_TYPE_CRAWLER:
+        drawCarCrawlerPage();
+        break;
+      case CAR_TYPE_DRIFT:
+        drawCarDriftPage();
+        break;
+      default:
+        drawCarRacePage();
+        break;
+    }
   }
-  switch (type) {
-    case CAR_TYPE_BASH:
-      drawCarBashPage();
-      break;
-    case CAR_TYPE_CRAWLER:
-      drawCarCrawlerPage();
-      break;
-    default:  // Race, and Drift until it has its own page
-      drawCarRacePage();
-      break;
-  }
+  drawCarPopup();
 }
 
 #endif  // CAR_FORK

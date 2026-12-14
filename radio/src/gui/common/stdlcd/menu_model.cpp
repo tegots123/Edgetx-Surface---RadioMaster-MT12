@@ -26,6 +26,7 @@
 const MenuHandler menuTabModel[]  = {
   { menuModelSelect, nullptr },
   { menuModelSetup, nullptr },
+  { menuModelCarSetup, nullptr },
 #if defined(HELI)
   { menuModelHeli, modelHeliEnabled },
 #endif

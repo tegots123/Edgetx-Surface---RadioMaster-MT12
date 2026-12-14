@@ -20,6 +20,9 @@
  */
 
 #include "edgetx.h"
+#if defined(CAR_FORK)
+#include "car/car.h"
+#endif
 #include "edgetx_types.h"
 #include "timers.h"
 #if defined(VOICE_CONTROL_SENSOR)
@@ -1359,13 +1362,24 @@ bool evalMixes(uint8_t tick10ms)
   }
 
   //========== LIMITS ===============
+#if defined(CAR_FORK)
+  // edgetx-car: car functions work on the mixed channels before the limits
+  int32_t carQ[MAX_OUTPUT_CHANNELS];
+  for (uint8_t i=0; i<MAX_OUTPUT_CHANNELS; i++)
+    carQ[i] = (flightModesFade ? (sum_chans512[i] / weight) << 4 : chans[i]);
+  carApplyFunctions(carQ, MAX_OUTPUT_CHANNELS);
+#endif
   for (uint8_t i=0; i<MAX_OUTPUT_CHANNELS; i++) {
     // chans[i] holds data from mixer.   chans[i] = v*weight => 1024*256
     // later we multiply by the limit (up to 100) and then we need to normalize
     // at the end chans[i] = chans[i]/256 =>  -1024..1024
     // interpolate value with min/max so we get smooth motion from center to stop
     // this limits based on v original values and min=-1024, max=1024  RESX=1024
+#if defined(CAR_FORK)
+    int32_t q = carQ[i];
+#else
     int32_t q = (flightModesFade ? (sum_chans512[i] / weight) << 4 : chans[i]);
+#endif
 
     ex_chans[i] = q / 256;
 

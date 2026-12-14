@@ -29,6 +29,9 @@
 #endif
 
 #include "edgetx.h"
+#if defined(CAR_FORK)
+#include "car/car.h"
+#endif
 #include "io/frsky_firmware_update.h"
 #include "hal/adc_driver.h"
 #include "hal/switch_driver.h"
@@ -1115,6 +1118,13 @@ void checkTrims()
   // Only use press and repeat trim events
   if (event && (IS_KEY_FIRST(event) || IS_KEY_REPT(event))) {
     int8_t k = EVT_KEY_MASK(event);
+#if defined(CAR_FORK)
+    // edgetx-car: a trim mapped to a car function is a track key
+    if (carTrackKey(uint8_t(k / 2), (k & 1), IS_KEY_FIRST(event))) {
+      AUDIO_TRIM_PRESS(0);
+      return;
+    }
+#endif
     uint8_t idx = inputMappingConvertMode(uint8_t(k / 2));
     uint8_t phase;
     int before;
@@ -1795,6 +1805,10 @@ void edgeTxInit()
 #endif // defined(COLORLCD)
     }
     else if (!(startOptions & OPENTX_START_NO_CHECKS)) {
+#if defined(CAR_FORK)
+      // edgetx-car: ENTER held at power-on opens the model list
+      carQuickPick = keysGetState(KEY_ENTER);
+#endif
       checkAlarm();
       checkAll(true);
       PLAY_MODEL_NAME();

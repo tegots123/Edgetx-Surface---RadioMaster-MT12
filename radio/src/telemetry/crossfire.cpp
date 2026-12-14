@@ -25,6 +25,9 @@
 
 #include "trainer.h"
 #include "sensor_names.h"
+#if defined(CAR_FORK)
+#include "car/car.h"
+#endif
 
 // clang-format off
 #define CS(id,subId,name,unit,precision) {id,subId,unit,precision,name}
@@ -154,6 +157,24 @@ void processCrossfireTelemetryFrame(uint8_t module, uint8_t* rxBuffer,
   uint8_t crsfPayloadLen = rxBuffer[1];
   uint8_t id = rxBuffer[2];
   int32_t value;
+#if defined(CAR_FORK) && defined(HARDWARE_INTERNAL_MODULE) && defined(HARDWARE_EXTERNAL_MODULE)
+  // edgetx-car: with ELRS on both modules, the external one is the EasyLap
+  // trackside link. Keep the car's link and battery from the internal module
+  // and take only the lap text (flight mode) from the external one.
+  // Only telemetry sensor frames are dropped: module config frames (ELRS Lua,
+  // device info) and timing frames still go through for both modules.
+  if (module == EXTERNAL_MODULE && isModuleCrossfire(INTERNAL_MODULE)) {
+    switch (id) {
+      case CF_VARIO_ID: case GPS_ID: case GPS_TIME_ID: case BARO_ALT_ID:
+      case AIRSPEED_ID: case CF_RPM_ID: case TEMP_ID: case CELLS_ID:
+      case LINK_ID: case LINK_RX_ID: case LINK_TX_ID: case BATTERY_ID:
+      case ATTITUDE_ID: case CHANNELS_ID:
+        return;
+      default:
+        break;
+    }
+  }
+#endif
   switch(id) {
     case CF_VARIO_ID:
       processCrossfireTelemetryValue(VERTICAL_SPEED_INDEX,
@@ -384,6 +405,9 @@ void processCrossfireTelemetryFrame(uint8_t module, uint8_t* rxBuffer,
       rxBuffer[textLength] = '\0';
       setTelemetryText(PROTOCOL_TELEMETRY_CROSSFIRE, sensor.id, 0, sensor.subId,
                        (const char *)rxBuffer + 3);
+#if defined(CAR_FORK)
+      carLapText(module, (const char *)rxBuffer + 3);
+#endif
       break;
     }
 

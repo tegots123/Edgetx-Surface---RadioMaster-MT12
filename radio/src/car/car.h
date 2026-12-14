@@ -1,0 +1,187 @@
+/*
+ * Copyright (C) EdgeTX
+ *
+ * License GPLv2: http://www.gnu.org/licenses/gpl-2.0.html
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License version 2 as
+ * published by the Free Software Foundation.
+ */
+
+// edgetx-car: car functions for the RadioMaster MT12 (CAR_FORK only).
+//
+//  - CarSettings: every car setting of the current model, kept in RAM and
+//    saved in the model file as one User Data entry (key "car"), so the
+//    model layout stays standard EdgeTX.
+//  - Car function layer: applied to the mixer outputs just before the
+//    output limits (steering speed and end points, throttle shaping, ABS,
+//    traction control, 4WS, dual ESC, gyro gain, brake mixing).
+//    With default settings it changes nothing.
+//  - Track keys: trims T1..T5 can be mapped to car functions; the new
+//    value pops up on the main screen.
+//  - EasyLap: lap times from the trackside CRSF "flight mode" text.
+
+#pragma once
+
+#include <stdint.h>
+
+#if defined(CAR_FORK)
+
+// X(field, key, min, max, default)  -- all values are int16_t
+#define CAR_SETTINGS(X)                         \
+  /* channels (1-based output channel numbers, 0 = off) */ \
+  X(stCh,       "stc", 1, 16, 1)                \
+  X(thCh,       "thc", 1, 16, 2)                \
+  /* steering */                                \
+  X(stLeft,     "stl", 0, 100, 100)             \
+  X(stRight,    "str", 0, 100, 100)             \
+  X(stTurnSpd,  "sts", 0, 100, 0)               \
+  X(stRetSpd,   "srs", 0, 100, 0)               \
+  /* throttle */                                \
+  X(thFwdRate,  "tfr", 0, 100, 100)             \
+  X(thBrkRate,  "tbr", 0, 100, 100)             \
+  X(thFwdExpo,  "tfe", -100, 100, 0)            \
+  X(thBrkExpo,  "tbe", -100, 100, 0)            \
+  X(thPunch,    "tpu", 0, 30, 0)                \
+  X(thNeutBrk,  "tnb", 0, 50, 0)                \
+  X(thNeutSw,   "tns", -512, 512, 0)            \
+  X(thIdleUp,   "tiu", 0, 50, 0)                \
+  X(thIdleSw,   "tis", -512, 512, 0)            \
+  X(thCutPos,   "tcp", -100, 0, -100)           \
+  X(thCutSw,    "tcs", -512, 512, 0)            \
+  X(thLaunch,   "tla", 0, 100, 0)               \
+  X(thLaunchSw, "tls", -512, 512, 0)            \
+  /* ABS */                                     \
+  X(absOn,      "abo", 0, 1, 0)                 \
+  X(absSw,      "abs", -512, 512, 0)            \
+  X(absPoint,   "abp", 0, 100, 60)              \
+  X(absRelease, "abr", 0, 100, 40)              \
+  X(absRate,    "abh", 1, 30, 12)               \
+  X(absDuty,    "abd", 10, 90, 50)              \
+  X(absDelay,   "abt", 0, 100, 10)              \
+  /* traction control */                        \
+  X(tcOn,       "tco", 0, 1, 0)                 \
+  X(tcSw,       "tcw", -512, 512, 0)            \
+  X(tcMode,     "tcm", 0, 1, 0)                 \
+  X(tcPoint,    "tct", 0, 100, 30)              \
+  X(tcCut,      "tcc", 0, 100, 30)              \
+  X(tcRate,     "tch", 1, 30, 15)               \
+  X(tcDuty,     "tcd", 10, 90, 50)              \
+  X(tcRise,     "tcr", 1, 200, 20)              \
+  /* mixing presets */                          \
+  X(ws4Ch,      "w4c", 0, 16, 0)                \
+  X(ws4Mode,    "w4m", 0, 3, 1)                 \
+  X(ws4Rate,    "w4r", 0, 100, 100)             \
+  X(escCh,      "ecc", 0, 16, 0)                \
+  X(escMode,    "ecm", 0, 2, 0)                 \
+  X(escRate,    "ecr", 0, 100, 100)             \
+  X(gyroCh,     "gyc", 0, 16, 0)                \
+  X(gyroGain1,  "gy1", 0, 100, 50)              \
+  X(gyroGain2,  "gy2", 0, 100, 70)              \
+  X(gyroSw,     "gys", -512, 512, 0)            \
+  X(bmixCh,     "bmc", 0, 16, 0)                \
+  X(bmixRate,   "bmr", -100, 100, 100)          \
+  /* track keys: function for trims T1..T5 (0 = normal trim) */ \
+  X(key1,       "k1", 0, 12, 0)                 \
+  X(key2,       "k2", 0, 12, 0)                 \
+  X(key3,       "k3", 0, 12, 0)                 \
+  X(key4,       "k4", 0, 12, 0)                 \
+  X(key5,       "k5", 0, 12, 0)                 \
+  /* laps, racing mode, alarms */               \
+  X(lapTarget,  "lpt", 0, 9999, 0)              \
+  X(lapVoice,   "lpv", 0, 1, 1)                 \
+  X(lapBeep,    "lpb", 0, 1, 1)                 \
+  X(raceSw,     "rcs", -512, 512, 0)            \
+  X(voltAlarm,  "vla", 0, 250, 0)
+
+struct CarSettings {
+#define CAR_FIELD(f, k, mn, mx, d) int16_t f;
+  CAR_SETTINGS(CAR_FIELD)
+#undef CAR_FIELD
+};
+
+extern CarSettings carSettings;
+
+enum CarKeyFunction {
+  CAR_KEY_TRIM,
+  CAR_KEY_ST_DR,
+  CAR_KEY_ST_EXPO,
+  CAR_KEY_TH_FWD,
+  CAR_KEY_TH_BRAKE,
+  CAR_KEY_PUNCH,
+  CAR_KEY_NEUT_BRAKE,
+  CAR_KEY_ABS,
+  CAR_KEY_TC,
+  CAR_KEY_GYRO,
+  CAR_KEY_4WS_MODE,
+  CAR_KEY_ESC_MODE,
+  CAR_KEY_LAP_TARGET,
+  CAR_KEY_COUNT
+};
+extern const char * const carKeyNames[CAR_KEY_COUNT];
+extern const char * const car4wsModeNames[4];
+extern const char * const carEscModeNames[3];
+
+// settings
+void carSettingsDefaults();
+void carSettingsLoad();       // after a model load
+void carSettingsChanged();    // after an edit: saved by carPeriodic()
+
+// mixer: q[] = channel values before limits, RESX*256 scale
+void carApplyFunctions(int32_t * q, uint8_t count);
+
+// trims: returns true when the trim press was used by a track key
+bool carTrackKey(uint8_t trimIdx, bool up, bool first);
+
+// UI task: saving settings, lap voice/log, alarms
+void carPeriodic();
+
+// popup shown on the main screen after a track key change
+bool carPopupActive();
+const char * carPopupLabel();
+const char * carPopupValue();
+
+// racing mode: menus locked, only the Drive page and track keys work
+bool carRacingMode();
+
+// active steering line weight helpers (shared with the main view)
+struct ExpoData;
+ExpoData * carActiveExpoLine(uint8_t chn, int8_t side);
+
+// ---------------------------------------------------------------- laps
+#define CAR_MAX_LAPS 80
+
+struct CarLap {
+  uint16_t number;
+  uint32_t ms;
+};
+
+struct CarLapState {
+  CarLap laps[CAR_MAX_LAPS];   // oldest first
+  uint8_t count;               // laps stored (max CAR_MAX_LAPS)
+  uint16_t total;              // laps counted in this run
+  uint32_t bestMs;
+  uint16_t bestLap;
+  uint32_t sumMs;
+  uint32_t lastCrossMs;        // time_get_ms() of the last crossing (0 = none)
+  bool waiting;                // trackside says EZ WAIT
+  bool seen;                   // any EasyLap text received
+};
+extern CarLapState carLaps;
+
+// called from the CRSF telemetry parser with the flight mode text
+void carLapText(uint8_t module, const char * text);
+void carLapsClear();
+bool carLapsMuted();
+void carLapsToggleMute();
+
+// lap time text "17.069" (buf >= 10)
+void carFormatLap(char * buf, uint32_t ms);
+
+// ENTER held at power-on: open the model list on the first main screen
+extern bool carQuickPick;
+
+// car type helper for the main view
+bool carChannelValid(int16_t ch);
+
+#endif  // CAR_FORK

@@ -110,6 +110,7 @@ enum MenuRadioIndexes
 enum MenuModelIndexes {
   MENU_MODEL_SELECT,
   MENU_MODEL_SETUP,
+  MENU_MODEL_CAR_SETUP,
   CASE_HELI(MENU_MODEL_HELI)
   CASE_FLIGHT_MODES(MENU_MODEL_FLIGHT_MODES)
   MENU_MODEL_TELEMETRY,
@@ -169,6 +170,9 @@ void menuServoPwmTool(event_t event);
 
 void menuModelSelect(event_t event);
 void menuModelSetup(event_t event);
+#if defined(CAR_FORK)
+void menuModelCarSetup(event_t event);
+#endif
 void menuModelFailsafe(event_t event);
 void menuModelAfhds3Options(event_t event);
 void menuModelAfhds3Sensors(event_t event);

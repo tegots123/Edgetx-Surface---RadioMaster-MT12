@@ -26,6 +26,9 @@
 #include "hal/audio_driver.h"
 
 #include "edgetx.h"
+#if defined(CAR_FORK)
+#include "car/car.h"
+#endif
 #include "lua/lua_states.h"
 
 #if defined(COLORLCD)
@@ -591,6 +594,9 @@ void perMain()
 
   checkTrainerSettings();
   periodicTick();
+#if defined(CAR_FORK)
+  carPeriodic();
+#endif
   PERF_STOP(UI_PERIODIC);
 
   checkBacklight();

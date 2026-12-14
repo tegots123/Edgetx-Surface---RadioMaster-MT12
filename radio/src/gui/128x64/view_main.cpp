@@ -28,6 +28,7 @@
 
 #if defined(CAR_FORK)
 #include "view_main_car.h"
+#include "car/car.h"
 // Car driving page shown on the main screen (not saved: always opens on Drive)
 static uint8_t carMainPage = CAR_VIEW_DRIVE;
 #endif
@@ -375,6 +376,32 @@ void menuMainView(event_t event)
   uint8_t view = g_eeGeneral.view;
   uint8_t view_base = view & 0x0f;
 
+#if defined(CAR_FORK)
+  if (carQuickPick) {
+    carQuickPick = false;
+    killEvents(KEY_ENTER);
+    pushMenu(menuModelSelect);
+    return;
+  }
+  if (carRacingMode()) {
+    // racing mode: menus and page keys locked, Drive page only
+    carMainPage = CAR_VIEW_DRIVE;
+    if (event != EVT_ENTRY) event = 0;
+  } else if (carMainPage == CAR_VIEW_LAPS) {
+    // Laps page: ENTER mutes/unmutes lap voice and beeps, long ENTER clears the run
+    if (event == EVT_KEY_BREAK(KEY_ENTER)) {
+      carLapsToggleMute();
+      AUDIO_KEY_PRESS();
+      event = 0;
+    } else if (event == EVT_KEY_LONG(KEY_ENTER)) {
+      killEvents(KEY_ENTER);
+      carLapsClear();
+      AUDIO_KEY_PRESS();
+      event = 0;
+    }
+  }
+#endif
+
   switch (event) {
     case EVT_ENTRY:
       killEvents(KEY_EXIT);
@@ -393,7 +420,7 @@ void menuMainView(event_t event)
     case EVT_KEY_NEXT_PAGE:
     case EVT_KEY_PREVIOUS_PAGE:
 #if defined(CAR_FORK)
-      carMainPage = (carMainPage + 1) % CAR_VIEW_COUNT;
+      carMainPage = (carMainPage + (event == EVT_KEY_PREVIOUS_PAGE ? CAR_VIEW_COUNT - 1 : 1)) % CAR_VIEW_COUNT;
       break;
 #endif
       if (view_base == VIEW_INPUTS)
@@ -429,7 +456,7 @@ void menuMainView(event_t event)
     case EVT_KEY_PREVIOUS_VIEW:
     case EVT_KEY_NEXT_VIEW:
 #if defined(CAR_FORK)
-      carMainPage = (carMainPage + 1) % CAR_VIEW_COUNT;
+      carMainPage = (carMainPage + (event == EVT_KEY_PREVIOUS_VIEW ? CAR_VIEW_COUNT - 1 : 1)) % CAR_VIEW_COUNT;
       break;
 #endif
       // TODO try to split those 2 cases on 9X
