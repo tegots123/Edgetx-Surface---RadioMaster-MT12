@@ -794,6 +794,7 @@ static void addLap(uint16_t n, uint32_t ms)
   CarLapState & L = carLaps;
   if (L.count < CAR_MAX_LAPS) L.laps[L.count++] = {n, ms};
   L.total = n;
+  L.received++;
   L.sumMs += ms;
   if (!L.bestMs || ms < L.bestMs) {
     L.bestMs = ms;
