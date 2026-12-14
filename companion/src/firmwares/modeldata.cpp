@@ -68,6 +68,7 @@ void ModelData::copy(const ModelData & src)
   customThrottleWarningPosition = src.customThrottleWarningPosition;
   jitterFilter = src.jitterFilter;
   usbMode = src.usbMode;
+  carType = src.carType;
   beepANACenter = src.beepANACenter;
   extendedLimits = src.extendedLimits;
   extendedTrims = src.extendedTrims;
@@ -253,6 +254,7 @@ void ModelData::clear()
   customThrottleWarningPosition = 0;
   jitterFilter = 0;
   usbMode = 0;
+  carType = 0;
   beepANACenter = 0;
   extendedLimits = false;
   extendedTrims = false;

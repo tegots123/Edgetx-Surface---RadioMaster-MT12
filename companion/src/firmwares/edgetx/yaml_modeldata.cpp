@@ -1144,6 +1144,7 @@ Node convert<ModelData>::encode(const ModelData& rhs)
 
   node["jitterFilter"] = globalOnOffFilterLut << rhs.jitterFilter;
   node["usbMode"] = usbModeLut << rhs.usbMode;
+  if (rhs.carType) node["carType"] = rhs.carType;  // edgetx-car
 
   for (int i = 0; i < CPN_MAX_POTS + CPN_MAX_SLIDERS; i++) {
     if (rhs.potsWarnPosition[i] != 0)
@@ -1430,6 +1431,7 @@ bool convert<ModelData>::decode(const Node& node, ModelData& rhs)
   node["potsWarnMode"] >> potsWarningModeLut >> rhs.potsWarningMode;
   node["jitterFilter"] >> globalOnOffFilterLut >> rhs.jitterFilter;
   node["usbMode"] >> usbModeLut >> rhs.usbMode;
+  node["carType"] >> rhs.carType;  // edgetx-car
 
   YamlPotsWarnEnabled potsWarnEnabled;
   node["potsWarnEnabled"] >> potsWarnEnabled.value;
