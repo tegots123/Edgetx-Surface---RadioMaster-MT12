@@ -973,7 +973,7 @@ static void runCarScreen(event_t event, const CarScreen & s)
     } else if (key >= 0) {
       snprintf(tag, sizeof(tag), "T%d", key + 1);
     }
-    if (tag[0]) lcdDrawText(s.compact ? 50 : 74, y + (s.compact ? 0 : 1), tag, tagAttr);
+    if (tag[0]) lcdDrawText(s.compact ? 46 : 74, y + (s.compact ? 0 : 1), tag, tagAttr);
 
     if (r.type == ROW_ACTION) {
       if (sub == k && event == EVT_KEY_BREAK(KEY_ENTER)) {

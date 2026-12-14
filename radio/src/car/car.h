@@ -122,6 +122,8 @@ struct CarSettings {
 
 extern CarSettings carSettings;
 
+void carPopupHide();
+
 // car battery: pack in 0.01 V (-1 = no fresh telemetry), cell count in use
 // (manual, or detected from the first reading; 0 = not known yet), and the
 // voltage per cell in 0.01 V (-1 = unknown)

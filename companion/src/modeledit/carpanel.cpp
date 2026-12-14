@@ -265,6 +265,8 @@ int CarPanel::value(const Field & f) const
   return qBound(f.min, v, f.max);
 }
 
+static void refreshPreviews(const QList<CarPreview *> & list);   // after CarPreview
+
 int CarPanel::value(const char * key) const
 {
   for (const Field & f : fields())
@@ -277,7 +279,7 @@ void CarPanel::setValue(const Field & f, int v)
   values[f.key] = QString::number(qBound(f.min, v, f.max));
   if (!lock) {
     store();
-    for (CarPreview * pv : previews) pv->update();
+    refreshPreviews(previews);
   }
 }
 
@@ -357,6 +359,11 @@ class CarPreview : public QWidget
     std::function<int(int)> fn;
     std::function<int()> span;
 };
+
+static void refreshPreviews(const QList<CarPreview *> & list)
+{
+  for (CarPreview * pv : list) pv->update();
+}
 
 // ---------------------------------------------------------------- UI
 
@@ -617,5 +624,5 @@ void CarPanel::update()
     }
   }
   lock = false;
-  for (CarPreview * pv : previews) pv->update();
+  refreshPreviews(previews);
 }

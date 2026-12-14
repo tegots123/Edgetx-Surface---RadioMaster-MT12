@@ -517,6 +517,7 @@ static void showPopupNum(const char * label, int v, const char * unit)
 }
 
 void carShowPopup(const char * label, const char * value) { showPopup(label, value); }
+void carPopupHide() { popupUntil = 0; }
 bool carPopupActive() { return popupUntil && (int32_t)(popupUntil - time_get_ms()) > 0; }
 const char * carPopupLabel() { return popupLabel; }
 const char * carPopupValue() { return popupValue; }

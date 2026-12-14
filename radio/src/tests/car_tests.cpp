@@ -28,6 +28,7 @@ class CarTest : public EdgeTxTest
   void SetUp() override
   {
     EdgeTxTest::SetUp();
+    carPopupHide();
     carSettingsDefaults();
     carResetState();
   }
@@ -39,6 +40,7 @@ class CarTest : public EdgeTxTest
     memset(&carSettings, 0, sizeof(carSettings));
     carResetState();
     carLapsClear();
+    carPopupHide();
     g_model.carType = 0;
     EdgeTxTest::TearDown();
   }
