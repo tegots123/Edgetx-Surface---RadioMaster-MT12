@@ -205,6 +205,8 @@ static void showPopup(const char * label, const char * value);
 static void showPopupNum(const char * label, int v, const char * unit);
 
 static uint32_t mixLastMs = 0;
+static int16_t servoTestCh = 0;        // Car Setup > Servos test sweep (1-based, 0 = off)
+static uint32_t servoTestUntil = 0;
 // Positions that move at a set speed are kept in 1/256 units, so the
 // fraction of a step carries over to the next mixer cycle: at 1000 Hz a
 // cycle is 1 ms and whole-unit steps would round slow speeds badly.
@@ -699,62 +701,6 @@ bool carTrackKey(uint8_t trimIdx, bool up, bool first)
       showPopupNum(name, c.stExpo, "%");
       break;
 
-    case CAR_KEY_TH_FWD: target = &c.thFwdRate; break;
-      case CAR_KEY_TH_BRAKE: target = &c.thBrkRate; break;
-      case CAR_KEY_PUNCH: target = &c.thPunch; break;
-      case CAR_KEY_NEUT_BRAKE: target = &c.thNeutBrk; break;
-      case CAR_KEY_GYRO: target = swOn(c.gyroSw) ? &c.gyroGain2 : &c.gyroGain1; break;
-      default: break;
-    }
-    int8_t knob = target ? carKnobFor(target) : -1;
-    if (knob >= 0) {
-      if (first) {
-        char buf[16];
-        snprintf(buf, sizeof(buf), "KNOB S%d", knob + 1);
-        showPopup(name, buf);
-      }
-      return true;
-    }
-  }
-
-  switch (fn) {
-    case CAR_KEY_ST_DR: {
-      ExpoData * ed = carActiveExpoLine(CAR_INPUT_ST, +1);
-      SourceNumVal w;
-      w.rawValue = ed ? ed->weight : 0;
-      if (!ed || w.isSource) {
-        showPopup(name, ed ? "source" : "no line");
-        return true;
-      }
-      int v = limit<int>(0, w.value + (up ? 1 : -1), 100);
-      w.value = v;
-      ed->weight = w.rawValue;
-      storageDirty(EE_MODEL);
-      showPopupNum(name, v, "%");
-      return true;
-    }
-
-    case CAR_KEY_ST_EXPO: {
-      ExpoData * ed = carActiveExpoLine(CAR_INPUT_ST, +1);
-      if (!ed || (ed->curve.type != CURVE_REF_EXPO && ed->curve.value != 0)) {
-        showPopup(name, ed ? "curve" : "no line");
-        return true;
-      }
-      SourceNumVal e;
-      e.rawValue = ed->curve.value;
-      if (e.isSource) {
-        showPopup(name, "source");
-        return true;
-      }
-      int v = limit<int>(-100, e.value + (up ? 1 : -1), 100);
-      e.value = v;
-      ed->curve.type = CURVE_REF_EXPO;
-      ed->curve.value = e.rawValue;
-      storageDirty(EE_MODEL);
-      showPopupNum(name, v, "%");
-      return true;
-    }
-
     case CAR_KEY_TH_FWD:
       c.thFwdRate = stepSetting(c.thFwdRate, up, 0, 100);
       showPopupNum(name, c.thFwdRate, "%");
@@ -880,9 +826,6 @@ void carFreezeKnobs(int16_t * pots, uint8_t count)
 }
 
 // ---- servo test
-
-static int16_t servoTestCh = 0;
-static uint32_t servoTestUntil = 0;
 
 bool carServoTestAllowed(int16_t ch)
 {

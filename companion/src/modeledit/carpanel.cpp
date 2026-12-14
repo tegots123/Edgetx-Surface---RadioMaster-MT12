@@ -21,6 +21,7 @@
 #include <QPainterPath>
 #include <functional>
 
+#include <QCheckBox>
 #include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QFormLayout>
@@ -38,14 +39,14 @@
 // defaults). Values the radio stores are int16; prec gives the decimals the
 // radio shows (lapTarget 1700 = 17.00 s).
 
-enum CarFieldKind { CF_NUM, CF_CH, CF_SW, CF_ONOFF, CF_CHOICE, CF_SENSOR };
+enum CarFieldKind { CF_NUM, CF_CH, CF_SW, CF_ONOFF, CF_CHOICE, CF_SENSOR, CF_BIT };
 
 static const QStringList keyNames = {
   "Trim", "ST D/R", "ST expo", "TH fwd", "Brake", "Punch", "Neut brk",
   "ABS", "Traction", "Gyro", "4WS mode", "ESC mode", "Lap tgt"};
 static const QStringList knobNames = {
   "---", "Fwd rate", "Brake rate", "Punch", "Neut brk", "Gyro gain",
-  "4WS rate", "ESC rate", "ABS release", "TC cut"};
+  "4WS rate", "ESC rate", "ABS release", "TC cut", "ST D/R", "ST expo"};
 static const QStringList ws4Names = {"Front", "Counter", "Crab", "Rear"};
 static const QStringList escNames = {"4WD", "Front", "Rear"};
 static const QStringList tcNames = {"Pulse", "Ramp"};
@@ -54,19 +55,23 @@ static const QStringList carTypeNames = {"Race", "Bash", "Crawler", "Drift"};
 static const QStringList cellNames = {"Auto", "1S", "2S", "3S", "4S", "5S", "6S", "7S", "8S"};
 
 enum CarSection {
-  S_STEERING, S_THROTTLE, S_ENGINE, S_LAUNCH, S_ABS, S_TRACTION, S_4WS,
-  S_ESC, S_GYRO, S_BMIX, S_KEYS, S_KNOBS, S_LAPS, S_SAFETY, S_CHANNELS,
+  S_SERVOS, S_STEERING, S_THROTTLE, S_ENGINE, S_LAUNCH, S_ABS, S_TRACTION, S_4WS,
+  S_ESC, S_GYRO, S_BMIX, S_KEYS, S_KNOBS, S_LAPS, S_RACING, S_SAFETY, S_CHANNELS,
   S_COUNT
 };
 
 static const char * const sectionNames[S_COUNT] = {
-  "Steering", "Throttle", "Neutral / engine", "Launch", "ABS", "Traction",
+  "Servos", "Steering", "Throttle", "Neutral / engine", "Launch", "ABS", "Traction",
   "4WS", "Dual ESC", "Gyro", "Brake mix", "Track keys", "Knobs",
-  "Laps & race", "Safety", "Channels"};
+  "Laps & race", "Racing mode", "Safety", "Channels"};
 
 static const char * const sectionHelp[S_COUNT] = {
-  "End points and servo speed of the steering channel. Dual rate and expo "
-  "are the steering input line (Inputs tab, or the radio's Steering screen).",
+  "Reverse, sub-trim (centre) and end points of each output channel are the "
+  "channel's settings in the Outputs tab. On the radio: CAR SETUP > Servos, with "
+  "the output shown live and a slow test sweep.",
+  "Dual rate and expo shape the steering movement (a knob or a trim switch can "
+  "adjust them while driving). Turn and return speed slow the servo. The end points "
+  "are in the Outputs tab (Servos on the radio).",
   "Shape of the throttle channel: rates, the trigger point where full "
   "throttle or brake is reached, expo, and punch (a jump off neutral).",
   "Drag brake at neutral, idle up for nitro engines, and the engine cut switch.",
@@ -83,7 +88,10 @@ static const char * const sectionHelp[S_COUNT] = {
   "What each trim switch adjusts while driving. The new value pops up on the "
   "main screen.",
   "Pots S1..S4 can set a car function live, between the Min and Max values.",
-  "EasyLap lap timing, the big timer on the Drive page, and racing mode (menus locked).",
+  "EasyLap lap timing and the big timer on the Drive page.",
+  "While the racing switch is on, the radio's menus and pages are locked. Choose which "
+  "trims and knobs are locked too: a locked knob keeps the value it had when racing "
+  "mode came on. Leave free the ones you adjust while driving.",
   "The throttle warning is always on. Battery sensor: the telemetry sensor that reads the car "
   "battery (RxBt unless you pick another). Some receivers report their own supply on RxBt "
   "instead of the pack: a steady 6 V or 7.4 V is the receiver, not the battery. Cells Auto "
@@ -109,6 +117,7 @@ struct CarPanel::Field {
 #define CH(s, l, k, mn, d) {s, l, k, mn, 16, d, 0, nullptr, nullptr, CF_CH, nullptr}
 #define SW(s, l, k) {s, l, k, -512, 512, 0, 0, nullptr, nullptr, CF_SW, nullptr}
 // a voltage sensor of the model: index + 1, 0 = the zero text
+#define BIT(s, l, k, bit) {s, l, k, bit, bit, 0, 0, nullptr, nullptr, CF_BIT, nullptr}
 #define SENSOR(s, l, k, zero) {s, l, k, 0, CPN_MAX_SENSORS, 0, 0, nullptr, zero, CF_SENSOR, nullptr}
 #define ONOFF(s, l, k, d) {s, l, k, 0, 1, d, 0, nullptr, nullptr, CF_ONOFF, nullptr}
 #define CHOICE(s, l, k, d, list) {s, l, k, 0, (int)(list).size() - 1, d, 0, nullptr, nullptr, CF_CHOICE, &(list)}
@@ -116,8 +125,8 @@ struct CarPanel::Field {
 static const QList<CarPanel::Field> & fields()
 {
   static const QList<CarPanel::Field> table = {
-    NUM(S_STEERING, "Left end", "stl", 0, 100, 100, 0, "%", nullptr),
-    NUM(S_STEERING, "Right end", "str", 0, 100, 100, 0, "%", nullptr),
+    NUM(S_STEERING, "Dual rate", "sdr", 0, 100, 100, 0, "%", nullptr),
+    NUM(S_STEERING, "Expo", "sex", -100, 100, 0, 0, "%", nullptr),
     NUM(S_STEERING, "Turn speed", "sts", 0, 100, 0, 2, " s", "OFF"),
     NUM(S_STEERING, "Return speed", "srs", 0, 100, 0, 2, " s", "OFF"),
 
@@ -197,7 +206,16 @@ static const QList<CarPanel::Field> & fields()
     CHOICE(S_LAPS, "Big timer", "btm", 0, timerNames),
     ONOFF(S_LAPS, "Lap voice", "lpv", 1),
     ONOFF(S_LAPS, "Lap beeps", "lpb", 1),
-    SW(S_LAPS, "Racing mode switch", "rcs"),
+    SW(S_RACING, "Racing mode switch", "rcs"),
+    BIT(S_RACING, "Lock trim T1", "rlt", 0),
+    BIT(S_RACING, "Lock trim T2", "rlt", 1),
+    BIT(S_RACING, "Lock trim T3", "rlt", 2),
+    BIT(S_RACING, "Lock trim T4", "rlt", 3),
+    BIT(S_RACING, "Lock trim T5", "rlt", 4),
+    BIT(S_RACING, "Lock knob S1", "rls", 0),
+    BIT(S_RACING, "Lock knob S2", "rls", 1),
+    BIT(S_RACING, "Lock knob S3", "rls", 2),
+    BIT(S_RACING, "Lock knob S4", "rls", 3),
 
     SENSOR(S_SAFETY, "Battery sensor", "vbs", "RxBt (default)"),
     CHOICE(S_SAFETY, "Cells", "vcn", 0, cellNames),
@@ -237,8 +255,17 @@ void CarPanel::store()
   // same order as the radio, defaults left out, unknown keys kept at the end
   QString text;
   QMap<QString, QString> rest = values;
+  QStringList bitKeys;   // several bit fields share one key: written once
   for (const Field & f : fields()) {
     rest.remove(f.key);
+    if (f.kind == CF_BIT) {
+      if (!bitKeys.contains(f.key)) {
+        bitKeys << f.key;
+        int raw = values.value(f.key).toInt();
+        if (raw) text += QString("%1=%2;").arg(f.key).arg(raw);
+      }
+      continue;
+    }
     if (f.kind == CF_SW) {
       // the radio writes switches by name ("SA2", "!SB0"); none = left out
       const QString sw = values.value(f.key);
@@ -268,6 +295,7 @@ void CarPanel::store()
 
 int CarPanel::value(const Field & f) const
 {
+  if (f.kind == CF_BIT) return (values.value(f.key).toInt() >> f.min) & 1;
   bool ok = false;
   int v = values.value(f.key).toInt(&ok);
   if (!ok) return f.def;
@@ -491,6 +519,20 @@ QWidget * CarPanel::buildSection(int section)
         break;
       }
 
+      case CF_BIT: {
+        auto * cb = new QCheckBox(page);
+        connect(cb, &QCheckBox::toggled, this, [this, idx](bool on) {
+          if (lock) return;
+          const Field & f = fields()[idx];
+          int raw = values.value(f.key).toInt();
+          raw = on ? (raw | (1 << f.min)) : (raw & ~(1 << f.min));
+          values[f.key] = QString::number(raw);
+          store();
+        });
+        w = cb;
+        break;
+      }
+
       case CF_SENSOR: {
         // filled in update(): the model's voltage sensors can change
         auto * cb = new QComboBox(page);
@@ -529,7 +571,7 @@ QWidget * CarPanel::buildSection(int section)
   switch (section) {
     case S_STEERING:
       pv = new CarPreview(page, CarPreview::CURVE, tr("Steering"), [V](int x) {
-        return x < 0 ? pct(x, V("stl")) : pct(x, V("str"));
+        return pct(expoCurve(x, V("sex")), V("sdr"));   // expo, then dual rate
       });
       break;
     case S_THROTTLE:
@@ -659,7 +701,7 @@ void CarPanel::updateWarnings()
 void CarPanel::resetSection(int section)
 {
   for (const Field & f : fields())
-    if (f.section == section) values.remove(f.key);
+    if (f.section == section) values.remove(f.key);   // bit fields: the whole key
   store();
   update();
 }
@@ -677,7 +719,9 @@ void CarPanel::update()
       if (!p.isValid()) continue;
       const Field & f = all[p.toInt()];
       int v = value(f);
-      if (auto * sb = qobject_cast<QSpinBox *>(w)) {
+      if (auto * chk = qobject_cast<QCheckBox *>(w)) {
+        chk->setChecked(v);
+      } else if (auto * sb = qobject_cast<QSpinBox *>(w)) {
         sb->setValue(v);
       } else if (auto * db = qobject_cast<QDoubleSpinBox *>(w)) {
         db->setValue(v / (f.prec == 2 ? 100.0 : 10.0));
