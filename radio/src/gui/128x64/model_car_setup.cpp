@@ -102,7 +102,8 @@ static void chText(char * buf, size_t len, int16_t ch)
 
 // ================================================================ previews
 
-static constexpr coord_t PV_X = 80, PV_Y = 11, PV_W = 47, PV_H = 47;
+// preview area right of the rows; label line at y 57
+static constexpr coord_t PV_X = 80, PV_Y = 11, PV_W = 47, PV_H = 45;
 
 static void previewFrame()
 {
@@ -123,14 +124,14 @@ static void drawCurve(int32_t (*fn)(int32_t), int32_t liveIn, const char * label
     int32_t out = limit<int32_t>(-RESX, fn(in), RESX);
     coord_t x = PV_X + i;
     coord_t y = cy - (out * (PV_H / 2 - 1)) / RESX;
-    if (i) lcdDrawLine(px, py, x, y);
+    if (i) lcdDrawLine(px, py, x, y, SOLID, FORCE);
     px = x;
     py = y;
   }
   int32_t out = limit<int32_t>(-RESX, fn(liveIn), RESX);
   coord_t dx = cx + (liveIn * (PV_W / 2 - 1)) / RESX;
   coord_t dy = cy - (out * (PV_H / 2 - 1)) / RESX;
-  lcdDrawSolidFilledRect(dx - 1, dy - 1, 3, 3);
+  lcdDrawSolidFilledRect(dx - 1, dy - 1, 3, 3, FORCE);
   if (label) lcdDrawText(PV_X, PV_Y + PV_H + 1, label, SMLSIZE);
 }
 
@@ -174,12 +175,12 @@ static void drawTimeline(int (*level)(uint32_t), uint32_t spanMs, const char * l
     int v = level(t);
     coord_t x = PV_X + 1 + i;
     coord_t y = base - (v * amp) / 100;
-    if (i && y != py) lcdDrawSolidVerticalLine(x, min(y, py), abs(y - py) + 1);
-    else lcdDrawPoint(x, y);
+    if (i && y != py) lcdDrawSolidVerticalLine(x, min(y, py), abs(y - py) + 1, FORCE);
+    else lcdDrawPoint(x, y, FORCE);
     py = y;
   }
   char buf[12];
-  snprintf(buf, sizeof(buf), "%ums", (unsigned)spanMs);
+  snprintf(buf, sizeof(buf), "%u.%us", (unsigned)(spanMs / 1000), (unsigned)(spanMs / 100 % 10));
   lcdDrawText(PV_X, PV_Y + PV_H + 1, label, SMLSIZE);
   lcdDrawText(LCD_W - 1, PV_Y + PV_H + 1, buf, SMLSIZE | RIGHT);
 }
@@ -336,7 +337,9 @@ static void previewGyro()
   snprintf(buf, sizeof(buf), "%d", g2 ? c.gyroGain2 : c.gyroGain1);
   lcdDrawText(PV_X + 2, PV_Y + 2, g2 ? "GAIN 2" : "GAIN 1", SMLSIZE | INVERS);
   lcdDrawText(PV_X + PV_W / 2, PV_Y + 16, buf, DBLSIZE | CENTERED);
-  lcdDrawText(PV_X + PV_W / 2, PV_Y + 36, c.gyroCh ? "%" : "OFF", SMLSIZE | CENTERED);
+  char ch[8];
+  chText(ch, sizeof(ch), c.gyroCh);
+  lcdDrawText(PV_X + PV_W / 2, PV_Y + 36, ch, SMLSIZE | CENTERED);
 }
 
 static void previewBrakeMix()
@@ -422,8 +425,8 @@ static const CarRow rowsLaunch[] = {
   {ROW_SW,  "Arm switch", C(thLaunchSw)},
   {ROW_NUM, "Hold time", C(lcHold), 0, 300, 2, "s"},
   {ROW_NUM, "Ramp time", C(lcRamp), 0, 300, 2, "s"},
-  {ROW_INFO, "Arm, then pull:"},
-  {ROW_INFO, "hold, ramp to full"},
+  {ROW_INFO, "Arm, neutral,"},
+  {ROW_INFO, "then pull"},
 };
 
 static const CarRow rowsAbs[] = {
@@ -460,8 +463,8 @@ static const CarRow rows4ws[] = {
   {ROW_CH,     "Rear ch", C(ws4Ch), 0, 16},
   {ROW_CHOICE, "Mode", C(ws4Mode), 0, 3, 0, nullptr, nullptr, car4wsModeNames},
   {ROW_NUM,    "Rear rate", C(ws4Rate), 0, 100, 0, "%"},
-  {ROW_INFO,   "Rear ch is driven"},
-  {ROW_INFO,   "from steering"},
+  {ROW_INFO,   "Rear ch follows"},
+  {ROW_INFO,   "the steering"},
 };
 
 static const CarRow rowsEsc[] = {
@@ -481,8 +484,8 @@ static const CarRow rowsGyro[] = {
 static const CarRow rowsBrakeMix[] = {
   {ROW_CH,  "Brake ch", C(bmixCh), 0, 16},
   {ROW_NUM, "Rate", C(bmixRate), -100, 100, 0, "%"},
-  {ROW_INFO, "Uses the brake side"},
-  {ROW_INFO, "of the trigger"},
+  {ROW_INFO, "Brake side of"},
+  {ROW_INFO, "the trigger only"},
 };
 
 static const CarRow rowsKeys[] = {

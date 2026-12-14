@@ -148,11 +148,11 @@ static void drawCarVoltage(coord_t xr, coord_t y)  // car battery, from RxBt
 
 static void drawCarTopLine(uint8_t page, bool showVoltage)
 {
-  // model name, first 5 characters (the rest of the line is busy);
+  // model name, first 6 characters in small text (the clock follows);
   // shown inverted while racing mode locks the menus
   LcdFlags nameFlags = carRacingMode() ? INVERS : 0;
   if (g_model.header.name[0]) {
-    lcdDrawSizedText(1, 1, g_model.header.name, 5, nameFlags);
+    lcdDrawSizedText(1, 2, g_model.header.name, 6, SMLSIZE | nameFlags);
   } else {
     lcdDrawText(1, 1, "MOD", nameFlags);
     lcdDrawNumber(lcdNextPos, 1, g_eeGeneral.currModel + 1, LEADING0 | nameFlags, 2);
@@ -166,11 +166,13 @@ static void drawCarTopLine(uint8_t page, bool showVoltage)
   drawCarLinkBars(89, 1);
   drawCarBattery(101, 2);
 
+  // page dots, last one ends at the right edge
   for (uint8_t i = 0; i < CAR_VIEW_COUNT; i++) {
+    coord_t x = LCD_W - 3 - (CAR_VIEW_COUNT - 1 - i) * 4;
     if (i == page)
-      lcdDrawSolidFilledRect(119 + i * 4, 3, 3, 3);
+      lcdDrawSolidFilledRect(x, 3, 3, 3);
     else
-      lcdDrawPoint(120 + i * 4, 4);
+      lcdDrawPoint(x + 1, 4);
   }
   lcdDrawSolidHorizontalLine(0, 9, LCD_W);
 }
@@ -243,7 +245,7 @@ static void drawLapLine(coord_t y, const char * label, const char * value)
 
 static void drawCarRacePage()
 {
-  drawBigTimer(2, 12);
+  drawBigTimer(4, 12);
 
   // under the timer: launch state first, else the drive mode name
   if (drawLaunchTag(3, 30)) {
@@ -270,10 +272,10 @@ static void drawCarRacePage()
     drawLapLine(20, "BEST", "--.---");
   }
   if (carSettings.lapTarget > 0 && carLaps.count) {
-    // lap navigate: last lap against the target (+ slower, - faster)
+    // last lap against the target (+ slower, - faster)
     int32_t d = (int32_t)(carLaps.laps[carLaps.count - 1].ms / 10) - carSettings.lapTarget;
     snprintf(buf, sizeof(buf), "%c%d.%02d", d < 0 ? '-' : '+', (int)(abs(d) / 100), (int)(abs(d) % 100));
-    drawLapLine(28, "NAV", buf);
+    drawLapLine(28, "TGT", buf);
   } else if (carLaps.total) {
     snprintf(buf, sizeof(buf), "%u", (unsigned)carLaps.total);
     drawLapLine(28, "LAP", buf);
@@ -344,7 +346,7 @@ static void drawCarVoltageBig(coord_t x, coord_t y)
 static void drawCarBashPage()
 {
   lcdDrawText(2, 12, carBigTimerNames[carSettings.bigTimer], SMLSIZE);
-  drawBigTimer(2, 19);
+  drawBigTimer(4, 19);
   drawLaunchTag(40, 12);
   lcdDrawSolidVerticalLine(66, 11, 26);
   lcdDrawText(71, 12, "CAR", SMLSIZE);
@@ -380,7 +382,7 @@ void carDrawTyre(int cx, int cy, int deg)
     for (int dx = -halfH - 1; dx <= halfH + 1; dx++) {
       int32_t u = (dx * cs + dy * sn) / 1024;   // across the tyre
       int32_t v = (-dx * sn + dy * cs) / 1024;  // along the tyre
-      if (abs(u) <= halfW && abs(v) <= halfH) lcdDrawPoint(cx + dx, cy + dy);
+      if (abs(u) <= halfW && abs(v) <= halfH) lcdDrawPoint(cx + dx, cy + dy, FORCE);
     }
   }
 }
@@ -606,7 +608,7 @@ static void drawCarLapsPage()
   }
   lcdDrawText(79, 27, "AVG", SMLSIZE);
   if (L.total) {
-    snprintf(buf, sizeof(buf), "%u", (unsigned)L.total);
+    snprintf(buf, sizeof(buf), "of %u", (unsigned)L.total);
     lcdDrawText(LCD_W - 2, 27, buf, RIGHT | SMLSIZE);
     carFormatLap(buf, L.sumMs / L.total);
     lcdDrawText(79, 34, buf, SMLSIZE);

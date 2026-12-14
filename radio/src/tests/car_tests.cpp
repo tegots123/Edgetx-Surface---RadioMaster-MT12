@@ -410,6 +410,10 @@ TEST_F(CarTest, Screenshots)
   const uint32_t laps[] = {17412, 17069, 16988, 17230, 17105, 16950, 17320, 17001};
   for (uint16_t i = 0; i < DIM(laps); i++) addLap(i + 1, laps[i]);
 
+  // one mixer pass: the screens read the settings the mixer uses
+  carResetState();
+  run(5000, 0, 0);
+
   // main screen, each car type and page
   for (uint8_t type = 0; type < CAR_TYPE_COUNT; type++) {
     g_model.carType = type;
@@ -420,6 +424,16 @@ TEST_F(CarTest, Screenshots)
     }
   }
   g_model.carType = 0;
+
+  // launch armed (READY) on the race page, and a track key popup
+  run(5020, 0, 0);
+  lcdClear();
+  drawCarMainView(CAR_VIEW_DRIVE);
+  shot(dir, "main_Race_launch");
+  carShowPopup("ABS", "ON");
+  lcdClear();
+  drawCarMainView(CAR_VIEW_DRIVE);
+  shot(dir, "main_Race_popup");
 
   lcdClear();
   menuVerticalPosition = 0;
@@ -452,6 +466,7 @@ TEST_F(CarTest, Screenshots)
   // traction in ramp mode (rows change)
   carSettings.tcOn = 1;
   carSettings.tcMode = 1;
+  run(5010, 0, 0);
   for (int k = 1; k < carSetupItemCount(); k++) {
     if (strcmp(carSetupItemLabel(k), "Traction")) continue;
     lcdClear();
