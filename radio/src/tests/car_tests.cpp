@@ -702,6 +702,7 @@ TEST_F(CarTest, TracksideModuleSensorsIgnored)
   allowNewSensors = true;
   MODEL_RESET();
   for (auto & item : telemetryItems) item.clear();
+  telemetryStreaming = TELEMETRY_TIMEOUT10ms;   // values are only taken while streaming
   g_model.moduleData[INTERNAL_MODULE].type = MODULE_TYPE_CROSSFIRE;
   g_model.moduleData[EXTERNAL_MODULE].type = MODULE_TYPE_CROSSFIRE;
 
@@ -715,6 +716,7 @@ TEST_F(CarTest, TracksideModuleSensorsIgnored)
   EXPECT_GE(sensorIndex("RxBt"), 0);           // the car: used
 
   allowNewSensors = false;
+  telemetryStreaming = 0;
   MODEL_RESET();
   for (auto & item : telemetryItems) item.clear();
 }
