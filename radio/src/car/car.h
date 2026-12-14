@@ -216,7 +216,21 @@
   X(raceLockT,  "rlt", 0, 31, 0)                \
   X(raceLockS,  "rls", 0, 15, 0)                \
   X(rxSensor,   "vrs", 0, MAX_TELEMETRY_SENSORS, 0) \
-  X(rxAlarm,    "vra", 0, 120, 0)
+  X(rxAlarm,    "vra", 0, 120, 0)               \
+  /* track profiles: a switch picks P1..P3 by its position (0 = the */ \
+  /* profile chosen in the menu or with a trim) */ \
+  X(profSrc,    "prs", 0, CAR_AUX_SRC_POT - 1, 0) \
+  X(profSel,    "psl", 0, 2, 0)                 \
+  /* telemetry: temperature alarm (C, 0 = off); speed from motor rpm: */ \
+  /* final drive ratio (x100), tyre diameter (mm), motor poles (0 = rpm) */ \
+  X(tempAlarm,  "tma", 0, 150, 0)               \
+  X(gearFdr,    "fdr", 0, 9999, 0)              \
+  X(tireDia,    "tdi", 0, 300, 0)               \
+  X(motorPoles, "mpl", 0, 24, 0)                \
+  /* speak on a switch (or a trim set to Speak): bits battery, cell, */ \
+  /* temperature, speed, last lap */ \
+  X(speakSw,    "spw", -512, 512, 0)            \
+  X(speakWhat,  "spk", 0, 31, 5)
 
 struct CarSettings {
 #define CAR_FIELD(f, k, mn, mx, d) int16_t f;
@@ -309,8 +323,39 @@ enum CarKeyFunction {
   CAR_KEY_AUX2,         // through positions 1..3 (toggle mode: 1 <-> 3)
   CAR_KEY_AUX3,
   CAR_KEY_AUX4,
+  CAR_KEY_PROFILE,      // up / down: next / previous track profile
+  CAR_KEY_SPEAK,        // says the telemetry chosen in Telemetry
   CAR_KEY_COUNT
 };
+
+// ---- track profiles P1..P3: each holds its own driving settings (steering,
+// throttle, brake, ABS, traction, gyro gains, lap target); the profile switch
+// (or the menu / a trim) picks one. carSettings holds the active profile's
+// values, so every screen edits the profile in use.
+uint8_t carProfile();                          // 0..2
+bool carProfilesUsed();                        // a switch or P2/P3 in use
+bool carProfileField(const int16_t * field);   // the setting is per profile
+void carProfileSelect(uint8_t p);              // UI task
+uint8_t carProfileDiffers(uint8_t p);          // settings where P(p+1) differs from P1
+void carProfileCopy(uint8_t from, uint8_t to);
+
+// ---- telemetry for the Telemetry page, the run summary and the alarm
+struct CarTelemetry {
+  int8_t tempIdx[2];                // the first two temperature sensors (-1 none)
+  int16_t temp10[2];                // 0.1 C
+  int8_t rpmIdx, speedIdx, currIdx, usedIdx;   // sensors (-1 none)
+  int32_t rpm;                      // motor rpm (eRPM / pole pairs), -1 = none
+  int32_t speed10;                  // 0.1 km/h (sensor, else from rpm), -1 = none
+  bool speedFromRpm;
+  int32_t current10;                // 0.1 A, -1 = none
+  int32_t used;                     // mAh, -1 = none
+  int16_t maxTemp10;                // highest since the model was loaded
+  int32_t maxRpm, maxSpeed10, maxCurrent10;
+};
+const CarTelemetry & carTelemetry();
+// speed from motor rpm with the gearing (0.1 km/h), -1 when not set up
+int32_t carSpeedFromRpm(int32_t rpm);
+void carSpeak();                               // says the chosen telemetry
 
 // ---- aux channels A1..A4
 // source: a switch (its position), a knob (proportional), or trim keys set

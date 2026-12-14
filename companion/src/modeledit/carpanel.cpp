@@ -44,7 +44,8 @@ enum CarFieldKind { CF_NUM, CF_CH, CF_SW, CF_ONOFF, CF_CHOICE, CF_SENSOR, CF_BIT
 static const QStringList keyNames = {
   "Trim", "ST D/R", "ST expo", "TH fwd", "Brake", "Punch", "Neut brk",
   "ABS", "Traction", "Gyro", "4WS mode", "ESC mode", "Lap tgt", "Lap",
-  "Aux 1", "Aux 2", "Aux 3", "Aux 4"};
+  "Aux 1", "Aux 2", "Aux 3", "Aux 4", "Profile", "Speak"};
+static const QStringList profileNames = {"P1", "P2", "P3"};
 static const QStringList curveNames = {"Expo", "5-point"};
 static const QStringList blinkNames = {"No", "Yes", "By the blink switch"};
 static const QStringList reverseNames = {"Brake twice (ESC with brake, then reverse)",
@@ -80,15 +81,15 @@ static const QStringList cellNames = {"Auto", "1S", "2S", "3S", "4S", "5S", "6S"
 
 enum CarSection {
   S_SERVOS, S_STEERING, S_THROTTLE, S_ENGINE, S_LAUNCH, S_ABS, S_TRACTION, S_4WS,
-  S_ESC, S_GYRO, S_BMIX, S_TANK, S_AUX, S_LIGHTS, S_KEYS, S_KNOBS, S_LAPS, S_RACE, S_RACING,
-  S_QUICK, S_SAFETY, S_CHANNELS, S_COUNT
+  S_ESC, S_GYRO, S_BMIX, S_TANK, S_AUX, S_LIGHTS, S_KEYS, S_KNOBS, S_PROFILES, S_TELEMETRY,
+  S_LAPS, S_RACE, S_RACING, S_QUICK, S_SAFETY, S_CHANNELS, S_COUNT
 };
 
 static const char * const sectionNames[S_COUNT] = {
   "Servos", "Steering", "Throttle", "Neutral / engine", "Launch", "ABS", "Traction",
   "4WS", "Dual ESC", "Gyro", "Brake mix", "Tank mix", "Aux channels", "Lights",
-  "Track keys", "Knobs", "Laps", "Race timer", "Racing mode", "Quick adjust", "Safety",
-  "Channels"};
+  "Track keys", "Knobs", "Profiles", "Telemetry", "Laps", "Race timer", "Racing mode",
+  "Quick adjust", "Safety", "Channels"};
 
 static const char * const sectionHelp[S_COUNT] = {
   "Reverse, sub-trim (centre) and end points of each output channel are the "
@@ -135,6 +136,15 @@ static const char * const sectionHelp[S_COUNT] = {
   "speaks the value once the key is still. Lap: each press is a lap (laps without "
   "EasyLap).",
   "Pots S1..S4 can set a car function live, between the Min and Max values.",
+  "Three track profiles (dry, wet, practice...), each with its own steering, throttle, "
+  "brake, ABS, traction, gyro gains and lap target. The switch's position picks P1, P2 or "
+  "P3; without a switch, pick it here (or with a trim set to Profile). This tab edits P1; "
+  "set P2 and P3 on the radio (they keep only what differs from P1).",
+  "The radio's Telemetry page shows the first two temperatures, motor rpm, speed, current "
+  "and capacity. Temperature alarm: warns when a temperature passes it. Speed without a "
+  "speed sensor: from the motor rpm with the final drive ratio and the tyre diameter "
+  "(motor poles: for a sensor that sends eRPM). Speak: the switch (or a trim set to Speak) "
+  "says the chosen items.",
   "Laps come from EasyLap telemetry. Without EasyLap, a lap switch (or a trim set to "
   "Lap in Track keys) marks each lap: the first press starts the run, presses closer "
   "than the shortest lap are ignored. The big timer on the Drive page shows Timer 1, "
@@ -174,11 +184,14 @@ struct CarPanel::Field {
 #define SW(s, l, k) {s, l, k, -512, 512, 0, 0, nullptr, nullptr, CF_SW, nullptr}
 // a voltage sensor of the model: index + 1, 0 = the zero text
 #define BIT(s, l, k, bit) {s, l, k, bit, bit, 0, 0, nullptr, nullptr, CF_BIT, nullptr}
+// a bit of a key whose default is not 0 (def: the whole key's default)
+#define BITD(s, l, k, bit, def) {s, l, k, bit, bit, def, 0, nullptr, nullptr, CF_BIT, nullptr}
 #define SENSOR(s, l, k, zero) {s, l, k, 0, CPN_MAX_SENSORS, 0, 0, nullptr, zero, CF_SENSOR, nullptr}
 #define ONOFF(s, l, k, d) {s, l, k, 0, 1, d, 0, nullptr, nullptr, CF_ONOFF, nullptr}
 #define CHOICE(s, l, k, d, list) {s, l, k, 0, (int)(list).size() - 1, d, 0, nullptr, nullptr, CF_CHOICE, &(list)}
 // aux source: 0 none, 1.. switches SA.., 33.. knobs S1.., 41 trim keys (as the radio)
 #define AUXSRC(s, l, k) {s, l, k, 0, 41, 0, 0, nullptr, nullptr, CF_AUXSRC, nullptr}
+#define SWSRC(s, l, k) {s, l, k, 0, 32, 0, 0, nullptr, nullptr, CF_AUXSRC, nullptr}
 #define AUX_FIELDS(n)                                                              \
     CH(S_AUX, "A" #n " channel", "a" #n "c", 0, 0),                                \
     AUXSRC(S_AUX, "A" #n " source", "a" #n "s"),                                   \
@@ -346,6 +359,20 @@ static const QList<CarPanel::Field> & fields()
     BIT(S_RACING, "Lock knob S2", "rls", 1),
     BIT(S_RACING, "Lock knob S3", "rls", 2),
     BIT(S_RACING, "Lock knob S4", "rls", 3),
+    SWSRC(S_PROFILES, "Profile switch", "prs"),
+    CHOICE(S_PROFILES, "Profile (without a switch)", "psl", 0, profileNames),
+
+    NUM(S_TELEMETRY, "Temperature alarm", "tma", 0, 150, 0, 0, " C", "OFF"),
+    NUM(S_TELEMETRY, "Final drive ratio", "fdr", 0, 9999, 0, 2, nullptr, "OFF"),
+    NUM(S_TELEMETRY, "Tyre diameter", "tdi", 0, 300, 0, 0, " mm", "OFF"),
+    NUM(S_TELEMETRY, "Motor poles (eRPM sensor)", "mpl", 0, 24, 0, 0, nullptr, "rpm"),
+    SW(S_TELEMETRY, "Speak switch", "spw"),
+    BITD(S_TELEMETRY, "Say the battery", "spk", 0, 5),
+    BITD(S_TELEMETRY, "Say the cell voltage", "spk", 1, 5),
+    BITD(S_TELEMETRY, "Say the temperature", "spk", 2, 5),
+    BITD(S_TELEMETRY, "Say the speed", "spk", 3, 5),
+    BITD(S_TELEMETRY, "Say the last lap", "spk", 4, 5),
+
     CHOICE(S_QUICK, "Item 1", "q1", 0, quickNames),
     CHOICE(S_QUICK, "Item 2", "q2", 0, quickNames),
     CHOICE(S_QUICK, "Item 3", "q3", 0, quickNames),
@@ -397,8 +424,8 @@ void CarPanel::store()
     if (f.kind == CF_BIT) {
       if (!bitKeys.contains(f.key)) {
         bitKeys << f.key;
-        int raw = values.value(f.key).toInt();
-        if (raw) text += QString("%1=%2;").arg(f.key).arg(raw);
+        int raw = rawBits(f);
+        if (raw != f.def) text += QString("%1=%2;").arg(f.key).arg(raw);
       }
       continue;
     }
@@ -429,9 +456,17 @@ void CarPanel::store()
   emit modified();
 }
 
+// the whole key of a bit field: stored, else its default
+int CarPanel::rawBits(const Field & f) const
+{
+  bool ok = false;
+  int raw = values.value(f.key).toInt(&ok);
+  return ok ? raw : f.def;
+}
+
 int CarPanel::value(const Field & f) const
 {
-  if (f.kind == CF_BIT) return (values.value(f.key).toInt() >> f.min) & 1;
+  if (f.kind == CF_BIT) return (rawBits(f) >> f.min) & 1;
   bool ok = false;
   int v = values.value(f.key).toInt(&ok);
   if (!ok) return f.def;
@@ -675,9 +710,11 @@ QWidget * CarPanel::buildSection(int section)
         cb->addItem(tr("---"), 0);
         const char * const switches[] = {"SA", "SB", "SC", "SD"};
         for (int i = 0; i < 4; i++) cb->addItem(switches[i], 1 + i);
-        cb->addItem("S1", 33);
-        cb->addItem("S2", 34);
-        cb->addItem(tr("Trim keys"), 41);
+        if (f.max > 32) {   // aux sources; the profile switch takes switches only
+          cb->addItem("S1", 33);
+          cb->addItem("S2", 34);
+          cb->addItem(tr("Trim keys"), 41);
+        }
         connect(cb, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this, idx, cb](int i) {
           if (lock || i < 0) return;
           setValue(fields()[idx], cb->itemData(i).toInt());
@@ -691,7 +728,7 @@ QWidget * CarPanel::buildSection(int section)
         connect(cb, &QCheckBox::toggled, this, [this, idx](bool on) {
           if (lock) return;
           const Field & f = fields()[idx];
-          int raw = values.value(f.key).toInt();
+          int raw = rawBits(f);
           raw = on ? (raw | (1 << f.min)) : (raw & ~(1 << f.min));
           values[f.key] = QString::number(raw);
           store();

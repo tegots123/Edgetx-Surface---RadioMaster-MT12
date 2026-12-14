@@ -1184,8 +1184,7 @@ TEST_F(CarTest, LightsGiveWayToOtherFunctions)
   EXPECT_EQ(carChannelUser(carSettings, 6), CAR_CH_GYRO);
 }
 
-// ---- laps without EasyLap, race timer, run summary, setup name
-
+// tests on the lap / race / telemetry clock: put back the real clock
 class CarTimingTest : public CarTest
 {
  protected:
@@ -1196,6 +1195,135 @@ class CarTimingTest : public CarTest
     CarTest::TearDown();
   }
 };
+
+// ---- track profiles, telemetry page, speak
+
+TEST_F(CarTest, ProfilesKeepTheirOwnValues)
+{
+  carSettings.stDr = 90;                      // P1
+  carProfileSelect(1);
+  EXPECT_EQ(carProfile(), 1);
+  EXPECT_EQ(carSettings.stDr, 90);            // P2 starts as P1
+  carSettings.stDr = 70;                      // edited in P2
+  carSettings.thPunch = 8;
+  carSettings.stCh = 3;                       // not per profile: shared
+  carProfileSelect(0);
+  EXPECT_EQ(carSettings.stDr, 90);
+  EXPECT_EQ(carSettings.thPunch, 0);
+  EXPECT_EQ(carSettings.stCh, 3);
+  carProfileSelect(1);
+  EXPECT_EQ(carSettings.stDr, 70);
+  EXPECT_EQ(carProfileDiffers(1), 2);
+  EXPECT_EQ(carProfileDiffers(2), 0);
+  EXPECT_TRUE(carProfileField(&carSettings.stDr));
+  EXPECT_FALSE(carProfileField(&carSettings.stCh));
+
+  // saved with P2 active: P1 under the plain keys, P2 under "2" + key
+  carSettingsChanged();
+  carPeriodic();
+  UserData * ud = g_model.getUserData("car");
+  ASSERT_NE(ud, nullptr);
+  EXPECT_NE(ud->value.find("sdr=90;"), std::string::npos) << ud->value;
+  EXPECT_NE(ud->value.find("2sdr=70;"), std::string::npos) << ud->value;
+  EXPECT_NE(ud->value.find("2tpu=8;"), std::string::npos) << ud->value;
+  carSettingsLoad();
+  EXPECT_EQ(carProfile(), 0);
+  EXPECT_EQ(carSettings.stDr, 90);
+  carProfileSelect(1);
+  EXPECT_EQ(carSettings.stDr, 70);
+  EXPECT_EQ(carSettings.thPunch, 8);
+
+  carProfileCopy(0, 1);                       // "Same as P1"
+  EXPECT_EQ(carSettings.stDr, 90);
+  EXPECT_EQ(carProfileDiffers(1), 0);
+  carSettingsDefaults();
+}
+
+TEST_F(CarTest, ProfileSwitchAndKey)
+{
+  carSettings.profSrc = CAR_AUX_SRC_SW + 0;   // SA: up / middle / down
+  carSettings.stDr = 100;
+  carProfileSelect(2);
+  carSettings.stDr = 50;
+  carProfileSelect(0);
+  simuSetSwitch(0, 1);
+  carTimingTick();
+  EXPECT_EQ(carProfile(), 2);
+  EXPECT_EQ(carSettings.stDr, 50);
+  simuSetSwitch(0, 0);
+  carTimingTick();
+  EXPECT_EQ(carProfile(), 1);
+  simuSetSwitch(0, -1);
+  carTimingTick();
+  EXPECT_EQ(carProfile(), 0);
+  EXPECT_EQ(carSettings.stDr, 100);
+
+  carSettings.profSrc = 0;                    // no switch: a trim steps them
+  carSettings.key2 = CAR_KEY_PROFILE;
+  carTrackKey(1, true, true);
+  carTimingTick();
+  EXPECT_EQ(carProfile(), 1);
+  carTrackKey(1, true, true);
+  carTimingTick();
+  EXPECT_EQ(carProfile(), 2);
+  EXPECT_EQ(carSettings.stDr, 50);
+  carTrackKey(1, true, true);                 // stays at P3
+  EXPECT_EQ(carSettings.profSel, 2);
+  carSettingsDefaults();
+}
+
+TEST_F(CarTest, SpeedFromMotorRpm)
+{
+  EXPECT_EQ(carSpeedFromRpm(30000), -1);      // no gearing
+  carSettings.gearFdr = 800;                  // 8.00:1
+  carSettings.tireDia = 60;                   // 60 mm
+  EXPECT_EQ(carSpeedFromRpm(30000), 424);     // 42.4 km/h
+  EXPECT_EQ(carSpeedFromRpm(0), 0);
+}
+
+TEST_F(CarTimingTest, TelemetryPageAndTemperatureAlarm)
+{
+  MODEL_RESET();
+  carSettingsDefaults();
+  carLapsReset();
+  g_model.telemetrySensors[0].init("EscT", UNIT_CELSIUS, 0);
+  g_model.telemetrySensors[1].init("RPM", UNIT_RPMS, 0);
+  g_model.telemetrySensors[2].init("Curr", UNIT_AMPS, 1);
+  g_model.telemetrySensors[3].init("Capa", UNIT_MAH, 0);
+  auto set = [](int i, int32_t v) {
+    telemetryItems[i].value = v;
+    telemetryItems[i].timeout = 100;          // fresh
+  };
+  set(0, 92);
+  set(1, 30000);
+  set(2, 345);
+  set(3, 1250);
+  carSettings.gearFdr = 800;
+  carSettings.tireDia = 60;
+  carSettings.tempAlarm = 85;
+  carTestClockMs = 50000;
+  carTimingTick();
+  const CarTelemetry & t = carTelemetry();
+  EXPECT_EQ(t.tempIdx[0], 0);
+  EXPECT_EQ(t.temp10[0], 920);
+  EXPECT_EQ(t.tempIdx[1], -1);
+  EXPECT_EQ(t.rpm, 30000);
+  EXPECT_EQ(t.speed10, 424);
+  EXPECT_TRUE(t.speedFromRpm);
+  EXPECT_EQ(t.current10, 345);
+  EXPECT_EQ(t.used, 1250);
+  EXPECT_EQ(t.maxTemp10, 920);
+  carPopupHide();
+  carPeriodic();                              // 92 C over the 85 C alarm
+  EXPECT_TRUE(carPopupActive());
+  EXPECT_STREQ(carPopupLabel(), "EscT HOT");
+  carSettings.speakWhat = 31;
+  carSpeak();                                 // queues the voice, no crash
+  for (auto & it : telemetryItems) it.clear();
+  MODEL_RESET();
+}
+
+// ---- laps without EasyLap, race timer, run summary, setup name
 
 TEST_F(CarTimingTest, ManualLapsFromTheLapKey)
 {
@@ -1870,6 +1998,69 @@ TEST_F(CarTest, Screenshots)
     carSettings.lFrBlink = 0;
     carSettings.lRrLvl = 100;
     run(10001, 0, 0);
+  }
+
+  // stage 5: track profiles, the Telemetry page and its setup
+  {
+    auto setupShot = [&](const char * label, int pos, const std::string & name) {
+      for (int k = 1; k < carSetupItemCount(); k++) {
+        if (strcmp(carSetupItemLabel(k), label)) continue;
+        lcdClear();
+        menuVerticalPosition = pos;
+        menuVerticalOffset = max(0, pos - (NUM_BODY_LINES - 1));
+        s_editMode = 0;
+        carSetupRunItem(k, 0);
+        shot(dir, name);
+      }
+    };
+    carPopupHide();
+    carSettings.profSrc = CAR_AUX_SRC_SW + 0;  // SA picks the profile
+    simuSetSwitch(0, 0);                       // middle: P2
+    carTimingTick();
+    carSettings.stDr = 80;                     // P2 changes
+    carSettings.thPunch = 6;
+    carSettings.absRelease = 55;
+    carPopupHide();
+    run(11000, 0, 0);
+    setupShot("Profiles", 0, "setup_profiles");
+    setupShot("Steering", 0, "setup_steering_p2");
+    lcdClear();
+    drawCarMainView(CAR_VIEW_DRIVE);
+    shot(dir, "main_Race_profile");
+
+    g_model.telemetrySensors[0].init("EscT", UNIT_CELSIUS, 0);
+    g_model.telemetrySensors[1].init("MotT", UNIT_CELSIUS, 0);
+    g_model.telemetrySensors[2].init("RPM", UNIT_RPMS, 0);
+    g_model.telemetrySensors[3].init("Curr", UNIT_AMPS, 1);
+    g_model.telemetrySensors[4].init("Capa", UNIT_MAH, 0);
+    auto setT = [](int i, int32_t v) {
+      telemetryItems[i].value = v;
+      telemetryItems[i].timeout = 100;
+    };
+    carSettings.gearFdr = 820;
+    carSettings.tireDia = 64;
+    carSettings.tempAlarm = 90;
+    carTestClockMs = 200000;
+    setT(0, 71); setT(1, 93); setT(2, 41200); setT(3, 612); setT(4, 1840);
+    carTimingTick();
+    carTestClockMs = 200400;
+    setT(0, 64); setT(1, 92); setT(2, 23450); setT(3, 288);
+    carTimingTick();
+    lcdClear();
+    drawCarMainView(CAR_VIEW_TELEMETRY);
+    shot(dir, "main_telemetry");
+    setupShot("Telemetry", 0, "setup_telemetry");
+    setupShot("Telemetry", 7, "setup_telemetry_2");
+    for (auto & it : telemetryItems) it.clear();
+    memset(&g_model.telemetrySensors[0], 0, 5 * sizeof(TelemetrySensor));
+    carTestClockMs = 0;
+
+    simuSetSwitch(0, -1);
+    carTimingTick();                           // back to P1
+    carSettings.profSrc = 0;
+    carProfileCopy(0, 1);
+    carSettings.gearFdr = carSettings.tireDia = carSettings.tempAlarm = 0;
+    carPopupHide();
   }
 
   // traction in ramp mode (rows change)

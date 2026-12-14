@@ -289,9 +289,13 @@ static void drawCarRacePage()
 {
   drawBigTimer(4, 12);
 
-  // under the timer: launch state first, then the race state, else the
-  // drive mode name
+  // under the timer: launch state first, then the race state, the track
+  // profile, else the drive mode name
   if (drawLaunchTag(3, 30) || drawRaceTag(3, 30)) {
+  } else if (carProfilesUsed()) {
+    char buf[8];
+    snprintf(buf, sizeof(buf), "P%d", carProfile() + 1);
+    lcdDrawText(3, 30, buf, SMLSIZE | INVERS);
   } else if (modelUsesDriveModes()) {
     const FlightModeData & fm = g_model.flightModeData[mixerCurrentFlightMode];
     if (fm.name[0]) {
@@ -689,6 +693,81 @@ static void drawCarLapsPage()
   lcdDrawText(79, 57, "ENTER:menu", SMLSIZE);
 }
 
+// ---------------------------------------------------------------- telemetry page
+
+// one box of the telemetry grid: label and highest value on top, the value
+static void drawTelemBox(coord_t x, coord_t y, const char * label, const char * value,
+                         const char * maxText, bool alarm)
+{
+  lcdDrawText(x + 2, y + 1, label, SMLSIZE);
+  if (maxText && maxText[0]) lcdDrawText(x + 62, y + 1, maxText, SMLSIZE | RIGHT);
+  lcdDrawText(x + 2, y + 8, value, alarm ? INVERS | BLINK : 0);
+}
+
+static void sensorLabel(char * buf, size_t len, int8_t idx, const char * fallback)
+{
+  if (idx < 0) {
+    snprintf(buf, len, "%s", fallback);
+    return;
+  }
+  snprintf(buf, len, "%.*s", TELEM_LABEL_LEN, g_model.telemetrySensors[idx].label);
+}
+
+static void drawCarTelemetryPage()
+{
+  const CarTelemetry & t = carTelemetry();
+  char label[16], value[24], maxText[24];
+  lcdDrawSolidVerticalLine(64, 10, 54, DOTTED);
+  lcdDrawHorizontalLine(0, 28, LCD_W, DOTTED);
+  lcdDrawHorizontalLine(0, 46, LCD_W, DOTTED);
+
+  // temperatures (the first two temperature sensors)
+  for (int k = 0; k < 2; k++) {
+    sensorLabel(label, sizeof(label), t.tempIdx[k], k ? "TEMP 2" : "TEMP 1");
+    if (t.tempIdx[k] >= 0)
+      snprintf(value, sizeof(value), "%d.%dC", t.temp10[k] / 10, abs(t.temp10[k] % 10));
+    else
+      snprintf(value, sizeof(value), "---");
+    maxText[0] = '\0';
+    if (k == 0 && t.maxTemp10 != INT16_MIN) snprintf(maxText, sizeof(maxText), "max %d", t.maxTemp10 / 10);
+    bool hot = carSettings.tempAlarm && t.tempIdx[k] >= 0 && t.temp10[k] >= carSettings.tempAlarm * 10;
+    drawTelemBox(k * 64, 10, label, value, maxText, hot);
+  }
+
+  // motor rpm and speed (sensor, or from the rpm and the gearing)
+  sensorLabel(label, sizeof(label), t.rpmIdx, "RPM");
+  if (t.rpm >= 0) snprintf(value, sizeof(value), "%ld", (long)t.rpm);
+  else snprintf(value, sizeof(value), "---");
+  maxText[0] = '\0';
+  if (t.maxRpm > 0) snprintf(maxText, sizeof(maxText), "%ldk", (long)(t.maxRpm / 1000));
+  drawTelemBox(0, 28, label, value, maxText, false);
+
+  const bool mph = g_eeGeneral.imperial;
+  auto speedText = [mph](char * b, size_t n, int32_t s10) {
+    if (mph) s10 = s10 * 1000 / 1609;
+    snprintf(b, n, "%ld.%ld%s", (long)(s10 / 10), (long)(s10 % 10), mph ? "mph" : "km/h");
+  };
+  snprintf(label, sizeof(label), "%s", t.speedFromRpm ? "SPEED*" : "SPEED");
+  if (t.speed10 >= 0) speedText(value, sizeof(value), t.speed10);
+  else snprintf(value, sizeof(value), "---");
+  maxText[0] = '\0';
+  if (t.maxSpeed10 > 0) snprintf(maxText, sizeof(maxText), "%ld", (long)((mph ? t.maxSpeed10 * 1000 / 1609 : t.maxSpeed10) / 10));
+  drawTelemBox(64, 28, label, value, maxText, false);
+
+  // current and capacity used
+  sensorLabel(label, sizeof(label), t.currIdx, "CURR");
+  if (t.current10 >= 0) snprintf(value, sizeof(value), "%ld.%ldA", (long)(t.current10 / 10), (long)(t.current10 % 10));
+  else snprintf(value, sizeof(value), "---");
+  maxText[0] = '\0';
+  if (t.maxCurrent10 > 0) snprintf(maxText, sizeof(maxText), "max %ld", (long)(t.maxCurrent10 / 10));
+  drawTelemBox(0, 46, label, value, maxText, false);
+
+  sensorLabel(label, sizeof(label), t.usedIdx, "USED");
+  if (t.used >= 0) snprintf(value, sizeof(value), "%ldmAh", (long)t.used);
+  else snprintf(value, sizeof(value), "---");
+  drawTelemBox(64, 46, label, value, nullptr, false);
+}
+
 // ---------------------------------------------------------------- run summary
 
 static void drawSummaryLine(coord_t y, const char * label, const char * value, LcdFlags flags = 0)
@@ -843,6 +922,8 @@ void drawCarMainView(uint8_t page)
     drawCarChannelsPage();
   } else if (page == CAR_VIEW_LAPS) {
     drawCarLapsPage();
+  } else if (page == CAR_VIEW_TELEMETRY) {
+    drawCarTelemetryPage();
   } else {
     switch (type) {
       case CAR_TYPE_BASH:

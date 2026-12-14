@@ -575,6 +575,70 @@ static bool brakeMixFilter(const CarRow & r)
   return true;
 }
 
+// ---- track profiles
+
+static const char * const profileNames[] = {"P1", "P2", "P3"};
+
+static const char * liveProfile()
+{
+  static char buf[20];
+  snprintf(buf, sizeof(buf), "P%d", carProfile() + 1);
+  return buf;
+}
+
+static const char * liveProfileDiff()
+{
+  static char buf[24];
+  snprintf(buf, sizeof(buf), "P2 %d, P3 %d", carProfileDiffers(1), carProfileDiffers(2));
+  return buf;
+}
+
+static const CarRow rowsProfiles[] = {
+  {ROW_AUXSRC, "Switch", C(profSrc), 0, CAR_AUX_SRC_POT - 1},
+  {ROW_CHOICE, "Profile", C(profSel), 0, 2, 0, nullptr, nullptr, profileNames},
+  {ROW_LIVE,   "Active", nullptr, 0, 0, 0, nullptr, nullptr, nullptr, liveProfile},
+  {ROW_LIVE,   "Changed", nullptr, 0, 0, 0, nullptr, nullptr, nullptr, liveProfileDiff},
+  {ROW_ACTION, "Same as P1", nullptr},
+};
+
+static bool profilesFilter(const CarRow & r)
+{
+  if (r.field == C(profSel)) return carSettings.profSrc == 0;
+  if (r.type == ROW_ACTION) return carProfile() != 0;
+  return true;
+}
+
+static void profileCopyFromP1() { carProfileCopy(0, carProfile()); }
+
+// ---- telemetry
+
+static const char * const sayNames[] = {"OFF", "ON"};
+
+static const char * liveSpeed()
+{
+  static char buf[20];
+  const CarTelemetry & t = carTelemetry();
+  if (t.rpm < 0) return "no rpm";
+  int32_t s10 = carSpeedFromRpm(t.rpm);
+  if (s10 < 0) return "set gearing";
+  snprintf(buf, sizeof(buf), "%ld.%ldkm/h", (long)(s10 / 10), (long)(s10 % 10));
+  return buf;
+}
+
+static const CarRow rowsTelemetry[] = {
+  {ROW_NUM,  "Temp alarm", C(tempAlarm), 0, 150, 0, "C", "OFF"},
+  {ROW_NUM,  "Final drive", C(gearFdr), 0, 9999, 2, nullptr, "OFF"},
+  {ROW_NUM,  "Tyre dia", C(tireDia), 0, 300, 0, "mm", "OFF"},
+  {ROW_NUM,  "Motor poles", C(motorPoles), 0, 24, 0, nullptr, "RPM"},
+  {ROW_LIVE, "Speed", nullptr, 0, 0, 0, nullptr, nullptr, nullptr, liveSpeed},
+  {ROW_SW,   "Speak sw", C(speakSw)},
+  {ROW_BIT,  "Say battery", C(speakWhat), 0, 0, 0, nullptr, nullptr, sayNames},
+  {ROW_BIT,  "Say cell", C(speakWhat), 1, 0, 0, nullptr, nullptr, sayNames},
+  {ROW_BIT,  "Say temp", C(speakWhat), 2, 0, 0, nullptr, nullptr, sayNames},
+  {ROW_BIT,  "Say speed", C(speakWhat), 3, 0, 0, nullptr, nullptr, sayNames},
+  {ROW_BIT,  "Say lap", C(speakWhat), 4, 0, 0, nullptr, nullptr, sayNames},
+};
+
 // ---- tank / skid steer
 
 static const CarRow rowsTank[] = {
@@ -946,6 +1010,17 @@ SCREEN(scrBrakeMix, "BRAKE MIX", rowsBrakeMix, true, previewBrakeMix, nullptr, b
        "(front brakes of a large scale car). A negative rate reverses it. Delay: the brake "
        "servo follows that long after the brake goes on. ABS: the ABS pulses on that channel "
        "too. Use free channels.");
+SCREEN(scrProfiles, "PROFILES", rowsProfiles, false, nullptr, nullptr, profilesFilter, profileCopyFromP1,
+       "Three track profiles (dry, wet, practice...), each with its own steering, throttle, "
+       "brake, ABS, traction, gyro gains and lap target. Switch: its position picks P1, P2, "
+       "P3 (--- = pick it here or with a trim set to Profile). Every screen edits the profile "
+       "in use; the Drive page shows it. Same as P1 (ENTER twice): this profile back to P1.");
+SCREEN(scrTelemetry, "TELEMETRY", rowsTelemetry, false, nullptr, nullptr, nullptr, nullptr,
+       "The Telemetry page shows the first two temperatures, motor rpm, speed, current and "
+       "capacity. Temp alarm: warns when a temperature passes it. Speed without a speed "
+       "sensor: from the motor rpm with the final drive ratio and the tyre diameter (Motor "
+       "poles: for a sensor that sends eRPM). Speak: the switch (or a trim set to Speak) says "
+       "the items that are ON.");
 SCREEN(scrTank, "TANK MIX", rowsTank, true, previewTank, nullptr, nullptr, nullptr,
        "Tracked and skid-steer vehicles: the throttle channel drives the left side and the right "
        "track channel the right side. Turning the wheel slows one side and speeds the other; "
@@ -1521,7 +1596,7 @@ static void drawRowValue(const CarRow & r, coord_t xr, coord_t y, LcdFlags font,
         CHECK_INCDEC_MODELVAR(event, bit, 0, 1);
         v = bit ? (v | (1 << r.min)) : (v & ~(1 << r.min));
       }
-      snprintf(buf, sizeof(buf), "%s", bit ? "locked" : "free");
+      snprintf(buf, sizeof(buf), "%s", r.names ? r.names[bit] : (bit ? "locked" : "free"));
       break;
     }
 
@@ -1603,10 +1678,18 @@ static void runCarScreen(event_t event, const CarScreen & s)
 
   check(event, 0, nullptr, 0, tab, HEADER_LINE + visibleCount - 1, HEADER_LINE + visibleCount);
 
-  // title bar: name left, status right
+  // title bar: name left, status right (else the profile being edited, on
+  // screens with per-profile settings)
   lcdDrawSolidFilledRect(0, 0, LCD_W, FH - 1);
   lcdDrawText(1, 0, s.title, INVERS);
-  if (s.status) lcdDrawText(LCD_W - 1, 0, s.status(), INVERS | RIGHT);
+  if (s.status) {
+    lcdDrawText(LCD_W - 1, 0, s.status(), INVERS | RIGHT);
+  } else if (carProfilesUsed()) {
+    bool profiled = false;
+    for (uint8_t i = 0; i < s.count && !profiled; i++)
+      profiled = s.rows[i].field && carProfileField(s.rows[i].field);
+    if (profiled) lcdDrawText(LCD_W - 1, 0, liveProfile(), INVERS | RIGHT);
+  }
 
   const int sub = menuVerticalPosition - HEADER_LINE;
   if (armedRow != sub) armedRow = -1;   // moved away: disarm
@@ -1682,6 +1765,8 @@ SCREEN_MENU(menuCarEngine, scrEngine)
 SCREEN_MENU(menuCarLaunch, scrLaunch)
 SCREEN_MENU(menuCarRace, scrRace)
 SCREEN_MENU(menuCarTank, scrTank)
+SCREEN_MENU(menuCarProfiles, scrProfiles)
+SCREEN_MENU(menuCarTelemetry, scrTelemetry)
 SCREEN_MENU(menuCarLights, scrLights)
 #define AUX_MENU(n)                                \
   static void menuCarAux##n(event_t event)         \
@@ -2257,6 +2342,22 @@ static void sumBrakeMix(char * b, size_t n)
   else if (carSettings.bmix2Ch > 0 && !sumBusy(b, n, &carSettings.bmix2Ch)) snprintf(b, n, "CH%d %d%%", carSettings.bmix2Ch, carSettings.bmix2Rate);
 }
 
+static void sumProfiles(char * b, size_t n)
+{
+  const CarSettings & c = carSettings;
+  if (c.profSrc) snprintf(b, n, "P%d by %s", carProfile() + 1, carAuxSourceName(c.profSrc));
+  else if (carProfilesUsed()) snprintf(b, n, "P%d", carProfile() + 1);
+  else snprintf(b, n, "one");
+}
+
+static void sumTelemetry(char * b, size_t n)
+{
+  const CarSettings & c = carSettings;
+  if (c.tempAlarm) snprintf(b, n, "alarm %dC", c.tempAlarm);
+  else if (c.speakSw != SWSRC_NONE) snprintf(b, n, "speak %s", swText(c.speakSw));
+  else snprintf(b, n, "page");
+}
+
 static void sumTank(char * b, size_t n)
 {
   if (carSettings.tankCh <= 0) snprintf(b, n, "OFF");
@@ -2350,7 +2451,7 @@ struct HubItem {
 enum HubId {
   H_TYPE, H_STEER, H_THR, H_ENGINE, H_LAUNCH, H_ABS, H_TC, H_4WS, H_ESC, H_GYRO,
   H_BMIX, H_KEYS, H_KNOBS, H_LAPS, H_SAFETY, H_CH, H_TEMPLATE, H_SERVOS, H_RACING,
-  H_QUICK, H_WIZARD, H_COPY, H_RACE, H_TANK, H_AUX, H_LIGHTS, H_COUNT
+  H_QUICK, H_WIZARD, H_COPY, H_RACE, H_TANK, H_AUX, H_LIGHTS, H_PROFILES, H_TELEM, H_COUNT
 };
 
 static void sumQuick(char * b, size_t n)
@@ -2399,6 +2500,8 @@ static const HubItem hubItems[H_COUNT] = {
    "Four spare channels driven by a switch, a knob or the trims (winch, gearbox, horn, "
    "servo-switched lights...). ENTER opens the list."},
   {"Lights", sumLights, menuCarLights, &scrLights},
+  {"Profiles", sumProfiles, menuCarProfiles, &scrProfiles},
+  {"Telemetry", sumTelemetry, menuCarTelemetry, &scrTelemetry},
 };
 
 #define HUB_ROWS ((int)H_COUNT)
@@ -2406,21 +2509,21 @@ static const HubItem hubItems[H_COUNT] = {
 // order of the hub for each car type: what that kind of car uses most first
 static const uint8_t hubOrder[CAR_TYPE_COUNT][H_COUNT] = {
   // race
-  {H_TYPE, H_SERVOS, H_STEER, H_THR, H_LAPS, H_RACE, H_QUICK, H_RACING, H_ABS, H_TC,
-   H_LAUNCH, H_ENGINE, H_KEYS, H_KNOBS, H_4WS, H_ESC, H_GYRO, H_BMIX, H_LIGHTS, H_AUX,
-   H_TANK, H_SAFETY, H_CH, H_TEMPLATE, H_WIZARD, H_COPY},
+  {H_TYPE, H_SERVOS, H_STEER, H_THR, H_PROFILES, H_LAPS, H_RACE, H_QUICK, H_RACING, H_ABS,
+   H_TC, H_LAUNCH, H_ENGINE, H_KEYS, H_KNOBS, H_TELEM, H_4WS, H_ESC, H_GYRO, H_BMIX,
+   H_LIGHTS, H_AUX, H_TANK, H_SAFETY, H_CH, H_TEMPLATE, H_WIZARD, H_COPY},
   // bash
-  {H_TYPE, H_SERVOS, H_STEER, H_THR, H_ENGINE, H_TC, H_ABS, H_QUICK, H_LIGHTS, H_LAUNCH,
-   H_KEYS, H_KNOBS, H_SAFETY, H_AUX, H_4WS, H_ESC, H_BMIX, H_GYRO, H_TANK, H_LAPS, H_RACE,
-   H_RACING, H_CH, H_TEMPLATE, H_WIZARD, H_COPY},
+  {H_TYPE, H_SERVOS, H_STEER, H_THR, H_ENGINE, H_TC, H_ABS, H_QUICK, H_TELEM, H_LIGHTS,
+   H_LAUNCH, H_KEYS, H_KNOBS, H_SAFETY, H_AUX, H_PROFILES, H_4WS, H_ESC, H_BMIX, H_GYRO,
+   H_TANK, H_LAPS, H_RACE, H_RACING, H_CH, H_TEMPLATE, H_WIZARD, H_COPY},
   // crawler
   {H_TYPE, H_SERVOS, H_STEER, H_4WS, H_THR, H_ENGINE, H_ESC, H_LIGHTS, H_AUX, H_QUICK,
-   H_KEYS, H_KNOBS, H_SAFETY, H_TANK, H_TC, H_BMIX, H_GYRO, H_ABS, H_LAUNCH, H_LAPS, H_RACE,
-   H_RACING, H_CH, H_TEMPLATE, H_WIZARD, H_COPY},
+   H_KEYS, H_KNOBS, H_SAFETY, H_TELEM, H_PROFILES, H_TANK, H_TC, H_BMIX, H_GYRO, H_ABS,
+   H_LAUNCH, H_LAPS, H_RACE, H_RACING, H_CH, H_TEMPLATE, H_WIZARD, H_COPY},
   // drift
-  {H_TYPE, H_SERVOS, H_GYRO, H_STEER, H_THR, H_QUICK, H_KEYS, H_KNOBS, H_LIGHTS, H_ENGINE,
-   H_TC, H_LAUNCH, H_ABS, H_4WS, H_ESC, H_BMIX, H_AUX, H_TANK, H_LAPS, H_RACE, H_RACING,
-   H_SAFETY, H_CH, H_TEMPLATE, H_WIZARD, H_COPY},
+  {H_TYPE, H_SERVOS, H_GYRO, H_STEER, H_THR, H_QUICK, H_PROFILES, H_KEYS, H_KNOBS,
+   H_LIGHTS, H_ENGINE, H_TC, H_LAUNCH, H_ABS, H_TELEM, H_4WS, H_ESC, H_BMIX, H_AUX, H_TANK,
+   H_LAPS, H_RACE, H_RACING, H_SAFETY, H_CH, H_TEMPLATE, H_WIZARD, H_COPY},
 };
 
 static const char * const carTypeHelp =

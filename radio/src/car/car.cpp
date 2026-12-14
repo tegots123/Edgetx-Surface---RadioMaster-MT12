@@ -33,7 +33,7 @@ bool carQuickPick = false;
 const char * const carKeyNames[CAR_KEY_COUNT] = {
   "Trim", "ST D/R", "ST expo", "TH fwd", "Brake", "Punch", "Neut brk",
   "ABS", "Traction", "Gyro", "4WS mode", "ESC mode", "Lap tgt", "Lap",
-  "Aux 1", "Aux 2", "Aux 3", "Aux 4",
+  "Aux 1", "Aux 2", "Aux 3", "Aux 4", "Profile", "Speak",
 };
 const char * const car4wsModeNames[4] = {"Front", "Counter", "Crab", "Rear"};
 const char * const carEscModeNames[3] = {"4WD", "Front", "Rear"};
@@ -49,11 +49,119 @@ static volatile bool carSettingsDirty = false;
 int32_t carSwitchParse(const char * val, uint8_t len);
 void carSwitchFormat(int32_t sw, char * buf, size_t len);
 
+// ---- track profiles: the settings each profile holds its own value of
+
+#define CAR_PROFILED(P)                                                          \
+  P(stDr) P(stExpo) P(stCurve) P(stP1) P(stP2) P(stP3) P(stTurnSpd) P(stRetSpd)  \
+  P(thFwdRate) P(thBrkRate) P(thFwdFull) P(thBrkFull) P(thFwdExpo) P(thBrkExpo)  \
+  P(thFwdCurve) P(thF1) P(thF2) P(thF3) P(thBrkCurve) P(thB1) P(thB2) P(thB3)    \
+  P(thPunch) P(thNeutBrk) P(thBrkSpd) P(absOn) P(absPoint) P(absRelease)         \
+  P(absRate) P(absDuty) P(absDelay) P(absSteer) P(tcOn) P(tcMode) P(tcPoint)     \
+  P(tcCut) P(tcRate) P(tcDuty) P(tcRise) P(gyroGain1) P(gyroGain2) P(ws4Rate)    \
+  P(escRate) P(lapTarget)
+
+#define PROF_OFFSET(f) (uint16_t) offsetof(CarSettings, f),
+static const uint16_t profOffsets[] = {CAR_PROFILED(PROF_OFFSET)};
+#undef PROF_OFFSET
+static constexpr uint8_t PROF_COUNT = DIM(profOffsets);
+static int16_t profVals[3][PROF_COUNT];   // P1..P3 (the active one may be newer in carSettings)
+static uint8_t activeProfile = 0;
+static bool profPrimed = false;
+
+static int16_t & profField(CarSettings & c, uint8_t i)
+{
+  return *(int16_t *)((char *)&c + profOffsets[i]);
+}
+
+// every setting: offset, key and range (for the profile keys)
+struct CarKeyInfo {
+  uint16_t off;
+  const char * key;
+  int32_t mn, mx;
+};
+#define CAR_INFO(f, k, mn, mx, d) {(uint16_t)offsetof(CarSettings, f), k, (mn), (mx)},
+static const CarKeyInfo carInfo[] = {CAR_SETTINGS(CAR_INFO)};
+#undef CAR_INFO
+
+static const CarKeyInfo * infoAt(uint16_t off)
+{
+  for (const CarKeyInfo & k : carInfo)
+    if (k.off == off) return &k;
+  return nullptr;
+}
+
+// the active profile's values (in carSettings) into its slot. P2 and P3
+// follow P1 where they hold the same value: a change made in P1 also goes to
+// them (only their own changes are kept apart, as in the model file).
+static void profCapture()
+{
+  for (uint8_t i = 0; i < PROF_COUNT; i++) {
+    const int16_t now = profField(carSettings, i);
+    if (activeProfile == 0 && profVals[0][i] != now) {
+      for (uint8_t p = 1; p < 3; p++)
+        if (profVals[p][i] == profVals[0][i]) profVals[p][i] = now;
+    }
+    profVals[activeProfile][i] = now;
+  }
+}
+
+static void profAllFromSettings()
+{
+  for (uint8_t p = 0; p < 3; p++)
+    for (uint8_t i = 0; i < PROF_COUNT; i++) profVals[p][i] = profField(carSettings, i);
+}
+
+uint8_t carProfile() { return activeProfile; }
+
+bool carProfileField(const int16_t * field)
+{
+  uint16_t off = (uint16_t)((const char *)field - (const char *)&carSettings);
+  for (uint16_t o : profOffsets)
+    if (o == off) return true;
+  return false;
+}
+
+void carProfileSelect(uint8_t p)
+{
+  if (p > 2 || p == activeProfile) return;
+  profCapture();                         // keep the edits of the profile we leave
+  for (uint8_t i = 0; i < PROF_COUNT; i++) profField(carSettings, i) = profVals[p][i];
+  activeProfile = p;
+}
+
+uint8_t carProfileDiffers(uint8_t p)
+{
+  if (p > 2) return 0;
+  profCapture();
+  uint8_t n = 0;
+  for (uint8_t i = 0; i < PROF_COUNT; i++) n += profVals[p][i] != profVals[0][i];
+  return n;
+}
+
+bool carProfilesUsed()
+{
+  return carSettings.profSrc != 0 || carSettings.profSel != 0 || activeProfile != 0 ||
+         carProfileDiffers(1) || carProfileDiffers(2);
+}
+
+void carProfileCopy(uint8_t from, uint8_t to)
+{
+  if (from > 2 || to > 2 || from == to) return;
+  profCapture();
+  memcpy(profVals[to], profVals[from], sizeof(profVals[0]));
+  if (to == activeProfile)
+    for (uint8_t i = 0; i < PROF_COUNT; i++) profField(carSettings, i) = profVals[to][i];
+  carSettingsChanged();
+}
+
 void carSettingsDefaults()
 {
 #define CAR_DEF(f, k, mn, mx, d) carSettings.f = d;
   CAR_SETTINGS(CAR_DEF)
 #undef CAR_DEF
+  activeProfile = 0;
+  profPrimed = false;
+  profAllFromSettings();
 }
 
 static int16_t clampSetting(int v, int mn, int mx)
@@ -70,7 +178,10 @@ void carSettingsLoad()
   UserData * ud = g_model.getUserData("car");
   if (!ud) return;
 
-  // "key=value;key=value;..."
+  // "key=value;key=value;...": the plain keys, then "2key" / "3key" of
+  // profiles 2 and 3 (they start as profile 1)
+  for (int pass = 0; pass < 2; pass++) {
+  if (pass == 1) profAllFromSettings();
   const char * p = ud->value.c_str();
   while (*p) {
     const char * eq = strchr(p, '=');
@@ -88,14 +199,24 @@ void carSettingsLoad()
     bool isNum = (*val >= '0' && *val <= '9') || (*val == '-' && val[1] >= '0' && val[1] <= '9');
     if (isNum) v = strtol(val, nullptr, 10);
     else v = carSwitchParse(val, (uint8_t)min<size_t>(end - val, 32));
+    const bool profKey = key[0] == '2' || key[0] == '3';
+    if (pass == 0 && !profKey) {
 #define CAR_PARSE(f, k, mn, mx, d) \
-    if (!strcmp(key, k)) carSettings.f = clampSetting(v, mn, mx); else
-    CAR_SETTINGS(CAR_PARSE)
+      if (!strcmp(key, k)) carSettings.f = clampSetting(v, mn, mx); else
+      CAR_SETTINGS(CAR_PARSE)
 #undef CAR_PARSE
-    {}  // unknown key: ignored (newer/older fork version)
+      {}  // unknown key: ignored (newer/older fork version)
+    } else if (pass == 1 && profKey) {
+      const uint8_t prof = key[0] - '1';
+      for (uint8_t i = 0; i < PROF_COUNT; i++) {
+        const CarKeyInfo * k = infoAt(profOffsets[i]);
+        if (k && !strcmp(key + 1, k->key)) profVals[prof][i] = clampSetting(v, k->mn, k->mx);
+      }
+    }
     p = end;
     while (*p && *p != ';') p++;
     if (*p == ';') p++;
+  }
   }
   carResetState();
 }
@@ -111,19 +232,32 @@ static void carSettingsSave()
   static char buf[2048];
   int len = 0;
   buf[0] = '\0';
+  // profile 1 goes under the plain keys (whatever profile is active now)
+  static CarSettings base;
+  profCapture();
+  base = carSettings;
+  for (uint8_t i = 0; i < PROF_COUNT; i++) profField(base, i) = profVals[0][i];
   // only values that differ from the default are written
   // switches (range -512..512) are written by name, like the model file
 #define CAR_SAVE(f, k, mn, mx, d)                                          \
-  if (carSettings.f != (d) && len < (int)sizeof(buf) - 24) {               \
+  if (base.f != (d) && len < (int)sizeof(buf) - 24) {                      \
     char sw[16] = "";                                                      \
-    if ((mn) == -512 && (mx) == 512) carSwitchFormat(carSettings.f, sw, sizeof(sw)); \
+    if ((mn) == -512 && (mx) == 512) carSwitchFormat(base.f, sw, sizeof(sw)); \
     if (sw[0])                                                             \
       len += snprintf(buf + len, sizeof(buf) - len, "%s=%s;", k, sw);      \
     else                                                                   \
-      len += snprintf(buf + len, sizeof(buf) - len, "%s=%d;", k, (int)carSettings.f); \
+      len += snprintf(buf + len, sizeof(buf) - len, "%s=%d;", k, (int)base.f); \
   }
   CAR_SETTINGS(CAR_SAVE)
 #undef CAR_SAVE
+  // profiles 2 and 3: only where they differ from profile 1
+  for (uint8_t p = 1; p < 3; p++) {
+    for (uint8_t i = 0; i < PROF_COUNT; i++) {
+      if (profVals[p][i] == profVals[0][i] || len >= (int)sizeof(buf) - 24) continue;
+      const CarKeyInfo * k = infoAt(profOffsets[i]);
+      if (k) len += snprintf(buf + len, sizeof(buf) - len, "%d%s=%d;", p + 1, k->key, (int)profVals[p][i]);
+    }
+  }
 
   if (len == 0) {
     if (g_model.getUserData("car")) g_model.deleteUserData("car");
@@ -1198,6 +1332,26 @@ bool carTrackKey(uint8_t trimIdx, bool up, bool first)
       if (first) carManualLap();
       return true;
 
+    case CAR_KEY_PROFILE: {
+      if (!first) return true;
+      if (c.profSrc != 0) {
+        showPopup(name, "BY SWITCH");    // the switch decides the profile
+        return true;
+      }
+      int sel = c.profSel + (up ? 1 : -1);
+      c.profSel = sel < 0 ? 0 : (sel > 2 ? 2 : sel);
+      carProfileSelect(c.profSel);
+      char buf[8];
+      snprintf(buf, sizeof(buf), "P%d", c.profSel + 1);
+      showPopup(name, buf);
+      carSettingsChanged();
+      return true;
+    }
+
+    case CAR_KEY_SPEAK:
+      if (first) carSpeak();
+      return true;
+
     case CAR_KEY_AUX1: case CAR_KEY_AUX2: case CAR_KEY_AUX3: case CAR_KEY_AUX4: {
       if (!first) return true;
       uint8_t n = fn - CAR_KEY_AUX1;
@@ -1344,6 +1498,8 @@ static void pushLapEvent(const CarLapEvent & e)
 }
 
 static void setupNameInvalidate();
+static void telemReset();
+static bool speakSwPrev = false, speakSwPrimed = false;   // speak switch
 
 CarRaceState carRace;
 CarRunStats carRun;
@@ -1405,6 +1561,8 @@ void carLapsReset()
   lastLapText[0] = '\0';
   lapSwPrimed = false;
   raceSwPrimed = false;
+  speakSwPrimed = false;
+  telemReset();
   setupNameInvalidate();       // another model: another sheet
   carRunSummaryPending = false;
   memset(&carRun, 0, sizeof(carRun));
@@ -1959,24 +2117,188 @@ static int32_t speed10kmh(int32_t v, uint8_t unit, uint8_t prec)
   }
 }
 
-static void sampleRunStats()
+// a value with 'prec' decimals as one with 'want' decimals
+static int32_t toPrec(int32_t v, uint8_t prec, uint8_t want)
 {
-  int32_t cv = carBatteryCentivolts();
-  if (cv > 0 && (carRun.minCv < 0 || cv < carRun.minCv)) carRun.minCv = cv;
+  for (; prec > want; prec--) v /= 10;
+  for (; prec < want; prec++) v *= 10;
+  return v;
+}
+
+static CarTelemetry telem;
+
+const CarTelemetry & carTelemetry() { return telem; }
+
+int32_t carSpeedFromRpm(int32_t rpm)
+{
+  const CarSettings & c = carSettings;
+  if (rpm < 0 || !c.gearFdr || !c.tireDia) return -1;
+  // km/h = wheel rpm * pi * d(mm) * 60 / 1e6, wheel rpm = rpm * 100 / fdr (x100);
+  // x10 for 0.1 km/h, pi as 31416 / 1e4
+  int64_t num = (int64_t)rpm * 100 * 31416 * c.tireDia * 60 * 10;
+  int64_t den = (int64_t)c.gearFdr * 10000 * 1000000;
+  return (int32_t)(num / den);
+}
+
+static void telemReset()
+{
+  memset(&telem, 0, sizeof(telem));
+  telem.temp10[0] = telem.temp10[1] = INT16_MIN;
+  telem.tempIdx[0] = telem.tempIdx[1] = -1;
+  telem.rpmIdx = telem.speedIdx = telem.currIdx = telem.usedIdx = -1;
+  telem.rpm = telem.speed10 = telem.current10 = telem.used = -1;
+  telem.maxTemp10 = INT16_MIN;
+  telem.maxRpm = telem.maxSpeed10 = telem.maxCurrent10 = -1;
+}
+
+// the sensors the Telemetry page shows, found by their unit: the first two
+// temperatures, the first rpm, speed (GPS or ESC), current and capacity
+static void sampleTelemetry()
+{
+  CarTelemetry & t = telem;
+  t.tempIdx[0] = t.tempIdx[1] = -1;
+  t.temp10[0] = t.temp10[1] = INT16_MIN;
+  t.rpmIdx = t.speedIdx = t.currIdx = t.usedIdx = -1;
+  t.rpm = t.speed10 = t.current10 = t.used = -1;
+  t.speedFromRpm = false;
   for (int i = 0; i < MAX_TELEMETRY_SENSORS; i++) {
     const TelemetrySensor & s = g_model.telemetrySensors[i];
     if (!s.isAvailable() || !telemetryItems[i].isAvailable() || telemetryItems[i].isOld()) continue;
     int32_t v = telemetryItems[i].value;
-    if (s.unit == UNIT_CELSIUS) {
-      int32_t t10 = v;
-      for (uint8_t p = s.prec; p > 1; p--) t10 /= 10;
-      if (s.prec == 0) t10 *= 10;
-      if (t10 > carRun.maxTemp10) carRun.maxTemp10 = t10;
-    } else {
-      int32_t sp = speed10kmh(v, s.unit, s.prec);
-      if (sp > carRun.topSpeed10) carRun.topSpeed10 = sp;
+    switch (s.unit) {
+      case UNIT_CELSIUS:
+      case UNIT_FAHRENHEIT: {
+        int32_t t10 = toPrec(v, s.prec, 1);
+        if (s.unit == UNIT_FAHRENHEIT) t10 = (t10 - 320) * 5 / 9;
+        for (int k = 0; k < 2; k++) {
+          if (t.tempIdx[k] < 0) {
+            t.tempIdx[k] = i;
+            t.temp10[k] = (int16_t)limit<int32_t>(-32000, t10, 32000);
+            break;
+          }
+        }
+        break;
+      }
+      case UNIT_RPMS:
+        if (t.rpmIdx < 0) {
+          t.rpmIdx = i;
+          t.rpm = toPrec(v, s.prec, 0);
+          if (carSettings.motorPoles >= 2) t.rpm = t.rpm * 2 / carSettings.motorPoles;   // eRPM
+        }
+        break;
+      case UNIT_AMPS:
+        if (t.currIdx < 0) {
+          t.currIdx = i;
+          t.current10 = toPrec(v, s.prec, 1);
+        }
+        break;
+      case UNIT_MAH:
+        if (t.usedIdx < 0) {
+          t.usedIdx = i;
+          t.used = toPrec(v, s.prec, 0);
+        }
+        break;
+      default: {
+        int32_t sp = speed10kmh(v, s.unit, s.prec);
+        if (sp >= 0 && t.speedIdx < 0) {
+          t.speedIdx = i;
+          t.speed10 = sp;
+        }
+        break;
+      }
     }
   }
+  if (t.speedIdx < 0 && t.rpm >= 0) {
+    t.speed10 = carSpeedFromRpm(t.rpm);
+    t.speedFromRpm = t.speed10 >= 0;
+  }
+  for (int k = 0; k < 2; k++)
+    if (t.tempIdx[k] >= 0 && t.temp10[k] > t.maxTemp10) t.maxTemp10 = t.temp10[k];
+  if (t.rpm > t.maxRpm) t.maxRpm = t.rpm;
+  if (t.speed10 > t.maxSpeed10) t.maxSpeed10 = t.speed10;
+  if (t.current10 > t.maxCurrent10) t.maxCurrent10 = t.current10;
+}
+
+static void sampleRunStats()
+{
+  int32_t cv = carBatteryCentivolts();
+  if (cv > 0 && (carRun.minCv < 0 || cv < carRun.minCv)) carRun.minCv = cv;
+  const CarTelemetry & t = telem;
+  for (int k = 0; k < 2; k++)
+    if (t.tempIdx[k] >= 0 && t.temp10[k] > carRun.maxTemp10) carRun.maxTemp10 = t.temp10[k];
+  if (t.speed10 > carRun.topSpeed10) carRun.topSpeed10 = t.speed10;
+}
+
+// ---- temperature alarm: any temperature over the limit, every 10 s
+static uint32_t tempAlarmNext = 0;
+
+static void checkTempAlarm(uint32_t now)
+{
+  const int16_t limit10 = carSettings.tempAlarm * 10;
+  if (!limit10) return;
+  for (int k = 0; k < 2; k++) {
+    if (telem.tempIdx[k] < 0 || telem.temp10[k] < limit10) continue;
+    if ((int32_t)(now - tempAlarmNext) < 0) return;
+    audioQueue.playTone(1800, 250, 80);
+    audioQueue.playTone(1800, 250, 0);
+    haptic.play(30, 10, PLAY_NOW);
+    char label[16], buf[16];
+    snprintf(label, sizeof(label), "%.*s HOT", TELEM_LABEL_LEN,
+             g_model.telemetrySensors[telem.tempIdx[k]].label);
+    snprintf(buf, sizeof(buf), "%dC", telem.temp10[k] / 10);
+    showPopup(label, buf);
+    playNumber(telem.temp10[k] / 10, UNIT_CELSIUS, 0, 0);
+    tempAlarmNext = now + 10000;
+    return;
+  }
+}
+
+// ---- speak: a switch turning on, or a trim set to Speak
+void carSpeak()
+{
+  const uint8_t w = (uint8_t)carSettings.speakWhat;
+  if (w & 1) {
+    int32_t cv = carBatteryCentivolts();
+    if (cv >= 0) playNumber(cv, UNIT_VOLTS, PREC2, 0);
+  }
+  if (w & 2) {
+    int32_t cell = carCellCentivolts();
+    if (cell >= 0) playNumber(cell, UNIT_VOLTS, PREC2, 0);
+  }
+  if (w & 4) {
+    int16_t hot = INT16_MIN;
+    for (int k = 0; k < 2; k++)
+      if (telem.tempIdx[k] >= 0 && telem.temp10[k] > hot) hot = telem.temp10[k];
+    if (hot != INT16_MIN) playNumber(hot / 10, UNIT_CELSIUS, 0, 0);
+  }
+  if (w & 8) {
+    if (telem.speed10 >= 0) playNumber(telem.speed10, UNIT_KMH, PREC1, 0);
+  }
+  if ((w & 16) && carLaps.count) playNumber(carLaps.laps[carLaps.count - 1].ms / 10, UNIT_SECONDS, PREC2, 0);
+}
+
+// ---- profile switch
+static void profileTick()
+{
+  const CarSettings & c = carSettings;
+  uint8_t want = (uint8_t)c.profSel;
+  if (c.profSrc >= CAR_AUX_SRC_SW && c.profSrc < CAR_AUX_SRC_POT) {
+    uint8_t idx = c.profSrc - CAR_AUX_SRC_SW;
+    int32_t v = getValue(MIXSRC_FIRST_SWITCH + idx);
+    bool three = g_model.getSwitchType(idx) == SWITCH_3POS;
+    want = v < -RESX / 2 ? 0 : (v > RESX / 2 ? (three ? 2 : 1) : 1);
+  }
+  if (want != activeProfile) {
+    carProfileSelect(want);
+    if (profPrimed) {
+      char buf[8];
+      snprintf(buf, sizeof(buf), "P%d", want + 1);
+      showPopup("PROFILE", buf);
+      audioQueue.playTone(1500, 60, 40);
+      for (uint8_t i = 0; i < want; i++) audioQueue.playTone(1500, 60, 40);
+    }
+  }
+  profPrimed = true;
 }
 
 // one line per run: /LOGS/carruns.csv
@@ -2089,12 +2411,21 @@ void carTimingTick()
 
   raceTick(now);
 
-  // run statistics, a few times a second
+  // telemetry and run statistics, a few times a second
   static uint32_t statsAt = 0;
-  if (carRun.active && now - statsAt >= 200) {
+  if (now - statsAt >= 200) {
     statsAt = now;
-    sampleRunStats();
+    sampleTelemetry();
+    if (carRun.active) sampleRunStats();
   }
+
+  // speak switch: each time it comes on (not its position at load)
+  bool sp = swOn(carSettings.speakSw);
+  if (speakSwPrimed && sp && !speakSwPrev) carSpeak();
+  speakSwPrev = sp;
+  speakSwPrimed = true;
+
+  profileTick();
 }
 
 void carPeriodic()
@@ -2118,6 +2449,7 @@ void carPeriodic()
 
   checkVoltageAlarm(now);
   checkReceiverAlarm(now);
+  checkTempAlarm(now);
 
   carTimingTick();
   if (runEndPending) {

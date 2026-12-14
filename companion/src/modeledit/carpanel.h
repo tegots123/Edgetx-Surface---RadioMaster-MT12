@@ -46,6 +46,7 @@ class CarPanel : public ModelPanel
     void store();
   public:
     int value(const Field & f) const;
+    int rawBits(const Field & f) const;
     int value(const char * key) const;
 
   private:
