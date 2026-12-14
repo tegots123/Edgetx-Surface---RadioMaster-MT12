@@ -60,8 +60,9 @@ MT12 car simulator. It installs as **"EdgeTX Companion <version> Car"**, next to
 Companion. Add a radio profile for the RadioMaster MT12, open a model and start the simulator.
 
 The model editor has a **Car** tab: the car type, and every car setting in the same sections as
-CAR SETUP on the radio, each with a short explanation and a *Reset to defaults* button. Switches
-are picked on the radio (the tab shows whether one is assigned).
+CAR SETUP on the radio, each with a short explanation, switch pickers, a *Reset to defaults*
+button, and the same previews as the radio (steering and throttle curves, ABS, traction and
+launch over time).
 
 ### Main screen
 - Roller or PAGE keys switch between **Drive**, **Laps** and **Channels**.
@@ -75,12 +76,24 @@ are picked on the radio (the tab shows whether one is assigned).
   difference to the best lap and to the target), clear the run.
 - Model name shown **inverted** = racing mode is on: menus are locked and a key press says so.
 - Hold **ENTER while switching the radio on** to go straight to the model list.
+- **Laps > ENTER > Set target = best** makes your best lap of the run the lap target.
+- Bash page: cell count and volts per cell next to the car battery (blinks under the alarm).
+
+### Models
+- **Create model** asks the car type (Race, Bash, Crawler, Drift) and applies its template:
+  the main screen, channel names and presets are ready at once.
+- The model list shows each model's car type on the right. ENTER > **Sort by car type**
+  groups the models (Race, Bash, Crawler, Drift), keeping their order within a type.
 
 ### Car Setup (MDL > CAR SETUP, page 3)
-A list of the car functions, each with its current state on the right (for example
-`ABS 12Hz 40%`, `4WS CH3 Counter`). ENTER opens the function's own screen; EXIT goes back.
-The car type is changed on the first line. Screens that shape the outputs show a live preview
-on the right while you edit.
+A list of the car functions, each with what it does now on the right (`standard` = unchanged,
+`ABS ON 12Hz`, `4WS CH3 Counter`). The list starts with what the car type uses most (a crawler
+starts with Steering and 4WS, a drift car with Gyro). ENTER opens the function's own screen;
+EXIT goes back. **Long ENTER** on a line or screen shows its help. Screens that shape the outputs
+show a live preview on the right while you edit.
+
+A setting that a knob controls shows **S1..S4** (inverted) with the knob's live value and can't
+be edited while the knob is assigned. A setting a trim switch adjusts shows **T1..T5**.
 
 | Screen | Settings | Preview |
 |---|---|---|
@@ -97,7 +110,7 @@ on the right while you edit.
 | Track keys | T1..T5: Trim (normal) or ST D/R, ST expo, TH fwd, Brake, Punch, Neut brk, ABS, Traction, Gyro, 4WS mode, ESC mode, Lap tgt | |
 | Knobs | S1..S4: function (forward/brake rate, punch, neutral brake, gyro gain, 4WS rate, ESC rate, ABS release, TC cut) and its value at the knob's min and max | knob position and value |
 | Laps & race | lap target, big timer, lap voice, lap beeps, racing mode switch | |
-| Safety | throttle warning (always on), car battery low alarm, where failsafe is set | |
+| Safety | throttle warning (always on), cell alarm (volts per cell), cell count (Auto or 1S..8S), live battery, where failsafe is set | |
 | Channels | steering and throttle channel | |
 | Template | names the channels and sets presets for the car type (ENTER twice) | |
 
@@ -109,7 +122,8 @@ How it works:
 - **Knobs**: a knob overrides the setting while it is assigned; turning it shows the value.
 - 4WS / dual ESC / gyro / brake mix **replace** the output of the channel you pick, so use a free channel.
 
-Settings are stored in the model file as User Data `car` (only values that differ from the default).
+Settings are stored in the model file as User Data `car` (only values that differ from the default;
+switches by name, as in the rest of the model file).
 
 ### EasyLap
 The firmware reads the trackside text (`EZ WAIT`, `L0 START`, `L12 23.456`) from the CRSF flight-mode
@@ -145,7 +159,8 @@ edited on the PC.
 | 14 | UX review: CAR SETUP as a hub with one screen per function and live previews, knob controls, big timer choice, launch tag, Laps menu and All laps, racing-mode message | Done (`car/ux-review`) |
 | 15 | Windows Companion with the car simulator, and a Car tab in the model editor | Done (`car/setup-tools`, `car/ux-review`) |
 | 16 | Tests: unit tests for every car function; CI saves a picture of every car screen to the `shots/<branch>` branch | Done (`car/ux-review`) |
-| 17 | Translated strings, releases, model list grouped by car type | To do |
+| 17 | Polish: new-car wizard, list order per car type, help on long ENTER, knob/trim tags, per-cell alarm, target from best lap, car types in the model list and sort, Companion switches and previews, more tests | Done (`car/ux-polish`) |
+| 18 | Translated strings, releases | To do |
 
 Not planned: touch-screen features, motion steering, brand-specific servo/ESC programming.
 
