@@ -1,4 +1,4 @@
--- TNS|Car Setup|TNE
+-- TNS|Chassis Setup|TNE
 -- edgetx-car: chassis setup sheets for the RadioMaster MT12 (128 x 64).
 --
 -- Reads and writes /CARSETUP/<model name>.yml (format: see CAR_FORK.md).
@@ -557,7 +557,7 @@ end
 local function runMenu(e)
   if not sheet then
     lcd.clear()
-    header("CAR SETUP", modelName)
+    header("CHASSIS", modelName)
     lcd.drawText(2, 14, "No setup sheet for", SMLSIZE)
     lcd.drawText(2, 22, DIR .. modelName .. ".yml", SMLSIZE)
     lcd.drawText(2, 36, "ENTER: create one", SMLSIZE)

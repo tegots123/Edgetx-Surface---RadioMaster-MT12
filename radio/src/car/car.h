@@ -111,7 +111,8 @@
   X(lapVoice,   "lpv", 0, 1, 1)                 \
   X(lapBeep,    "lpb", 0, 1, 1)                 \
   X(raceSw,     "rcs", -512, 512, 0)            \
-  X(voltAlarm,  "vla", 0, 250, 0)
+  X(cellAlarm,  "vca", 0, 420, 0)               \
+  X(cells,      "vcn", 0, 8, 0)
 
 struct CarSettings {
 #define CAR_FIELD(f, k, mn, mx, d) int16_t f;
@@ -120,6 +121,20 @@ struct CarSettings {
 };
 
 extern CarSettings carSettings;
+
+// car battery: pack in 0.01 V (-1 = no fresh telemetry), cell count in use
+// (manual, or detected from the first reading; 0 = not known yet), and the
+// voltage per cell in 0.01 V (-1 = unknown)
+int32_t carBatteryCentivolts();
+uint8_t carCellCount();
+int32_t carCellCentivolts();
+
+// which knob (0..3) or trim switch (0..4) sets a car setting, -1 = none
+int8_t carKnobFor(const int16_t * field);
+int8_t carKeyFor(uint8_t keyFunction);
+
+// lap target = best lap of the run (rounded to 0.01 s); false if no laps
+bool carSetTargetFromBest();
 
 enum CarKeyFunction {
   CAR_KEY_TRIM,

@@ -50,6 +50,10 @@ const char* loadModel(uint8_t idx, bool alarms=true);
 bool modelExists(uint8_t idx);
 bool copyModel(uint8_t dst, uint8_t src);
 void swapModels(uint8_t id1, uint8_t id2);
+#if defined(CAR_FORK)
+uint8_t modelCarType(uint8_t id);
+uint8_t sortModelsByCarType(uint8_t current);
+#endif
 int8_t deleteModel(uint8_t idx);
 const char* backupModel(uint8_t idx);
 const char * restoreModel(uint8_t idx, char *model_name);

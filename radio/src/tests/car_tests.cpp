@@ -339,6 +339,75 @@ TEST_F(CarTest, StaticShapeMatchesMixer)
   }
 }
 
+TEST_F(CarTest, SettingsSaveAndLoad)
+{
+  // every setting at a non-default value goes through the model's User Data
+  carSettings.thFwdRate = 77;
+  carSettings.thPunch = 12;
+  carSettings.cellAlarm = 355;
+  carSettings.cells = 2;
+  carSettings.kn2Fn = CAR_KNOB_GYRO;
+  carSettings.kn2Min = -40;
+  carSettings.raceSw = SWSRC_ON;
+  carSettings.lapTarget = 1695;
+  CarSettings saved = carSettings;
+  carSettingsChanged();
+  carPeriodic();                       // writes User Data "car"
+  ASSERT_NE(g_model.getUserData("car"), nullptr);
+
+  carSettingsDefaults();
+  EXPECT_EQ(carSettings.thFwdRate, 100);
+  carSettingsLoad();
+  EXPECT_EQ(memcmp(&saved, &carSettings, sizeof(saved)), 0);
+
+  // all defaults: the entry is removed
+  carSettingsDefaults();
+  carSettingsChanged();
+  carPeriodic();
+  EXPECT_EQ(g_model.getUserData("car"), nullptr);
+}
+
+TEST_F(CarTest, LoadClampsAndIgnoresUnknown)
+{
+  g_model.setUserData("car", "tfr=500;zzz=3;tpu=-9;lpt=1700;");
+  carSettingsLoad();
+  EXPECT_EQ(carSettings.thFwdRate, 100);
+  EXPECT_EQ(carSettings.thPunch, 0);
+  EXPECT_EQ(carSettings.lapTarget, 1700);
+  g_model.deleteUserData("car");
+}
+
+TEST_F(CarTest, TargetFromBestLap)
+{
+  EXPECT_FALSE(carSetTargetFromBest());
+  carLaps.count = 2;
+  carLaps.laps[0] = {1, 17412};
+  carLaps.laps[1] = {2, 16956};
+  carLaps.bestMs = 16956;
+  carLaps.bestLap = 2;
+  EXPECT_TRUE(carSetTargetFromBest());
+  EXPECT_EQ(carSettings.lapTarget, 1696);
+}
+
+TEST_F(CarTest, KnobAndKeyLookup)
+{
+  EXPECT_EQ(carKnobFor(&carSettings.thPunch), -1);
+  carSettings.kn3Fn = CAR_KNOB_PUNCH;
+  EXPECT_EQ(carKnobFor(&carSettings.thPunch), 2);
+  carSettings.kn1Fn = CAR_KNOB_GYRO;
+  EXPECT_EQ(carKnobFor(&carSettings.gyroGain2), 0);
+  EXPECT_EQ(carKeyFor(CAR_KEY_ABS), -1);
+  carSettings.key4 = CAR_KEY_ABS;
+  EXPECT_EQ(carKeyFor(CAR_KEY_ABS), 3);
+}
+
+TEST_F(CarTest, ManualCellCount)
+{
+  carSettings.cells = 3;
+  EXPECT_EQ(carCellCount(), 3);
+  EXPECT_EQ(carCellCentivolts(), -1);   // no telemetry in the test
+}
+
 TEST_F(CarTest, LapFormat)
 {
   char buf[16];
@@ -351,6 +420,39 @@ TEST_F(CarTest, LapFormat)
 extern int carSetupItemCount();
 extern const char * carSetupItemLabel(int k);
 extern void carSetupRunItem(int k, event_t event);
+extern void carSetupDrawHelp(int k);
+
+// editing on a setup screen with the real key handling
+TEST_F(CarTest, SetupScreenEditing)
+{
+#if defined(ROTARY_ENCODER_NAVIGATION)
+  const int THR = 2;   // hub item "Throttle", first row "Fwd rate"
+  menuVerticalPosition = 0;
+  menuVerticalOffset = 0;
+  s_editMode = 0;
+  carSetupRunItem(THR, EVT_ENTRY);
+  carSetupRunItem(THR, EVT_KEY_BREAK(KEY_ENTER));   // edit
+  EXPECT_GT(s_editMode, 0);
+  for (int i = 0; i < 5; i++) carSetupRunItem(THR, EVT_ROTARY_LEFT);
+  carSetupRunItem(THR, EVT_KEY_BREAK(KEY_ENTER));   // done
+  EXPECT_LT(carSettings.thFwdRate, 100);
+  EXPECT_GE(carSettings.thFwdRate, 50);
+
+  // a row set by a knob can't be edited: the knob decides
+  carSettingsDefaults();
+  carSettings.kn1Fn = CAR_KNOB_FWD_RATE;
+  menuVerticalPosition = 0;
+  s_editMode = 0;
+  carSetupRunItem(THR, EVT_ENTRY);
+  carSetupRunItem(THR, EVT_KEY_BREAK(KEY_ENTER));
+  for (int i = 0; i < 5; i++) carSetupRunItem(THR, EVT_ROTARY_LEFT);
+  carSetupRunItem(THR, EVT_KEY_BREAK(KEY_ENTER));
+  EXPECT_EQ(carSettings.thFwdRate, 100);
+  s_editMode = 0;
+#else
+  GTEST_SKIP() << "no rotary encoder";
+#endif
+}
 
 static void shot(const std::string & dir, const std::string & name)
 {
@@ -405,7 +507,7 @@ TEST_F(CarTest, Screenshots)
   carSettings.key3 = CAR_KEY_ABS;
   carSettings.kn1Fn = CAR_KNOB_PUNCH;
   carSettings.kn1Max = 20;
-  carSettings.voltAlarm = 72;
+  carSettings.cellAlarm = 350;
   carLapsClear();
   const uint32_t laps[] = {17412, 17069, 16988, 17230, 17105, 16950, 17320, 17001};
   for (uint16_t i = 0; i < DIM(laps); i++) addLap(i + 1, laps[i]);
@@ -462,6 +564,38 @@ TEST_F(CarTest, Screenshots)
     carSetupRunItem(k, 0);
     shot(dir, "setup_" + std::to_string(k) + "_" + fileName(carSetupItemLabel(k)));
   }
+
+  // hub order for each car type
+  for (uint8_t type = 0; type < CAR_TYPE_COUNT; type++) {
+    g_model.carType = type;
+    lcdClear();
+    menuVerticalPosition = 0;
+    menuVerticalOffset = 0;
+    carSetupRunItem(-1, 0);
+    shot(dir, std::string("hub_type_") + carTypeNames[type]);
+  }
+  g_model.carType = 0;
+
+  // help pages
+  for (int k : {0, 4, 14}) {
+    lcdClear();
+    carSetupDrawHelp(k);
+    shot(dir, "help_" + fileName(carSetupItemLabel(k)));
+  }
+
+  // value being edited (blinks), a knob-set row (S1) and a trim-set row (T2)
+  carSettings.kn1Fn = CAR_KNOB_PUNCH;
+  carSettings.key2 = CAR_KEY_TH_FWD;
+  run(5005, 0, 0);
+  lcdClear();
+  menuVerticalPosition = 1;
+  menuVerticalOffset = 0;
+  s_editMode = 1;
+  carSetupRunItem(2, 0);
+  shot(dir, "setup_throttle_editing");
+  s_editMode = 0;
+  carSettings.kn1Fn = 0;
+  carSettings.key2 = 0;
 
   // traction in ramp mode (rows change)
   carSettings.tcOn = 1;

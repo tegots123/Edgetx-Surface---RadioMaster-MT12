@@ -95,7 +95,7 @@ void carSettingsChanged()
 
 static void carSettingsSave()
 {
-  char buf[640];
+  char buf[1024];
   int len = 0;
   buf[0] = '\0';
   // only values that differ from the default are written
@@ -755,7 +755,7 @@ void carLapText(uint8_t module, const char * text)
 }
 
 // car battery (RxBt sensor) in 0.01 V, or -1 when there is no fresh value
-static int32_t carBatteryCentivolts()
+int32_t carBatteryCentivolts()
 {
   for (int i = 0; i < MAX_TELEMETRY_SENSORS; i++) {
     const TelemetrySensor & s = g_model.telemetrySensors[i];
@@ -834,29 +834,94 @@ static void announceLap(const CarLapEvent & e)
 static uint32_t voltLowSince = 0;
 static uint32_t voltAlarmNext = 0;
 
+// ---- cell count: manual, or detected 1 s after the battery reading
+// appears (LiPo/LiFe/LiHV packs: cells = pack / 4.35 V rounded up)
+static uint8_t detectedCells = 0;
+static uint32_t battSeenSince = 0;
+
+static void detectCells(uint32_t now)
+{
+  int32_t cv = carBatteryCentivolts();
+  if (cv <= 0) {
+    battSeenSince = 0;
+    detectedCells = 0;   // pack changed or link lost: detect again
+    return;
+  }
+  if (!battSeenSince) battSeenSince = now;
+  if (!detectedCells && now - battSeenSince > 1000)
+    detectedCells = (uint8_t)limit<int32_t>(1, (cv + 434) / 435, 8);
+}
+
+uint8_t carCellCount()
+{
+  return carSettings.cells ? (uint8_t)carSettings.cells : detectedCells;
+}
+
+int32_t carCellCentivolts()
+{
+  int32_t cv = carBatteryCentivolts();
+  uint8_t n = carCellCount();
+  if (cv < 0 || !n) return -1;
+  return cv / n;
+}
+
 static void checkVoltageAlarm(uint32_t now)
 {
   const CarSettings & c = carSettings;
-  if (!c.voltAlarm) return;
-  int32_t cv = carBatteryCentivolts();
-  if (cv < 0) {
+  detectCells(now);
+  if (!c.cellAlarm) return;
+  int32_t cell = carCellCentivolts();
+  if (cell < 0) {
     voltLowSince = 0;
     return;
   }
-  int32_t v = cv / 10;  // 0.1 V
-  if (v > 0 && v < c.voltAlarm) {
+  if (cell > 0 && cell < c.cellAlarm) {
     if (!voltLowSince) voltLowSince = now;
     if (now - voltLowSince > 2000 && (int32_t)(now - voltAlarmNext) >= 0) {
       AUDIO_WARNING1();
       haptic.play(30, 10, PLAY_NOW);
       char buf[16];
-      snprintf(buf, sizeof(buf), "%d.%dV", (int)(v / 10), (int)(v % 10));
+      snprintf(buf, sizeof(buf), "%d.%02dV/cell", (int)(cell / 100), (int)(cell % 100));
       showPopup("CAR BATT LOW", buf);
       voltAlarmNext = now + 15000;
     }
   } else {
     voltLowSince = 0;
   }
+}
+
+// ---- which control sets a setting (Car Setup marks those rows)
+int8_t carKnobFor(const int16_t * field)
+{
+  const int16_t fn[4] = {carSettings.kn1Fn, carSettings.kn2Fn, carSettings.kn3Fn, carSettings.kn4Fn};
+  for (int8_t i = 0; i < 4; i++) {
+    if (fn[i] == CAR_KNOB_GYRO) {
+      if (field == &carSettings.gyroGain1 || field == &carSettings.gyroGain2) return i;
+      continue;
+    }
+    int mn, mx;
+    if (fn[i] && knobTarget(carSettings, fn[i], mn, mx) == field) return i;
+  }
+  return -1;
+}
+
+int8_t carKeyFor(uint8_t keyFunction)
+{
+  const int16_t k[5] = {carSettings.key1, carSettings.key2, carSettings.key3, carSettings.key4, carSettings.key5};
+  for (int8_t i = 0; i < 5; i++)
+    if (k[i] == keyFunction) return i;
+  return -1;
+}
+
+bool carSetTargetFromBest()
+{
+  if (!carLaps.bestMs) return false;
+  carSettings.lapTarget = (int16_t)limit<uint32_t>(1, (carLaps.bestMs + 5) / 10, 9999);
+  carSettingsChanged();
+  char buf[16];
+  snprintf(buf, sizeof(buf), "%d.%02d", carSettings.lapTarget / 100, carSettings.lapTarget % 100);
+  showPopup("LAP TARGET", buf);
+  return true;
 }
 
 void carPeriodic()

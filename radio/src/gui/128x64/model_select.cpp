@@ -20,6 +20,9 @@
  */
 
 #include "edgetx.h"
+#if defined(CAR_FORK)
+#include "view_main_car.h"
+#endif
 
 #define MODELSEL_W                     LCD_W
 
@@ -31,6 +34,12 @@ void onDeleteModelConfirm(const char * result)
     s_copyMode = 0;
   }
 }
+
+#if defined(CAR_FORK)
+static const char STR_CAR_SORT[] = "Sort by car type";
+// short car type tags for the model list
+static const char * const carTypeTags[] = {"RACE", "BASH", "CRAWL", "DRIFT"};
+#endif
 
 void onModelSelectMenu(const char * result)
 {
@@ -44,7 +53,22 @@ void onModelSelectMenu(const char * result)
     selectModel(sub);
     if (g_eeGeneral.modelQuickSelect && result == STR_SELECT_MODEL)
       popMenu();
+#if defined(CAR_FORK)
+    // a new car: pick its type, which sets the screens and presets
+    if (result == STR_CREATE_MODEL) carNewModelWizard();
+#endif
   }
+#if defined(CAR_FORK)
+  else if (result == STR_CAR_SORT) {
+    showMessageBox(STR_MOVINGMODEL);
+    uint8_t cur = sortModelsByCarType(g_eeGeneral.currModel);
+    if (cur != g_eeGeneral.currModel) {
+      g_eeGeneral.currModel = cur;
+      storageDirty(EE_GENERAL);
+    }
+    menuVerticalPosition = cur;
+  }
+#endif
   else if (result == STR_COPY_MODEL) {
     s_copyMode = COPY_MODE;
     s_copyTgtOfs = 0;
@@ -214,6 +238,9 @@ void menuModelSelect(event_t event)
           POPUP_MENU_ADD_ITEM(STR_COPY_MODEL);
           POPUP_MENU_ADD_ITEM(STR_MOVE_MODEL);
         }
+#if defined(CAR_FORK)
+        POPUP_MENU_ADD_ITEM(STR_CAR_SORT);
+#endif
         POPUP_MENU_START(onModelSelectMenu);
       }
       else if (modelExists(sub)) {
@@ -300,6 +327,15 @@ void menuModelSelect(event_t event)
 
     if (modelExists(k)) {
       drawModelName(4*FW, y, modelHeaders[k].name, k, 0);
+#if defined(CAR_FORK)
+      // car type at the right, on a cleared box so a long name can't hide it
+      {
+        const char * tag = carTypeTags[modelCarType(k) & 3];
+        coord_t w = getTextWidth(tag, 0, SMLSIZE);
+        lcdDrawFilledRect(LCD_W - w - 3, y, w + 3, 7, SOLID, ERASE);
+        lcdDrawText(LCD_W - 1, y + 1, tag, SMLSIZE | RIGHT);
+      }
+#endif
       if (k==g_eeGeneral.currModel && (s_copyMode!=COPY_MODE || s_copySrcRow<0 || i+menuVerticalOffset!=(vertpos_t)sub)) {
         lcdDrawChar(1, y, '*');
       }

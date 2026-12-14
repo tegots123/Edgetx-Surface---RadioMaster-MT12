@@ -350,6 +350,14 @@ static void drawCarBashPage()
   drawBigTimer(4, 19);
   lcdDrawSolidVerticalLine(66, 11, 26);
   lcdDrawText(71, 12, "CAR", SMLSIZE);
+  // cell count and volts per cell, blinking under the alarm level
+  int32_t cell = carCellCentivolts();
+  if (cell >= 0) {
+    char buf[16];
+    snprintf(buf, sizeof(buf), "%dS %d.%02d", carCellCount(), (int)(cell / 100), (int)(cell % 100));
+    bool low = carSettings.cellAlarm && cell < carSettings.cellAlarm;
+    lcdDrawText(LCD_W - 1, 12, buf, SMLSIZE | RIGHT | (low ? INVERS | BLINK : 0));
+  }
   drawCarVoltageBig(71, 19);
   lcdDrawHorizontalLine(0, 38, LCD_W, DOTTED);
   drawCarTrim(44, "ST", ADC_MAIN_ST);

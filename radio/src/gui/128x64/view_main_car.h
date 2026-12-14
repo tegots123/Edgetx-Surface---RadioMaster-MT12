@@ -32,5 +32,11 @@ void drawCarMainView(uint8_t page);
 // tyre seen from above, rotated by deg (positive = right), shared with Car Setup
 void carDrawTyre(int cx, int cy, int deg);
 
+// names the channels and sets the presets for the car type (Car Setup > Template)
+void carApplyTemplate();
+
+// after "Create model": asks the car type and applies its template
+void carNewModelWizard();
+
 // full lap list (Laps page menu); include after edgetx.h
 void menuCarAllLaps(event_t event);

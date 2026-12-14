@@ -50,7 +50,7 @@ Input 2 (throttle) line that covers the brake side (`x<0` or both sides).
 ### Installing
 1. Download the latest *edgetx-car MT12 firmware* artifact from the Actions tab and flash the `.bin`
    with EdgeTX Buddy (or copy it to `/FIRMWARE` and flash from the bootloader).
-2. Copy `sdcard/SCRIPTS/TOOLS/CarSetup.lua` to `/SCRIPTS/TOOLS/` on the SD card.
+2. Copy `sdcard/SCRIPTS/TOOLS/ChassisSetup.lua` to `/SCRIPTS/TOOLS/` on the SD card.
 3. Optional: put chassis setup sheets in `/CARSETUP/<model name>.yml` (the file name must match the
    model name, e.g. model `MRXME` -> `/CARSETUP/MRXME.yml`).
 
@@ -118,7 +118,7 @@ the target is spoken), and are logged to `/LOGS/ezlap.csv` (time, model, lap, ms
 sensors from the external (trackside) module are ignored, so voltage and link come from the car.
 `ezlap.lua` is no longer needed.
 
-### Car Setup tool (SYS > TOOLS > Car Setup)
+### Chassis Setup tool (SYS > TOOLS > Chassis Setup)
 Current setup values (ENTER edits; front then rear), setups (ENTER = make current, long ENTER =
 copy, best EasyLap lap per setup), history (every change; ENTER = lap average before/after),
 gearing (FDR and rollout from `Spur`, `Pinion`, `Internal`, `Tire dia`), pinion table, lap graph

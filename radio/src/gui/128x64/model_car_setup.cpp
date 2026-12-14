@@ -41,6 +41,7 @@ enum CarRowType : uint8_t {
   ROW_ST_EXPO,  // active steering line expo
   ROW_INFO,     // text only, not selectable
   ROW_ACTION,   // ENTER twice runs the screen's action
+  ROW_LIVE,     // live text from a function, not selectable
 };
 
 struct CarRow {
@@ -52,6 +53,7 @@ struct CarRow {
   const char * unit;
   const char * zero;
   const char * const * names;
+  const char * (*live)();        // ROW_LIVE
 };
 
 typedef bool (*RowFilter)(const CarRow & r);
@@ -65,6 +67,7 @@ struct CarScreen {
   const char * (*status)();      // right side of the title bar
   RowFilter filter;              // hides rows that don't apply
   void (*action)();              // ROW_ACTION
+  const char * help;             // long ENTER
 };
 
 static const char * const onOffNames[] = {"OFF", "ON"};
@@ -425,8 +428,6 @@ static const CarRow rowsLaunch[] = {
   {ROW_SW,  "Arm switch", C(thLaunchSw)},
   {ROW_NUM, "Hold time", C(lcHold), 0, 300, 2, "s"},
   {ROW_NUM, "Ramp time", C(lcRamp), 0, 300, 2, "s"},
-  {ROW_INFO, "Arm, neutral,"},
-  {ROW_INFO, "then pull"},
 };
 
 static const CarRow rowsAbs[] = {
@@ -463,15 +464,12 @@ static const CarRow rows4ws[] = {
   {ROW_CH,     "Rear ch", C(ws4Ch), 0, 16},
   {ROW_CHOICE, "Mode", C(ws4Mode), 0, 3, 0, nullptr, nullptr, car4wsModeNames},
   {ROW_NUM,    "Rear rate", C(ws4Rate), 0, 100, 0, "%"},
-  {ROW_INFO,   "Rear ch follows"},
-  {ROW_INFO,   "the steering"},
 };
 
 static const CarRow rowsEsc[] = {
   {ROW_CH,     "Front ch", C(escCh), 0, 16},
   {ROW_CHOICE, "Mode", C(escMode), 0, 2, 0, nullptr, nullptr, carEscModeNames},
   {ROW_NUM,    "Front rate", C(escRate), 0, 100, 0, "%"},
-  {ROW_INFO,   "Rear ESC = TH ch"},
 };
 
 static const CarRow rowsGyro[] = {
@@ -484,8 +482,6 @@ static const CarRow rowsGyro[] = {
 static const CarRow rowsBrakeMix[] = {
   {ROW_CH,  "Brake ch", C(bmixCh), 0, 16},
   {ROW_NUM, "Rate", C(bmixRate), -100, 100, 0, "%"},
-  {ROW_INFO, "Brake side of"},
-  {ROW_INFO, "the trigger only"},
 };
 
 static const CarRow rowsKeys[] = {
@@ -494,7 +490,6 @@ static const CarRow rowsKeys[] = {
   {ROW_CHOICE, "T3", C(key3), 0, CAR_KEY_COUNT - 1, 0, nullptr, nullptr, carKeyNames},
   {ROW_CHOICE, "T4", C(key4), 0, CAR_KEY_COUNT - 1, 0, nullptr, nullptr, carKeyNames},
   {ROW_CHOICE, "T5", C(key5), 0, CAR_KEY_COUNT - 1, 0, nullptr, nullptr, carKeyNames},
-  {ROW_INFO,   "Trim = normal trim"},
 };
 
 static const CarRow rowsKnobs[] = {
@@ -518,53 +513,102 @@ static const CarRow rowsLaps[] = {
   {ROW_ONOFF,  "Lap voice", C(lapVoice), 0, 1},
   {ROW_ONOFF,  "Lap beeps", C(lapBeep), 0, 1},
   {ROW_SW,     "Racing sw", C(raceSw)},
-  {ROW_INFO,   "Racing locks menus"},
 };
 
+static const char * const cellNames[] = {"Auto", "1S", "2S", "3S", "4S", "5S", "6S", "7S", "8S"};
+
+static const char * liveThrWarn() { return "Always"; }
+static const char * liveFailsafe() { return "On the RX"; }
+static const char * liveBattery()
+{
+  static char buf[20];
+  int32_t cv = carBatteryCentivolts();
+  int32_t cell = carCellCentivolts();
+  if (cv < 0) return "no telemetry";
+  if (cell < 0) snprintf(buf, sizeof(buf), "%d.%02dV", (int)(cv / 100), (int)(cv % 100));
+  else snprintf(buf, sizeof(buf), "%dS %d.%02dV/c", carCellCount(), (int)(cell / 100), (int)(cell % 100));
+  return buf;
+}
+
 static const CarRow rowsSafety[] = {
-  {ROW_INFO, "Throttle warn: ON"},
-  {ROW_INFO, " always, locked"},
-  {ROW_NUM,  "Car batt low", C(voltAlarm), 0, 250, 1, "V", "OFF"},
-  {ROW_INFO, "Failsafe is set on"},
-  {ROW_INFO, " the receiver (ELRS"},
-  {ROW_INFO, " Lua > Failsafe)"},
+  {ROW_LIVE,   "Throttle warn", nullptr, 0, 0, 0, nullptr, nullptr, nullptr, liveThrWarn},
+  {ROW_NUM,    "Cell alarm", C(cellAlarm), 0, 420, 2, "V", "OFF"},
+  {ROW_CHOICE, "Cells", C(cells), 0, 8, 0, nullptr, nullptr, cellNames},
+  {ROW_LIVE,   "Battery", nullptr, 0, 0, 0, nullptr, nullptr, nullptr, liveBattery},
+  {ROW_LIVE,   "Failsafe", nullptr, 0, 0, 0, nullptr, nullptr, nullptr, liveFailsafe},
 };
 
 static const CarRow rowsChannels[] = {
   {ROW_CH, "Steering ch", C(stCh), 1, 16},
   {ROW_CH, "Throttle ch", C(thCh), 1, 16},
-  {ROW_INFO, "Car functions work"},
-  {ROW_INFO, "on these channels"},
 };
 
-static void applyCarTemplate();
+void carApplyTemplate();
+
+static const char * liveTemplateType() { return carTypeNames[g_model.carType]; }
 
 static const CarRow rowsTemplate[] = {
-  {ROW_INFO,   "Names channels and"},
-  {ROW_INFO,   "sets presets for"},
-  {ROW_INFO,   "the car type"},
+  {ROW_LIVE,   "For car type", nullptr, 0, 0, 0, nullptr, nullptr, nullptr, liveTemplateType},
+  {ROW_INFO,   "Names the channels"},
+  {ROW_INFO,   "and sets presets."},
   {ROW_ACTION, "Apply"},
 };
 
-#define SCREEN(var, ttl, rows, compact, pv, st, flt, act) \
-  static const CarScreen var = {ttl, rows, (uint8_t)DIM(rows), compact, pv, st, flt, act}
+#define SCREEN(var, ttl, rows, compact, pv, st, flt, act, help) \
+  static const CarScreen var = {ttl, rows, (uint8_t)DIM(rows), compact, pv, st, flt, act, help}
 
-SCREEN(scrSteering, "STEERING", rowsSteering, true, previewSteering, nullptr, nullptr, nullptr);
-SCREEN(scrThrottle, "THROTTLE", rowsThrottle, true, previewThrottle, nullptr, nullptr, nullptr);
-SCREEN(scrEngine, "NEUTRAL/ENGINE", rowsEngine, true, previewEngine, nullptr, nullptr, nullptr);
-SCREEN(scrLaunch, "LAUNCH", rowsLaunch, true, previewLaunch, launchStatus, nullptr, nullptr);
-SCREEN(scrAbs, "ABS", rowsAbs, true, previewAbs, absStatus, nullptr, nullptr);
-SCREEN(scrTraction, "TRACTION", rowsTraction, true, previewTraction, tcStatus, tcFilter, nullptr);
-SCREEN(scr4ws, "4WS", rows4ws, true, preview4ws, nullptr, nullptr, nullptr);
-SCREEN(scrEsc, "DUAL ESC", rowsEsc, true, previewEsc, nullptr, nullptr, nullptr);
-SCREEN(scrGyro, "GYRO", rowsGyro, true, previewGyro, nullptr, nullptr, nullptr);
-SCREEN(scrBrakeMix, "BRAKE MIX", rowsBrakeMix, true, previewBrakeMix, nullptr, nullptr, nullptr);
-SCREEN(scrKeys, "TRACK KEYS", rowsKeys, false, nullptr, nullptr, nullptr, nullptr);
-SCREEN(scrKnobs, "KNOBS", rowsKnobs, true, previewKnob, nullptr, nullptr, nullptr);
-SCREEN(scrLaps, "LAPS & RACE", rowsLaps, false, nullptr, nullptr, nullptr, nullptr);
-SCREEN(scrSafety, "SAFETY", rowsSafety, false, nullptr, nullptr, nullptr, nullptr);
-SCREEN(scrChannels, "CHANNELS", rowsChannels, false, nullptr, nullptr, nullptr, nullptr);
-SCREEN(scrTemplate, "TEMPLATE", rowsTemplate, false, nullptr, nullptr, nullptr, applyCarTemplate);
+SCREEN(scrSteering, "STEERING", rowsSteering, true, previewSteering, nullptr, nullptr, nullptr,
+       "Dual rate and expo change the steering input line in use. Left and right end limit each "
+       "side. Turn and return speed slow the servo: the time for a full sweep.");
+SCREEN(scrThrottle, "THROTTLE", rowsThrottle, true, previewThrottle, nullptr, nullptr, nullptr,
+       "Rates scale forward and brake. Full fwd/brk at: the trigger travel where full throttle or "
+       "full brake is reached. Expo softens around neutral. Punch: the throttle jumps to this "
+       "level as soon as it leaves neutral.");
+SCREEN(scrEngine, "NEUTRAL/ENGINE", rowsEngine, true, previewEngine, nullptr, nullptr, nullptr,
+       "Neutral brake: drag brake while the trigger is at neutral (optional switch). Idle up "
+       "raises the idle of a nitro engine. The cut switch holds the throttle at the cut position.");
+SCREEN(scrLaunch, "LAUNCH", rowsLaunch, true, previewLaunch, launchStatus, nullptr, nullptr,
+       "Arm with the switch and hold the trigger at neutral: READY. Pull the trigger: the "
+       "throttle holds at the launch value for the hold time, then ramps up to the trigger over "
+       "the ramp time. Back to neutral re-arms.");
+SCREEN(scrAbs, "ABS", rowsAbs, true, previewAbs, absStatus, nullptr, nullptr,
+       "Brake pulled past the trigger point: after the delay the brake pulses, letting off by the "
+       "release amount at the pulse rate. Duty is the part of each pulse at full brake.");
+SCREEN(scrTraction, "TRACTION", rowsTraction, true, previewTraction, tcStatus, tcFilter, nullptr,
+       "Pulse: above the trigger point the throttle is cut by the cut amount in pulses. Ramp: "
+       "the throttle can rise from neutral to full no faster than the rise time.");
+SCREEN(scr4ws, "4WS", rows4ws, true, preview4ws, nullptr, nullptr, nullptr,
+       "The rear steering channel follows the steering. Front: rear stays straight. Counter: "
+       "rear turns the other way (tighter turns). Crab: same way. Rear: rear only. Use a free "
+       "channel: its mixer output is replaced.");
+SCREEN(scrEsc, "DUAL ESC", rowsEsc, true, previewEsc, nullptr, nullptr, nullptr,
+       "Front ESC on its own channel; the rear ESC is the throttle channel. Mode: 4WD, front "
+       "only or rear only. Use a free channel: its mixer output is replaced.");
+SCREEN(scrGyro, "GYRO", rowsGyro, true, previewGyro, nullptr, nullptr, nullptr,
+       "The gain channel sends gain 1, or gain 2 while the switch is on. Use a free channel.");
+SCREEN(scrBrakeMix, "BRAKE MIX", rowsBrakeMix, true, previewBrakeMix, nullptr, nullptr, nullptr,
+       "The brake side of the trigger also goes to a second channel, for a separate brake "
+       "servo. A negative rate reverses it. Use a free channel.");
+SCREEN(scrKeys, "TRACK KEYS", rowsKeys, false, nullptr, nullptr, nullptr, nullptr,
+       "Each trim switch can adjust a car setting while driving instead of trimming. The new "
+       "value pops up on the screen. Rows set by a trim show T1..T5 on their screen.");
+SCREEN(scrKnobs, "KNOBS", rowsKnobs, true, previewKnob, nullptr, nullptr, nullptr,
+       "A knob sets a car setting between its Min and Max. While assigned, the knob decides the "
+       "value: the setting shows S1..S4 and the knob's value on its screen.");
+SCREEN(scrLaps, "LAPS & RACE", rowsLaps, false, nullptr, nullptr, nullptr, nullptr,
+       "EasyLap laps are spoken; with a lap target, the difference to it. Laps page > ENTER > "
+       "Set target sets it from your best lap. Big timer: Timer 1, current lap or whole run. "
+       "The racing switch locks menus and pages while racing.");
+SCREEN(scrSafety, "SAFETY", rowsSafety, false, nullptr, nullptr, nullptr, nullptr,
+       "The throttle warning is always on. Cell alarm: beeps and shows a warning when the car "
+       "battery drops under this voltage per cell. Cells Auto counts LiPo/LiFe cells when the "
+       "battery is connected; set the count for other packs. Failsafe is set on the receiver "
+       "(ELRS Lua > Failsafe).");
+SCREEN(scrChannels, "CHANNELS", rowsChannels, false, nullptr, nullptr, nullptr, nullptr,
+       "Steering and throttle functions work on these output channels.");
+SCREEN(scrTemplate, "TEMPLATE", rowsTemplate, false, nullptr, nullptr, nullptr, carApplyTemplate,
+       "Names the channels and sets the presets for the car type: crawler gets 4WS on CH3, "
+       "drift a gyro on CH3, and so on. ENTER twice to apply.");
 
 // ================================================================ template
 
@@ -577,7 +621,7 @@ static void setChannelName(uint8_t ch, const char * name)
 }
 
 // names the channels and sets the presets for the model's car type
-static void applyCarTemplate()
+void carApplyTemplate()
 {
   CarSettings & c = carSettings;
   c.stCh = 1;
@@ -615,6 +659,131 @@ static void applyCarTemplate()
   carShowPopup("TEMPLATE", carTypeNames[g_model.carType]);
 }
 
+// ================================================================ help
+
+static const char * helpTitle = "";
+static const char * helpBody = "";
+static uint8_t helpTop = 0;
+
+// word-wrapped small text; returns the number of lines, draws lines
+// first..first+count-1 from y
+static uint8_t drawWrapped(const char * text, uint8_t first, uint8_t count, coord_t y)
+{
+  const coord_t maxW = LCD_W - 3;
+  uint8_t line = 0;
+  const char * p = text;
+  while (*p) {
+    while (*p == ' ') p++;
+    const char * start = p;
+    const char * lastBreak = nullptr;
+    const char * q = p;
+    while (*q) {
+      const char * w = q;
+      while (*w && *w != ' ') w++;
+      if (getTextWidth(start, w - start, SMLSIZE) > maxW && lastBreak) break;
+      lastBreak = w;
+      q = w;
+      if (!*q) break;
+      q++;
+    }
+    const char * end = lastBreak ? lastBreak : q;
+    if (line >= first && line < first + count)
+      lcdDrawSizedText(1, y + (line - first) * 7, start, end - start, SMLSIZE);
+    line++;
+    p = end;
+  }
+  return line;
+}
+
+static void menuCarHelp(event_t event)
+{
+  const uint8_t visible = 7;
+  if (event == EVT_ENTRY) helpTop = 0;
+  if (event == EVT_KEY_BREAK(KEY_EXIT) || event == EVT_KEY_BREAK(KEY_ENTER)) {
+    popMenu();
+    return;
+  }
+  uint8_t total = drawWrapped(helpBody, 0, 0, 0);
+  uint8_t maxTop = total > visible ? total - visible : 0;
+  if (IS_NEXT_EVENT(event) && helpTop < maxTop) helpTop++;
+  if (IS_PREVIOUS_EVENT(event) && helpTop > 0) helpTop--;
+
+  lcdDrawSolidFilledRect(0, 0, LCD_W, FH - 1);
+  lcdDrawText(1, 0, helpTitle, INVERS);
+  lcdDrawText(LCD_W - 1, 0, "HELP", INVERS | RIGHT);
+  drawWrapped(helpBody, helpTop, visible, 9);
+  if (maxTop) {  // scroll bar
+    coord_t h = 54 * visible / total;
+    coord_t y = 9 + (54 - h) * helpTop / maxTop;
+    lcdDrawSolidVerticalLine(LCD_W - 1, y, h);
+  }
+}
+
+static void openHelp(const char * title, const char * body)
+{
+  if (!body) return;
+  helpTitle = title;
+  helpBody = body;
+  pushMenu(menuCarHelp);
+}
+
+// ================================================================ overrides
+
+// track key function that changes a row's setting, CAR_KEY_TRIM = none
+static uint8_t rowKeyFunction(const CarRow & r)
+{
+  if (r.type == ROW_ST_DR) return CAR_KEY_ST_DR;
+  if (r.type == ROW_ST_EXPO) return CAR_KEY_ST_EXPO;
+  const CarSettings & c = carSettings;
+  if (r.field == &c.thFwdRate) return CAR_KEY_TH_FWD;
+  if (r.field == &c.thBrkRate) return CAR_KEY_TH_BRAKE;
+  if (r.field == &c.thPunch) return CAR_KEY_PUNCH;
+  if (r.field == &c.thNeutBrk) return CAR_KEY_NEUT_BRAKE;
+  if (r.field == &c.absOn) return CAR_KEY_ABS;
+  if (r.field == &c.tcOn) return CAR_KEY_TC;
+  if (r.field == &c.gyroGain1 || r.field == &c.gyroGain2) return CAR_KEY_GYRO;
+  if (r.field == &c.ws4Mode) return CAR_KEY_4WS_MODE;
+  if (r.field == &c.escMode) return CAR_KEY_ESC_MODE;
+  if (r.field == &c.lapTarget) return CAR_KEY_LAP_TARGET;
+  return CAR_KEY_TRIM;
+}
+
+// knob (0..3) that sets this row now, or -1
+static int8_t rowKnob(const CarRow & r)
+{
+  if (r.type != ROW_NUM || !r.field) return -1;
+  return carKnobFor(r.field);
+}
+
+// value the car uses now for a row's setting (knobs applied)
+static int16_t effectiveValue(const CarRow & r)
+{
+  const char * base = (const char *)&carSettings;
+  size_t off = (const char *)r.field - base;
+  return *(const int16_t *)((const char *)&carEffectiveSettings() + off);
+}
+
+// ================================================================ new model
+
+static void onNewCarType(const char * result)
+{
+  for (uint8_t t = 0; t < CAR_TYPE_COUNT; t++) {
+    if (result == carTypeNames[t]) {
+      g_model.carType = t;
+      carApplyTemplate();
+      storageDirty(EE_MODEL);
+      return;
+    }
+  }
+}
+
+void carNewModelWizard()
+{
+  POPUP_MENU_TITLE("New car: type?");
+  for (uint8_t t = 0; t < CAR_TYPE_COUNT; t++) POPUP_MENU_ADD_ITEM(carTypeNames[t]);
+  POPUP_MENU_START(onNewCarType);
+}
+
 // ================================================================ screen runner
 
 static const CarScreen * curScreen = nullptr;
@@ -645,11 +814,14 @@ static void drawRowValue(const CarRow & r, coord_t xr, coord_t y, LcdFlags font,
   int v = r.field ? *r.field : 0;
 
   switch (r.type) {
-    case ROW_NUM:
-      if (r.zero && v == 0) snprintf(buf, sizeof(buf), "%s", r.zero);
-      else formatValue(buf, sizeof(buf), v, r.prec, r.unit);
-      if (attr & INVERS) CHECK_INCDEC_MODELVAR(event, v, r.min, r.max);
+    case ROW_NUM: {
+      bool knob = rowKnob(r) >= 0;
+      int shown = knob ? effectiveValue(r) : v;   // a knob decides: show its value
+      if (r.zero && shown == 0) snprintf(buf, sizeof(buf), "%s", r.zero);
+      else formatValue(buf, sizeof(buf), shown, r.prec, r.unit);
+      if ((attr & INVERS) && !knob) CHECK_INCDEC_MODELVAR(event, v, r.min, r.max);
       break;
+    }
 
     case ROW_CH:
       chText(buf, sizeof(buf), v);
@@ -722,6 +894,10 @@ static void drawRowValue(const CarRow & r, coord_t xr, coord_t y, LcdFlags font,
       break;
     }
 
+    case ROW_LIVE:
+      snprintf(buf, sizeof(buf), "%s", r.live ? r.live() : "");
+      break;
+
     case ROW_ACTION:
       snprintf(buf, sizeof(buf), "%s", actionArmed ? "SURE? ENTER" : "ENTER");
       if (attr && actionArmed) attr |= BLINK;
@@ -750,8 +926,18 @@ static void runCarScreen(event_t event, const CarScreen & s)
   }
   collectRows(s);
   for (uint8_t i = 0; i < DIM(tab); i++) tab[i] = 0;
-  for (uint8_t i = 0; i < visibleCount; i++)
-    tab[HEADER_LINE + i] = visibleRows[i]->type == ROW_INFO ? READONLY_ROW : 0;
+  for (uint8_t i = 0; i < visibleCount; i++) {
+    const CarRow & r = *visibleRows[i];
+    bool ro = r.type == ROW_INFO || r.type == ROW_LIVE || rowKnob(r) >= 0;
+    tab[HEADER_LINE + i] = ro ? READONLY_ROW : 0;
+  }
+
+  // long ENTER (not while editing): help for this screen
+  if (event == EVT_KEY_LONG(KEY_ENTER) && s_editMode <= 0) {
+    killEvents(event);
+    openHelp(s.title, s.help);
+    return;
+  }
 
   check(event, 0, nullptr, 0, tab, HEADER_LINE + visibleCount - 1, HEADER_LINE + visibleCount);
 
@@ -775,6 +961,19 @@ static void runCarScreen(event_t event, const CarScreen & s)
 
     lcdDrawText(0, y, r.label, font);
     if (r.type == ROW_INFO) continue;
+
+    // set by a knob (inverted S1..S4) or a trim switch (T1..T5)
+    char tag[4] = "";
+    LcdFlags tagAttr = SMLSIZE;
+    int8_t knob = rowKnob(r);
+    int8_t key = rowKeyFunction(r) != CAR_KEY_TRIM ? carKeyFor(rowKeyFunction(r)) : -1;
+    if (knob >= 0) {
+      snprintf(tag, sizeof(tag), "S%d", knob + 1);
+      tagAttr |= INVERS;
+    } else if (key >= 0) {
+      snprintf(tag, sizeof(tag), "T%d", key + 1);
+    }
+    if (tag[0]) lcdDrawText(s.compact ? 50 : 74, y + (s.compact ? 0 : 1), tag, tagAttr);
 
     if (r.type == ROW_ACTION) {
       if (sub == k && event == EVT_KEY_BREAK(KEY_ENTER)) {
@@ -816,28 +1015,52 @@ SCREEN_MENU(menuCarChannels, scrChannels)
 SCREEN_MENU(menuCarTemplate, scrTemplate)
 
 // ================================================================ hub summaries
+//
+// Each line of the hub says, in a few words, what the function does now.
+// "standard" = nothing changed from the defaults.
+
+static int steerDualRate()
+{
+  ExpoData * ed = carActiveExpoLine(0, +1);
+  return ed ? abs(getSourceNumFieldValue(ed->weight, -100, 100)) / 10 : 100;
+}
+
+static int steerExpo()
+{
+  ExpoData * ed = carActiveExpoLine(0, +1);
+  if (ed && ed->curve.type == CURVE_REF_EXPO) return getSourceNumFieldValue(ed->curve.value, -100, 100) / 10;
+  return 0;
+}
 
 static void sumSteering(char * b, size_t n)
 {
-  ExpoData * ed = carActiveExpoLine(0, +1);
-  int dr = ed ? abs(getSourceNumFieldValue(ed->weight, -100, 100)) / 10 : 100;
-  int ex = 0;
-  if (ed && ed->curve.type == CURVE_REF_EXPO)
-    ex = getSourceNumFieldValue(ed->curve.value, -100, 100) / 10;
-  snprintf(b, n, "D%d E%+d", dr, ex);
+  const CarSettings & c = carSettings;
+  int dr = steerDualRate(), ex = steerExpo();
+  if (dr != 100 || ex) snprintf(b, n, "DR%d Exp%+d", dr, ex);
+  else if (c.stLeft != 100 || c.stRight != 100) snprintf(b, n, "Ends %d/%d", c.stLeft, c.stRight);
+  else if (c.stTurnSpd || c.stRetSpd) snprintf(b, n, "Slow servo");
+  else snprintf(b, n, "standard");
 }
 
 static void sumThrottle(char * b, size_t n)
 {
-  snprintf(b, n, "F%d B%d", carSettings.thFwdRate, carSettings.thBrkRate);
+  const CarSettings & c = carSettings;
+  if (c.thFwdRate != 100 || c.thBrkRate != 100) snprintf(b, n, "Fwd%d Brk%d", c.thFwdRate, c.thBrkRate);
+  else if (c.thPunch) snprintf(b, n, "Punch %d%%", c.thPunch);
+  else if (c.thFwdFull != 100 || c.thBrkFull != 100) snprintf(b, n, "Full at %d%%", c.thFwdFull);
+  else if (c.thFwdExpo || c.thBrkExpo) snprintf(b, n, "Exp%+d/%+d", c.thFwdExpo, c.thBrkExpo);
+  else snprintf(b, n, "standard");
 }
 
 static void sumEngine(char * b, size_t n)
 {
   const CarSettings & c = carSettings;
-  if (!c.thNeutBrk && !c.thIdleUp && c.thCutSw == SWSRC_NONE) snprintf(b, n, "OFF");
-  else snprintf(b, n, "%s%s%s", c.thNeutBrk ? "NB " : "", c.thIdleUp ? "IDLE " : "",
-                c.thCutSw != SWSRC_NONE ? "CUT" : "");
+  size_t len = 0;
+  b[0] = '\0';
+  if (c.thNeutBrk) len += snprintf(b + len, n - len, "Drag%d ", c.thNeutBrk);
+  if (c.thIdleUp && len < n) len += snprintf(b + len, n - len, "Idle ");
+  if (c.thCutSw != SWSRC_NONE && len < n) len += snprintf(b + len, n - len, "Cut");
+  if (!len) snprintf(b, n, "OFF");
 }
 
 static void sumLaunch(char * b, size_t n)
@@ -849,13 +1072,15 @@ static void sumLaunch(char * b, size_t n)
 static void sumAbs(char * b, size_t n)
 {
   if (!carSettings.absOn) snprintf(b, n, "OFF");
-  else snprintf(b, n, "%dHz %d%%", carSettings.absRate, carSettings.absRelease);
+  else snprintf(b, n, "ON %dHz", carSettings.absRate);
 }
 
 static void sumTraction(char * b, size_t n)
 {
-  if (!carSettings.tcOn) snprintf(b, n, "OFF");
-  else snprintf(b, n, "%s", tcModeNames[carSettings.tcMode]);
+  const CarSettings & c = carSettings;
+  if (!c.tcOn) snprintf(b, n, "OFF");
+  else if (c.tcMode == 1) snprintf(b, n, "Ramp %d.%02ds", c.tcRise / 100, c.tcRise % 100);
+  else snprintf(b, n, "Pulse %d%%", c.tcCut);
 }
 
 static void sumChMode(char * b, size_t n, int16_t ch, const char * mode)
@@ -870,7 +1095,7 @@ static void sumEsc(char * b, size_t n) { sumChMode(b, n, carSettings.escCh, carE
 static void sumGyro(char * b, size_t n)
 {
   if (carSettings.gyroCh <= 0) snprintf(b, n, "OFF");
-  else snprintf(b, n, "CH%d %d/%d", carSettings.gyroCh, carSettings.gyroGain1, carSettings.gyroGain2);
+  else snprintf(b, n, "CH%d %d/%d%%", carSettings.gyroCh, carSettings.gyroGain1, carSettings.gyroGain2);
 }
 
 static void sumBrakeMix(char * b, size_t n)
@@ -879,35 +1104,43 @@ static void sumBrakeMix(char * b, size_t n)
   else snprintf(b, n, "CH%d %d%%", carSettings.bmixCh, carSettings.bmixRate);
 }
 
+// one assignment: "T3 ABS"; several: "T1 T3 T5"
 static void sumKeys(char * b, size_t n)
 {
   const int16_t k[5] = {carSettings.key1, carSettings.key2, carSettings.key3, carSettings.key4, carSettings.key5};
+  int count = 0, last = -1;
+  for (int i = 0; i < 5; i++)
+    if (k[i] != CAR_KEY_TRIM) count++, last = i;
+  if (count == 0) { snprintf(b, n, "all trims"); return; }
+  if (count == 1) { snprintf(b, n, "T%d %s", last + 1, carKeyNames[k[last]]); return; }
   size_t len = 0;
-  b[0] = '\0';
   for (int i = 0; i < 5 && len + 4 < n; i++)
     if (k[i] != CAR_KEY_TRIM) len += snprintf(b + len, n - len, "T%d ", i + 1);
-  if (!len) snprintf(b, n, "trims");
 }
 
 static void sumKnobs(char * b, size_t n)
 {
   const int16_t k[4] = {carSettings.kn1Fn, carSettings.kn2Fn, carSettings.kn3Fn, carSettings.kn4Fn};
+  int count = 0, last = -1;
+  for (int i = 0; i < 4; i++)
+    if (k[i]) count++, last = i;
+  if (count == 0) { snprintf(b, n, "none"); return; }
+  if (count == 1) { snprintf(b, n, "S%d %s", last + 1, carKnobNames[k[last]]); return; }
   size_t len = 0;
-  b[0] = '\0';
   for (int i = 0; i < 4 && len + 4 < n; i++)
     if (k[i]) len += snprintf(b + len, n - len, "S%d ", i + 1);
-  if (!len) snprintf(b, n, "---");
 }
 
 static void sumLaps(char * b, size_t n)
 {
-  if (carSettings.lapTarget) snprintf(b, n, "T %d.%02d", carSettings.lapTarget / 100, carSettings.lapTarget % 100);
-  else snprintf(b, n, "%s", carBigTimerNames[carSettings.bigTimer]);
+  if (carSettings.lapTarget) snprintf(b, n, "Tgt %d.%02ds", carSettings.lapTarget / 100, carSettings.lapTarget % 100);
+  else snprintf(b, n, "no target");
 }
 
 static void sumSafety(char * b, size_t n)
 {
-  if (carSettings.voltAlarm) snprintf(b, n, "%d.%dV", carSettings.voltAlarm / 10, carSettings.voltAlarm % 10);
+  int a = carSettings.cellAlarm;
+  if (a) snprintf(b, n, "%d.%02dV/cell", a / 100, a % 100);
   else snprintf(b, n, "no alarm");
 }
 
@@ -918,42 +1151,92 @@ static void sumChannels(char * b, size_t n)
 
 static void sumTemplate(char * b, size_t n)
 {
-  snprintf(b, n, "%s", carTypeNames[g_model.carType]);
+  snprintf(b, n, "for %s", carTypeNames[g_model.carType]);
 }
 
 struct HubItem {
   const char * label;
   void (*summary)(char *, size_t);
   void (*menu)(event_t);
+  const CarScreen * screen;
 };
 
-static const HubItem hubItems[] = {
-  {"Car type", nullptr, nullptr},
-  {"Steering", sumSteering, menuCarSteering},
-  {"Throttle", sumThrottle, menuCarThrottle},
-  {"Neutral/engine", sumEngine, menuCarEngine},
-  {"Launch", sumLaunch, menuCarLaunch},
-  {"ABS", sumAbs, menuCarAbs},
-  {"Traction", sumTraction, menuCarTraction},
-  {"4WS", sum4ws, menuCar4ws},
-  {"Dual ESC", sumEsc, menuCarEsc},
-  {"Gyro", sumGyro, menuCarGyro},
-  {"Brake mix", sumBrakeMix, menuCarBrakeMix},
-  {"Track keys", sumKeys, menuCarKeys},
-  {"Knobs", sumKnobs, menuCarKnobs},
-  {"Laps & race", sumLaps, menuCarLaps},
-  {"Safety", sumSafety, menuCarSafety},
-  {"Channels", sumChannels, menuCarChannels},
-  {"Template", sumTemplate, menuCarTemplate},
+enum HubId {
+  H_TYPE, H_STEER, H_THR, H_ENGINE, H_LAUNCH, H_ABS, H_TC, H_4WS, H_ESC, H_GYRO,
+  H_BMIX, H_KEYS, H_KNOBS, H_LAPS, H_SAFETY, H_CH, H_TEMPLATE, H_COUNT
 };
 
-#define HUB_ROWS ((int)DIM(hubItems))
+static const HubItem hubItems[H_COUNT] = {
+  {"Car type", nullptr, nullptr, nullptr},
+  {"Steering", sumSteering, menuCarSteering, &scrSteering},
+  {"Throttle", sumThrottle, menuCarThrottle, &scrThrottle},
+  {"Neutral/idle", sumEngine, menuCarEngine, &scrEngine},
+  {"Launch", sumLaunch, menuCarLaunch, &scrLaunch},
+  {"ABS", sumAbs, menuCarAbs, &scrAbs},
+  {"Traction", sumTraction, menuCarTraction, &scrTraction},
+  {"4WS", sum4ws, menuCar4ws, &scr4ws},
+  {"Dual ESC", sumEsc, menuCarEsc, &scrEsc},
+  {"Gyro", sumGyro, menuCarGyro, &scrGyro},
+  {"Brake mix", sumBrakeMix, menuCarBrakeMix, &scrBrakeMix},
+  {"Track keys", sumKeys, menuCarKeys, &scrKeys},
+  {"Knobs", sumKnobs, menuCarKnobs, &scrKnobs},
+  {"Laps & race", sumLaps, menuCarLaps, &scrLaps},
+  {"Safety", sumSafety, menuCarSafety, &scrSafety},
+  {"Channels", sumChannels, menuCarChannels, &scrChannels},
+  {"Template", sumTemplate, menuCarTemplate, &scrTemplate},
+};
+
+#define HUB_ROWS ((int)H_COUNT)
+
+// order of the hub for each car type: what that kind of car uses most first
+static const uint8_t hubOrder[CAR_TYPE_COUNT][H_COUNT] = {
+  // race
+  {H_TYPE, H_STEER, H_THR, H_LAPS, H_ABS, H_TC, H_LAUNCH, H_ENGINE, H_KEYS, H_KNOBS,
+   H_4WS, H_ESC, H_GYRO, H_BMIX, H_SAFETY, H_CH, H_TEMPLATE},
+  // bash
+  {H_TYPE, H_STEER, H_THR, H_ENGINE, H_TC, H_ABS, H_LAUNCH, H_KEYS, H_KNOBS, H_SAFETY,
+   H_4WS, H_ESC, H_BMIX, H_GYRO, H_LAPS, H_CH, H_TEMPLATE},
+  // crawler
+  {H_TYPE, H_STEER, H_4WS, H_THR, H_ENGINE, H_ESC, H_KEYS, H_KNOBS, H_SAFETY, H_TC,
+   H_BMIX, H_GYRO, H_ABS, H_LAUNCH, H_LAPS, H_CH, H_TEMPLATE},
+  // drift
+  {H_TYPE, H_GYRO, H_STEER, H_THR, H_KEYS, H_KNOBS, H_ENGINE, H_TC, H_LAUNCH, H_ABS,
+   H_4WS, H_ESC, H_BMIX, H_LAPS, H_SAFETY, H_CH, H_TEMPLATE},
+};
+
+static const char * const carTypeHelp =
+  "The car type picks the main screen and the order of this list. Race: laps and timer. "
+  "Bash: timer, car battery and trims. Crawler: wheel angles and channels. Drift: gyro gain "
+  "and steering. Long ENTER on any line shows its help.";
+
+// summary right-aligned, shortened so it never runs into the label
+static void drawSummary(coord_t y, const char * label, char * buf)
+{
+  coord_t room = LCD_W - 1 - getTextWidth(label) - 4;
+  size_t len = strlen(buf);
+  while (len > 1 && getTextWidth(buf, len, SMLSIZE) > room) len--;
+  if (len < strlen(buf) && len > 1) buf[len - 1] = '.';
+  buf[len] = '\0';
+  lcdDrawText(LCD_W - 1, y + 1, buf, SMLSIZE | RIGHT);
+}
 
 // ================================================================ hub page
 
 void menuModelCarSetup(event_t event)
 {
   static uint8_t mstate_tab[HEADER_LINE + HUB_ROWS];  // all zero: one column each
+
+  const uint8_t * order = hubOrder[g_model.carType < CAR_TYPE_COUNT ? g_model.carType : 0];
+  const int sub0 = menuVerticalPosition - HEADER_LINE;
+
+  // long ENTER: help for the line (not while editing the car type)
+  if (event == EVT_KEY_LONG(KEY_ENTER) && s_editMode <= 0 && sub0 >= 0 && sub0 < HUB_ROWS) {
+    killEvents(event);
+    const HubItem & it = hubItems[order[sub0]];
+    if (it.screen) openHelp(it.screen->title, it.screen->help);
+    else openHelp("CAR TYPE", carTypeHelp);
+    event = 0;
+  }
 
   MENU_CHECK(menuTabModel, MENU_MODEL_CAR_SETUP, HEADER_LINE + HUB_ROWS);
   title("CAR SETUP");
@@ -964,12 +1247,12 @@ void menuModelCarSetup(event_t event)
   for (uint8_t i = 0; i < NUM_BODY_LINES; i++) {
     int k = i + menuVerticalOffset;
     if (k >= HUB_ROWS) break;
-    const HubItem & it = hubItems[k];
+    const HubItem & it = hubItems[order[k]];
     LcdFlags blink = (s_editMode > 0 ? BLINK | INVERS : INVERS);
     LcdFlags attr = (sub == k ? blink : 0);
 
-    if (k == 0) {
-      // car type, edited here (also in Model Setup)
+    if (order[k] == H_TYPE) {
+      // car type, edited here (also in Model Setup); the list re-orders after
       lcdDrawText(0, y, it.label);
       int t = g_model.carType;
       lcdDrawText(LCD_W - 1, y, carTypeNames[t], RIGHT | attr);
@@ -979,7 +1262,7 @@ void menuModelCarSetup(event_t event)
       lcdDrawText(0, y, it.label, attr);
       char buf[24];
       it.summary(buf, sizeof(buf));
-      lcdDrawText(LCD_W - 1, y + 1, buf, SMLSIZE | RIGHT);
+      drawSummary(y, it.label, buf);
       if (sub == k && event == EVT_KEY_BREAK(KEY_ENTER)) {
         s_editMode = 0;
         pushMenu(it.menu);
@@ -993,6 +1276,17 @@ void menuModelCarSetup(event_t event)
 // unit tests: draw the hub or one of its screens
 int carSetupItemCount() { return HUB_ROWS; }
 const char * carSetupItemLabel(int k) { return hubItems[k].label; }
+void carSetupDrawHelp(int k)
+{
+  if (hubItems[k].screen) {
+    helpTitle = hubItems[k].screen->title;
+    helpBody = hubItems[k].screen->help;
+  } else {
+    helpTitle = "CAR TYPE";
+    helpBody = carTypeHelp;
+  }
+  menuCarHelp(EVT_ENTRY);
+}
 void carSetupRunItem(int k, event_t event)
 {
   if (k < 0) menuModelCarSetup(event);

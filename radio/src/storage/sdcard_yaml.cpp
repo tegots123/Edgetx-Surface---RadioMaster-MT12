@@ -430,6 +430,78 @@ const char * writeModel()
 }
 
 #if !defined(STORAGE_MODELSLIST)
+#if defined(CAR_FORK)
+// edgetx-car: car type of every model, for the model list. Read from the
+// model file's "carType:" line (written only when it is not Race).
+static uint8_t modelCarTypes[MAX_MODELS];
+
+static uint8_t scanCarType(uint8_t id)
+{
+  char model_idx[MODELIDX_STRLEN];
+  getModelNumberStr(id, model_idx);
+  GET_FILENAME(fname, MODELS_PATH, model_idx, YAML_EXT);
+  FIL file;
+  if (f_open(&file, fname, FA_READ) != FR_OK) return 0;
+  char line[32];
+  uint8_t type = 0;
+  while (f_gets(line, sizeof(line), &file)) {
+    if (strncmp(line, "carType:", 8) == 0) {
+      const char * p = line + 8;
+      while (*p == ' ') p++;
+      if (*p >= '0' && *p <= '3') type = *p - '0';
+      break;
+    }
+  }
+  f_close(&file);
+  return type;
+}
+
+uint8_t modelCarType(uint8_t id)
+{
+  if (id >= MAX_MODELS) return 0;
+  if (id == g_eeGeneral.currModel) return g_model.carType;
+  return modelCarTypes[id];
+}
+
+// Puts the models in car type order (Race, Bash, Crawler, Drift), keeping
+// their order within a type and leaving no gaps. Returns the new slot of
+// the current model.
+uint8_t sortModelsByCarType(uint8_t current)
+{
+  storageCheck(true);   // the current model is written to its file first
+  modelCarTypes[current] = g_model.carType;
+
+  uint8_t from[MAX_MODELS];
+  uint8_t count = 0;
+  for (uint8_t type = 0; type < 4; type++)
+    for (uint8_t i = 0; i < MAX_MODELS; i++)
+      if (modelExists(i) && modelCarTypes[i] == type) from[count++] = i;
+
+  // two passes of renames, so no file is overwritten:
+  // modelNN.yml -> carsortNN.tmp -> modelMM.yml
+  char tmpName[24];
+  for (uint8_t k = 0; k < count; k++) {
+    char model_idx[MODELIDX_STRLEN];
+    getModelNumberStr(from[k], model_idx);
+    GET_FILENAME(fname, MODELS_PATH, model_idx, YAML_EXT);
+    snprintf(tmpName, sizeof(tmpName), MODELS_PATH "/carsort%02u.tmp", k);
+    f_unlink(tmpName);
+    f_rename(fname, tmpName);
+  }
+  uint8_t newCurrent = current;
+  for (uint8_t k = 0; k < count; k++) {
+    char model_idx[MODELIDX_STRLEN];
+    getModelNumberStr(k, model_idx);
+    GET_FILENAME(fname, MODELS_PATH, model_idx, YAML_EXT);
+    snprintf(tmpName, sizeof(tmpName), MODELS_PATH "/carsort%02u.tmp", k);
+    f_rename(tmpName, fname);
+    if (from[k] == current) newCurrent = k;
+  }
+  loadModelHeaders();
+  return newCurrent;
+}
+#endif
+
 void loadModelHeader(uint8_t id, ModelHeader* header)
 {
   PartialModel partial;
@@ -441,7 +513,15 @@ void loadModelHeader(uint8_t id, ModelHeader* header)
     strcat(fname, YAML_EXT);
     readModelYaml(fname, reinterpret_cast<uint8_t*>(&partial), sizeof(partial));
     memcpy(header, &partial, sizeof(ModelHeader));
+#if defined(CAR_FORK)
+    modelCarTypes[id] = scanCarType(id);
+#endif
   }
+#if defined(CAR_FORK)
+  else {
+    modelCarTypes[id] = 0;
+  }
+#endif
 }
 
 const char * loadModel(uint8_t idx, bool alarms)
@@ -476,6 +556,9 @@ bool copyModel(uint8_t dst, uint8_t src)
   if (sdCopyFile(fname_src, fname_dst) == nullptr) {
     // update headers
     memcpy(&modelHeaders[dst], &modelHeaders[src], sizeof(ModelHeader));
+#if defined(CAR_FORK)
+    modelCarTypes[dst] = modelCarType(src);
+#endif
     return true;
   }
 
@@ -484,6 +567,11 @@ bool copyModel(uint8_t dst, uint8_t src)
 
 static void swapModelHeaders(uint8_t id1, uint8_t id2)
 {
+#if defined(CAR_FORK)
+  uint8_t t = modelCarTypes[id1];
+  modelCarTypes[id1] = modelCarTypes[id2];
+  modelCarTypes[id2] = t;
+#endif
   char tmp[sizeof(g_model.header)];
   memcpy(tmp, &modelHeaders[id1], sizeof(ModelHeader));
   memcpy(&modelHeaders[id1], &modelHeaders[id2], sizeof(ModelHeader));
