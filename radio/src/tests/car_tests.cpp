@@ -13,6 +13,9 @@
 
 #include "car/car.h"
 #include "gui/128x64/view_main_car.h"
+#include "telemetry/telemetry.h"
+#include "telemetry/crossfire.h"
+#include "crc.h"
 #include "simulcd.h"
 #include "stb/stb_image_write.h"
 
@@ -31,6 +34,7 @@ class CarTest : public EdgeTxTest
     carPopupHide();
     carSettingsDefaults();
     carResetState();
+    carLapsReset();
   }
 
   // the car settings are global: put back the power-on state (all zero,
@@ -45,13 +49,14 @@ class CarTest : public EdgeTxTest
     EdgeTxTest::TearDown();
   }
 
-  // runs the car layer on one frame: st, th in -1024..1024, other channels 0
-  void run(uint32_t now, int32_t st, int32_t th)
+  // runs the car layer on one frame: wheel st and trigger th in -1024..1024,
+  // channels = controls + trims, other channels 0
+  void run(uint32_t now, int32_t st, int32_t th, int32_t stTrim = 0, int32_t thTrim = 0)
   {
     for (auto & v : q) v = 0;
-    q[0] = st * 256;
-    q[1] = th * 256;
-    carApplyFunctionsAt(q, NCH, now);
+    q[0] = (st + stTrim) * 256;
+    q[1] = (th + thTrim) * 256;
+    carApplyFunctionsAt(q, NCH, now, st, th);
   }
 
   int32_t out(uint8_t ch) const { return q[ch] / 256; }
@@ -65,7 +70,7 @@ TEST_F(CarTest, DefaultsChangeNothing)
   int32_t v[NCH];
   for (uint32_t t = 1000; t < 1500; t += 10) {
     memcpy(v, in, sizeof(v));
-    carApplyFunctionsAt(v, NCH, t);
+    carApplyFunctionsAt(v, NCH, t, in[0] / 256, in[1] / 256);
     for (uint8_t i = 0; i < NCH; i++) EXPECT_EQ(v[i], in[i]) << "ch " << (int)i;
   }
 }
@@ -394,8 +399,12 @@ TEST_F(CarTest, TargetFromBestLap)
 TEST_F(CarTest, KnobAndKeyLookup)
 {
   EXPECT_EQ(carKnobFor(&carSettings.thPunch), -1);
-  carSettings.kn3Fn = CAR_KNOB_PUNCH;
-  EXPECT_EQ(carKnobFor(&carSettings.thPunch), 2);
+  carSettings.kn2Fn = CAR_KNOB_PUNCH;
+  EXPECT_EQ(carKnobFor(&carSettings.thPunch), 1);
+  // S3 is not a pot on the MT12 (nothing fitted): it sets nothing
+  carSettings.kn3Fn = CAR_KNOB_BRK_RATE;
+  EXPECT_FALSE(carKnobUsable(2));
+  EXPECT_EQ(carKnobFor(&carSettings.thBrkRate), -1);
   carSettings.kn1Fn = CAR_KNOB_GYRO;
   EXPECT_EQ(carKnobFor(&carSettings.gyroGain2), 0);
   EXPECT_EQ(carKeyFor(CAR_KEY_ABS), -1);
@@ -482,6 +491,232 @@ TEST_F(CarTest, TemplateClearsTheLastTemplate)
   EXPECT_EQ(g_model.limitData[3].name[0], '\0');   // "2SPD" from the crawler cleared
   EXPECT_STREQ(g_model.limitData[6].name, "MYLT");
   memset(g_model.limitData, 0, sizeof(g_model.limitData));
+}
+
+// ---- A1: trims are an offset, never a pulled trigger
+
+TEST_F(CarTest, ThrottleTrimIsNotAPulledTrigger)
+{
+  carSettings.thPunch = 10;
+  run(1000, 0, 0, 0, 40);          // trigger at rest, throttle trim +40
+  EXPECT_EQ(out(1), 40);           // no punch: the car doesn't creep
+  run(1010, 0, 100, 0, 40);
+  EXPECT_EQ(out(1), 40 + 102 + 90);   // punch on the movement, trim added
+  run(1020, 0, 0, 0, 40);
+  EXPECT_EQ(out(1), 40);
+}
+
+TEST_F(CarTest, NegativeTrimKeepsNeutralBrakeAndLaunch)
+{
+  carSettings.thNeutBrk = 20;
+  carSettings.thLaunch = 30;
+  carSettings.thLaunchSw = SWSRC_ON;
+  run(1000, 0, 0, 0, -40);
+  EXPECT_EQ(out(1), -40 - 204);    // drag brake from the trimmed neutral
+  EXPECT_EQ(carLaunchState(), CAR_LAUNCH_READY);
+  run(1010, 0, 1024, 0, -40);
+  EXPECT_EQ(carLaunchState(), CAR_LAUNCH_ACTIVE);
+  EXPECT_EQ(out(1), -40 + 307);
+}
+
+TEST_F(CarTest, BrakeFromTrimmedNeutral)
+{
+  carSettings.thBrkRate = 50;
+  run(1000, 0, 0, 0, 30);
+  run(1010, 0, -1024, 0, 30);
+  EXPECT_EQ(out(1), 30 - 512);
+}
+
+TEST_F(CarTest, ChannelNotFollowingTheTriggerIsLeftAlone)
+{
+  carSettings.thPunch = 10;
+  carSettings.thFwdRate = 50;
+  for (auto & v : q) v = 0;
+  q[1] = -600 * 256;               // reversed in a mix: trigger forward, channel negative
+  carApplyFunctionsAt(q, NCH, 1000, 0, 600);
+  EXPECT_EQ(out(1), -600);
+}
+
+TEST_F(CarTest, SteeringTrimKeptWithEndPoints)
+{
+  carSettings.stRight = 50;
+  run(1000, 0, 0, 40, 0);
+  EXPECT_EQ(out(0), 40);           // centre stays where the trim put it
+  run(1010, 1024, 0, 40, 0);
+  EXPECT_EQ(out(0), 40 + 512);     // end point scales the movement only
+}
+
+TEST_F(CarTest, AuxChannelsFollowTheMovementNotTheTrim)
+{
+  carSettings.ws4Ch = 3;
+  carSettings.ws4Mode = 1;
+  carSettings.ws4Rate = 100;
+  carSettings.escCh = 4;
+  run(1000, 0, 0, 50, 30);
+  EXPECT_EQ(out(2), 0);            // rear steering centred: front trim not copied
+  EXPECT_EQ(out(3), 0);            // front ESC at neutral: rear trim not copied
+  carSettings.escMode = 1;         // front only: rear ESC at its trimmed neutral
+  run(1010, 0, 1024, 50, 30);
+  EXPECT_EQ(out(1), 30);
+  EXPECT_EQ(out(3), 1024);
+}
+
+// ---- A2: slow settings keep their time at 1 ms mixer cycles
+
+TEST_F(CarTest, TractionRampTimeAt1msCycles)
+{
+  carSettings.tcOn = 1;
+  carSettings.tcMode = 1;
+  carSettings.tcRise = 200;        // 2.00 s from neutral to full
+  run(1000, 0, 0);
+  uint32_t t = 1000;
+  do {
+    run(++t, 0, 1024);
+  } while (out(1) < 1024 && t < 5000);
+  EXPECT_NEAR((int)(t - 1000), 2000, 10);
+}
+
+TEST_F(CarTest, SteeringSpeedTimeAt1msCycles)
+{
+  carSettings.stTurnSpd = 30;      // 0.30 s for a full sweep (2048)
+  run(1000, 0, 0);
+  uint32_t t = 1000;
+  do {
+    run(++t, 1024, 0);
+  } while (out(0) < 1024 && t < 5000);
+  EXPECT_NEAR((int)(t - 1000), 150, 3);   // centre to full = half a sweep
+}
+
+TEST_F(CarTest, TractionRampAfterLaunch)
+{
+  carSettings.thLaunch = 30;
+  carSettings.thLaunchSw = SWSRC_ON;
+  carSettings.lcHold = 10;         // 0.10 s
+  carSettings.lcRamp = 0;
+  carSettings.tcOn = 1;
+  carSettings.tcMode = 1;
+  carSettings.tcRise = 100;        // 1.00 s for the full range
+  run(1000, 0, 0);
+  uint32_t t = 1000;
+  for (int i = 0; i < 120; i++) run(++t, 0, 1024);   // hold ends at 1100
+  // from the launch level the traction ramp still limits the rise:
+  // 20 ms after the hold, about 307 + 20 ms x 1.024 / ms, not full throttle
+  EXPECT_LT(out(1), 400);
+  EXPECT_GT(out(1), 300);
+}
+
+// ---- A3: cell count only from a believable pack voltage
+
+TEST_F(CarTest, CellsFromVoltage)
+{
+  EXPECT_EQ(carCellsFromVoltage(420), 1);
+  EXPECT_EQ(carCellsFromVoltage(840), 2);
+  EXPECT_EQ(carCellsFromVoltage(760), 2);
+  EXPECT_EQ(carCellsFromVoltage(1260), 3);
+  EXPECT_EQ(carCellsFromVoltage(1110), 3);
+  EXPECT_EQ(carCellsFromVoltage(2520), 6);
+  EXPECT_EQ(carCellsFromVoltage(660), 2);    // LiFe 2S at 3.30 V
+  EXPECT_EQ(carCellsFromVoltage(600), 0);    // 6.0 V receiver supply: no pack fits
+  EXPECT_EQ(carCellsFromVoltage(500), 0);
+  EXPECT_EQ(carCellsFromVoltage(0), 0);
+}
+
+TEST_F(CarTest, BatterySensorChoice)
+{
+  MODEL_RESET();
+  carSettingsDefaults();
+  EXPECT_EQ(carBatterySensor(), -1);         // no sensors
+  g_model.telemetrySensors[3].init("RxBt", UNIT_VOLTS, 2);
+  g_model.telemetrySensors[5].init("Vbat", UNIT_VOLTS, 2);
+  EXPECT_EQ(carBatterySensor(), 3);          // RxBt by default
+  carSettings.battSensor = 6;                // sensor 5 chosen
+  EXPECT_EQ(carBatterySensor(), 5);
+  carSettings.battSensor = 9;                // a deleted sensor: none
+  EXPECT_EQ(carBatterySensor(), -1);
+  carSettings.rxSensor = 0;
+  EXPECT_EQ(carReceiverCentivolts(), -1);
+  MODEL_RESET();
+}
+
+// ---- A4: EasyLap text
+
+TEST_F(CarTest, EasyLapRunAndMissedLaps)
+{
+  carLapText(EXTERNAL_MODULE, "EZ WAIT");    // first text: only primes
+  EXPECT_TRUE(carLaps.waiting);
+  carLapText(EXTERNAL_MODULE, "L0 START");
+  EXPECT_EQ(carLaps.runStartMs, carLaps.lastCrossMs);
+  carLapText(EXTERNAL_MODULE, "L1 17.123");
+  carLapText(EXTERNAL_MODULE, "L1 17.123");  // repeated by the trackside: once
+  carLapText(EXTERNAL_MODULE, "L2 16.9");
+  EXPECT_EQ(carLaps.received, 2);
+  EXPECT_EQ(carLaps.bestMs, 16900u);
+  carLapText(EXTERNAL_MODULE, "L4 17.000");  // L3 was lost
+  EXPECT_EQ(carLaps.total, 4);
+  EXPECT_EQ(carLaps.received, 3);
+  EXPECT_EQ(carLaps.missed, 1);
+  EXPECT_EQ(carLaps.sumMs, 17123u + 16900u + 17000u);
+  // lap numbers go back without "L0 START": a new run
+  carLapText(EXTERNAL_MODULE, "L1 18.000");
+  EXPECT_EQ(carLaps.total, 1);
+  EXPECT_EQ(carLaps.received, 1);
+  EXPECT_EQ(carLaps.missed, 0);
+  EXPECT_EQ(carLaps.bestMs, 18000u);
+}
+
+TEST_F(CarTest, EasyLapIgnoresBadText)
+{
+  carLapText(EXTERNAL_MODULE, "EZ WAIT");
+  carLapText(EXTERNAL_MODULE, "ACRO");
+  carLapText(EXTERNAL_MODULE, "L5");
+  carLapText(EXTERNAL_MODULE, "L5 abc");
+  carLapText(EXTERNAL_MODULE, "Lx 17.0");
+  carLapText(EXTERNAL_MODULE, "L6 0.000");
+  EXPECT_EQ(carLaps.received, 0);
+}
+
+TEST_F(CarTest, EasyLapOnlyFromTheTracksideModule)
+{
+  g_model.moduleData[INTERNAL_MODULE].type = MODULE_TYPE_CROSSFIRE;
+  g_model.moduleData[EXTERNAL_MODULE].type = MODULE_TYPE_CROSSFIRE;
+  carLapText(EXTERNAL_MODULE, "EZ WAIT");
+  carLapText(INTERNAL_MODULE, "L1 17.000");  // the car's own link: not a lap
+  EXPECT_EQ(carLaps.received, 0);
+  carLapText(EXTERNAL_MODULE, "L1 17.000");
+  EXPECT_EQ(carLaps.received, 1);
+  g_model.moduleData[INTERNAL_MODULE].type = MODULE_TYPE_NONE;
+  g_model.moduleData[EXTERNAL_MODULE].type = MODULE_TYPE_NONE;
+}
+
+// ---- the trackside (external) module's sensors don't replace the car's
+
+static int sensorIndex(const char * label)
+{
+  for (int i = 0; i < MAX_TELEMETRY_SENSORS; i++)
+    if (!strncmp(g_model.telemetrySensors[i].label, label, TELEM_LABEL_LEN)) return i;
+  return -1;
+}
+
+TEST_F(CarTest, TracksideModuleSensorsIgnored)
+{
+  allowNewSensors = true;
+  MODEL_RESET();
+  for (auto & item : telemetryItems) item.clear();
+  g_model.moduleData[INTERNAL_MODULE].type = MODULE_TYPE_CROSSFIRE;
+  g_model.moduleData[EXTERNAL_MODULE].type = MODULE_TYPE_CROSSFIRE;
+
+  // CRSF battery frame: 12.6 V, 1.0 A, 500 mAh, 80 %
+  uint8_t frame[] = {0xEA, 10, BATTERY_ID, 0x00, 126, 0x00, 10, 0x00, 0x01, 0xF4, 80, 0x00};
+  frame[11] = crc8(&frame[2], frame[1] - 1);
+
+  processCrossfireTelemetryFrame(EXTERNAL_MODULE, frame, sizeof(frame));
+  EXPECT_LT(sensorIndex("RxBt"), 0);           // trackside: ignored
+  processCrossfireTelemetryFrame(INTERNAL_MODULE, frame, sizeof(frame));
+  EXPECT_GE(sensorIndex("RxBt"), 0);           // the car: used
+
+  allowNewSensors = false;
+  MODEL_RESET();
+  for (auto & item : telemetryItems) item.clear();
 }
 
 TEST_F(CarTest, LapFormat)

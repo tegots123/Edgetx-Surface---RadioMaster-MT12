@@ -42,6 +42,7 @@ enum CarRowType : uint8_t {
   ROW_INFO,     // text only, not selectable
   ROW_ACTION,   // ENTER twice runs the screen's action
   ROW_LIVE,     // live text from a function, not selectable
+  ROW_SENSOR,   // a voltage telemetry sensor (0 = zero text)
 };
 
 struct CarRow {
@@ -524,17 +525,34 @@ static const char * liveBattery()
   static char buf[20];
   int32_t cv = carBatteryCentivolts();
   int32_t cell = carCellCentivolts();
+  if (carBatterySensor() < 0) return "no sensor";
   if (cv < 0) return "no telemetry";
-  if (cell < 0) snprintf(buf, sizeof(buf), "%d.%02dV", (int)(cv / 100), (int)(cv % 100));
-  else snprintf(buf, sizeof(buf), "%dS %d.%02dV/c", carCellCount(), (int)(cell / 100), (int)(cell % 100));
+  if (cell < 0)   // no cell count fits: not a pack reading (receiver supply?)
+    snprintf(buf, sizeof(buf), "%d.%02dV cells?", (int)(cv / 100), (int)(cv % 100));
+  else
+    snprintf(buf, sizeof(buf), "%dS %d.%02dV/c", carCellCount(), (int)(cell / 100), (int)(cell % 100));
+  return buf;
+}
+
+static const char * liveReceiver()
+{
+  static char buf[16];
+  int32_t cv = carReceiverCentivolts();
+  if (carSettings.rxSensor <= 0) return "---";
+  if (cv < 0) return "no telemetry";
+  snprintf(buf, sizeof(buf), "%d.%02dV", (int)(cv / 100), (int)(cv % 100));
   return buf;
 }
 
 static const CarRow rowsSafety[] = {
   {ROW_LIVE,   "Throttle warn", nullptr, 0, 0, 0, nullptr, nullptr, nullptr, liveThrWarn},
-  {ROW_NUM,    "Cell alarm", C(cellAlarm), 0, 420, 2, "V", "OFF"},
-  {ROW_CHOICE, "Cells", C(cells), 0, 8, 0, nullptr, nullptr, cellNames},
+  {ROW_SENSOR, "Batt sensor", C(battSensor), 0, MAX_TELEMETRY_SENSORS, 0, nullptr, "RxBt"},
   {ROW_LIVE,   "Battery", nullptr, 0, 0, 0, nullptr, nullptr, nullptr, liveBattery},
+  {ROW_CHOICE, "Cells", C(cells), 0, 8, 0, nullptr, nullptr, cellNames},
+  {ROW_NUM,    "Cell alarm", C(cellAlarm), 0, 420, 2, "V", "OFF"},
+  {ROW_SENSOR, "RX sensor", C(rxSensor), 0, MAX_TELEMETRY_SENSORS, 0, nullptr, "---"},
+  {ROW_LIVE,   "Receiver", nullptr, 0, 0, 0, nullptr, nullptr, nullptr, liveReceiver},
+  {ROW_NUM,    "RX alarm", C(rxAlarm), 0, 120, 1, "V", "OFF"},
   {ROW_LIVE,   "Failsafe", nullptr, 0, 0, 0, nullptr, nullptr, nullptr, liveFailsafe},
 };
 
@@ -601,10 +619,14 @@ SCREEN(scrLaps, "LAPS & RACE", rowsLaps, false, nullptr, nullptr, nullptr, nullp
        "Set target sets it from your best lap. Big timer: Timer 1, current lap or whole run. "
        "The racing switch locks menus and pages while racing.");
 SCREEN(scrSafety, "SAFETY", rowsSafety, false, nullptr, nullptr, nullptr, nullptr,
-       "The throttle warning is always on. Cell alarm: beeps and shows a warning when the car "
-       "battery drops under this voltage per cell. Cells Auto counts LiPo/LiFe cells when the "
-       "battery is connected; set the count for other packs. Failsafe is set on the receiver "
-       "(ELRS Lua > Failsafe).");
+       "The throttle warning is always on. Batt sensor: the telemetry sensor that reads the car "
+       "battery (RxBt unless you pick another). Some receivers report their own supply on RxBt "
+       "instead of the pack: a steady 6 V or 7.4 V is the receiver, not the battery. Pick the "
+       "sensor that reads the pack, or wire the receiver's battery input. Cells Auto counts Li "
+       "cells when the battery is connected; 'cells?' means the reading fits no pack, so set the "
+       "count (and use it for NiMH). Cell alarm: warns under this voltage per cell. RX sensor "
+       "and RX alarm: warns when the receiver supply drops (BEC). Failsafe is set on the "
+       "receiver (ELRS Lua > Failsafe).");
 SCREEN(scrChannels, "CHANNELS", rowsChannels, false, nullptr, nullptr, nullptr, nullptr,
        "Steering and throttle functions work on these output channels.");
 SCREEN(scrTemplate, "TEMPLATE", rowsTemplate, false, nullptr, nullptr, nullptr, carApplyTemplate,
@@ -864,13 +886,25 @@ static int8_t knobWithFunction(int fn, int8_t self)
 {
   const int16_t k[4] = {carSettings.kn1Fn, carSettings.kn2Fn, carSettings.kn3Fn, carSettings.kn4Fn};
   for (int8_t i = 0; i < 4; i++)
-    if (i != self && k[i] == fn) return i;
+    if (i != self && k[i] == fn && carKnobUsable(i)) return i;
   return -1;
 }
 
 static bool isKnobFunctionFree(int fn)
 {
-  return fn == CAR_KNOB_NONE || knobWithFunction(fn, knobIndexOf(pickingField)) < 0;
+  int8_t self = knobIndexOf(pickingField);
+  if (fn == CAR_KNOB_NONE) return true;
+  if (self < 0 || !carKnobUsable(self)) return false;   // not a pot on this radio
+  return knobWithFunction(fn, self) < 0;
+}
+
+// a voltage sensor of this model (index + 1), or 0
+static bool isVoltSensorChoice(int v)
+{
+  if (v == 0) return true;
+  if (v < 0 || v > MAX_TELEMETRY_SENSORS) return false;
+  const TelemetrySensor & s = g_model.telemetrySensors[v - 1];
+  return s.isAvailable() && s.unit == UNIT_VOLTS;
 }
 
 // value text of a row (right aligned at xr), and its editing
@@ -923,7 +957,8 @@ static void drawRowValue(const CarRow & r, coord_t xr, coord_t y, LcdFlags font,
         // a knob on the same function as an earlier knob is ignored
         int8_t self = knobIndexOf(r.field);
         int8_t first = v ? knobWithFunction(v, self) : -1;
-        if (first >= 0 && first < self) snprintf(buf, sizeof(buf), "same as S%d", first + 1);
+        if (self >= 0 && !carKnobUsable(self)) snprintf(buf, sizeof(buf), v ? "not a pot" : "no pot");
+        else if (first >= 0 && first < self) snprintf(buf, sizeof(buf), "same as S%d", first + 1);
         if (attr & INVERS) {
           pickingField = r.field;
           CHECK_INCDEC_MODELVAR_CHECK(event, v, r.min, r.max, isKnobFunctionFree);
@@ -984,6 +1019,20 @@ static void drawRowValue(const CarRow & r, coord_t xr, coord_t y, LcdFlags font,
 
     case ROW_LIVE:
       snprintf(buf, sizeof(buf), "%s", r.live ? r.live() : "");
+      break;
+
+    case ROW_SENSOR:
+      if (v <= 0) {
+        snprintf(buf, sizeof(buf), "%s", r.zero ? r.zero : "---");
+      } else if (v <= MAX_TELEMETRY_SENSORS && g_model.telemetrySensors[v - 1].isAvailable()) {
+        char label[TELEM_LABEL_LEN + 1];
+        memcpy(label, g_model.telemetrySensors[v - 1].label, TELEM_LABEL_LEN);
+        label[TELEM_LABEL_LEN] = '\0';
+        snprintf(buf, sizeof(buf), "%s", label);
+      } else {
+        snprintf(buf, sizeof(buf), "deleted");
+      }
+      if (attr & INVERS) CHECK_INCDEC_MODELVAR_CHECK(event, v, r.min, r.max, isVoltSensorChoice);
       break;
 
     case ROW_ACTION:
@@ -1237,7 +1286,9 @@ static void sumLaps(char * b, size_t n)
 static void sumSafety(char * b, size_t n)
 {
   int a = carSettings.cellAlarm;
-  if (a) snprintf(b, n, "%d.%02dV/cell", a / 100, a % 100);
+  if (a && carCellCount() == 0 && carBatteryCentivolts() >= 0) snprintf(b, n, "cells?");
+  else if (a) snprintf(b, n, "%d.%02dV/cell", a / 100, a % 100);
+  else if (carSettings.rxAlarm) snprintf(b, n, "RX %d.%dV", carSettings.rxAlarm / 10, carSettings.rxAlarm % 10);
   else snprintf(b, n, "no alarm");
 }
 

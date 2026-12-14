@@ -101,7 +101,7 @@ its help.
 | Gain channel, gain 1, gain 2, switch for gain 2. Preview: the active gain. | Brake side of the trigger on a second channel (separate brake servo), rate. | T1..T5: normal trim, or adjust a car setting while driving (see below). |
 | **Knobs** | **Laps & race** | **Safety** |
 | ![Knobs](docs/car/knobs.png) | ![Laps and race](docs/car/laps-race.png) | ![Safety](docs/car/safety.png) |
-| S1..S4: a car setting and its value at the knob's min and max. Preview: knob position and value. | Lap target, big timer, lap voice, lap beeps, racing mode switch. | Throttle warning (always on), cell alarm, cell count, live battery, where failsafe is set. |
+| S1..S4: a car setting and its value at the knob's min and max. Preview: knob position and value. | Lap target, big timer, lap voice, lap beeps, racing mode switch. | Throttle warning (always on), battery sensor, live battery, cell count, cell alarm, receiver supply sensor and alarm, where failsafe is set. |
 | **Channels** | **Template** | **Help (long ENTER)** |
 | ![Channels](docs/car/setup-channels.png) | ![Template](docs/car/template.png) | ![Help](docs/car/help.png) |
 | The steering and throttle output channels the car functions work on. | Names the channels and sets the presets for the car type (ENTER twice). 4WS, ESC, gyro, brake mix, neutral brake and lap voice are reset first, so nothing from an earlier template stays on. | Every line and screen explains itself. |
@@ -123,6 +123,13 @@ file. With default values the car layer changes nothing in the outputs.
 
 They run in the mixer, right before the output limits, on the steering and throttle channels
 you pick (CH1 and CH2 by default).
+
+**Trims stay trims.** Neutral, forward and brake are read from the trigger and wheel themselves,
+not from the channel value, so a throttle or steering trim is never taken for a pulled trigger
+(no creeping at the punch level, neutral brake and launch work with any trim). The channel's
+value at rest (the trims) is kept as an offset: the functions shape the movement away from it.
+If a channel doesn't move with its control (reversed inside a mix), the functions leave it alone.
+Servo speed and traction ramp keep their timing at any packet rate, 1000 Hz included.
 
 **One function per channel.** Steering, throttle, 4WS, dual ESC, gyro and brake mix each need
 their own output channel. In CAR SETUP only free channels can be picked. If a model file has
@@ -147,7 +154,7 @@ A trim switch on a setting that a knob controls says **KNOB S1** instead of chan
 | **Gyro gain** | Gain channel sends gain 1, or gain 2 while a switch is on. |
 | **Brake mix** | The brake side of the trigger also goes to a second channel (separate brake servo), with a rate (negative reverses it). |
 | **Track keys** | Each trim switch (T1..T5) can adjust a car setting while driving instead of trimming: steering D/R or expo, forward rate, brake rate, punch, neutral brake, ABS on/off, traction on/off, gyro gain, 4WS mode, ESC mode, lap target. |
-| **Knobs** | Each pot (S1..S4) can set forward rate, brake rate, punch, neutral brake, gyro gain, 4WS rate, ESC rate, ABS release or traction cut, between a min and a max. |
+| **Knobs** | Each pot can set forward rate, brake rate, punch, neutral brake, gyro gain, 4WS rate, ESC rate, ABS release or traction cut, between a min and a max. Only inputs that are pots or sliders can be knobs (on the MT12: S1 and S2; S3/S4 only if something is fitted and set up as a pot). |
 
 ---
 
@@ -159,23 +166,34 @@ Lap timing from the EasyLap trackside system is built into the firmware (no Lua 
   flight-mode sensor.
 - Laps show on the Drive and Laps pages (up to 80 per run), with best, average and the difference
   to a lap target.
+- Lap messages lost on the way are noticed from the lap numbers: the Laps page shows
+  **N MISSED**, the average uses the laps received, and the run timer counts from the start of
+  the run. If the lap numbers start again without a start message, a new run begins.
 - Laps are spoken, or with a lap target the difference to the target is spoken. Beeps are
   optional, and you can mute from the Laps page.
 - Every lap is logged to `/LOGS/ezlap.csv` as date and time, model, lap, time in ms and car
   battery volts.
 - With ELRS on both modules, telemetry from the external (trackside) module is ignored, so car
-  voltage and link quality come from the car.
+  voltage and link quality come from the car, and lap text is only taken from the trackside
+  module.
 
 ---
 
 ## Car battery
 
-- **Cell alarm** in volts per cell (CAR SETUP > Safety). It beeps, vibrates and shows
-  "CAR BATT LOW" when the battery stays under that voltage for 2 seconds, and repeats every
-  15 seconds.
-- **Cell count**: *Auto* counts LiPo/LiFe cells when the battery is connected, or you can set
-  1S..8S (for NiMH and other packs).
-- The Bash page shows the cell count and volts per cell, and they blink under the alarm.
+- **Battery sensor** (CAR SETUP > Safety): the telemetry sensor that reads the car battery,
+  RxBt unless you pick another. Depending on the receiver and its wiring, RxBt can be the main
+  pack or the receiver's own supply (a steady 6 V or 7.4 V); then pick the sensor that reads the
+  pack, or wire the receiver's battery input.
+- **Cell count**: *Auto* counts Li cells (LiPo, LiHV, LiFe) when the battery is connected, only if
+  the reading fits a pack (3.30–4.35 V per cell). Otherwise Safety shows **cells?** and there is no
+  cell alarm until you set 1S..8S (also for NiMH).
+- **Cell alarm** in volts per cell. It beeps, vibrates and shows "CAR BATT LOW" when the battery
+  stays under that voltage for 2 seconds, and repeats every 15 seconds.
+- **Receiver supply alarm**: a second sensor for the receiver's own power (BEC), with its own
+  low-voltage alarm ("RX BATT LOW").
+- The Drive pages use the chosen battery sensor. The Bash page shows the cell count and volts per
+  cell, and they blink under the alarm.
 
 ---
 

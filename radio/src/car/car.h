@@ -112,7 +112,10 @@
   X(lapBeep,    "lpb", 0, 1, 1)                 \
   X(raceSw,     "rcs", -512, 512, 0)            \
   X(cellAlarm,  "vca", 0, 420, 0)               \
-  X(cells,      "vcn", 0, 8, 0)
+  X(cells,      "vcn", 0, 8, 0)                 \
+  X(battSensor, "vbs", 0, MAX_TELEMETRY_SENSORS, 0) \
+  X(rxSensor,   "vrs", 0, MAX_TELEMETRY_SENSORS, 0) \
+  X(rxAlarm,    "vra", 0, 120, 0)
 
 struct CarSettings {
 #define CAR_FIELD(f, k, mn, mx, d) int16_t f;
@@ -130,6 +133,18 @@ void carPopupHide();
 int32_t carBatteryCentivolts();
 uint8_t carCellCount();
 int32_t carCellCentivolts();
+// telemetry sensor used for the car battery (chosen, or the one named RxBt),
+// -1 = none
+int carBatterySensor();
+// receiver supply in 0.01 V from the chosen sensor, -1 = none / no value
+int32_t carReceiverCentivolts();
+// cell count that fits a pack voltage read when the battery is connected
+// (Li cells: 3.30..4.35 V each), 0 = no count fits (not a pack reading,
+// e.g. a 6.0 V receiver supply)
+uint8_t carCellsFromVoltage(int32_t centivolts);
+// a knob (S1..S4) that is a pot or slider on this radio (not a switch or
+// multi-position input)
+bool carKnobUsable(uint8_t i);
 
 // ---- channel ownership
 // Each output channel can be driven by one car function. Steering and
@@ -208,8 +223,12 @@ void carSettingsChanged();    // after an edit: saved by carPeriodic()
 
 // mixer: q[] = channel values before limits, RESX*256 scale
 void carApplyFunctions(int32_t * q, uint8_t count);
-// same with an explicit clock (unit tests)
-void carApplyFunctionsAt(int32_t * q, uint8_t count, uint32_t nowMs);
+// same with an explicit clock and controls (unit tests). wheel and trigger
+// are the physical steering wheel and throttle trigger (-1024..1024, no
+// trims): they decide where neutral is. The channel values in q may include
+// trims; those are kept as an offset, so a trim never looks like a pulled
+// trigger.
+void carApplyFunctionsAt(int32_t * q, uint8_t count, uint32_t nowMs, int32_t wheel, int32_t trigger);
 void carResetState();
 
 // the pure shaping functions (used by the mixer layer and the preview graphs)
@@ -247,11 +266,14 @@ struct CarLap {
 struct CarLapState {
   CarLap laps[CAR_MAX_LAPS];   // oldest first
   uint8_t count;               // laps stored (max CAR_MAX_LAPS)
-  uint16_t total;              // laps counted in this run
+  uint16_t total;              // laps done in this run (the trackside's lap number)
+  uint16_t received;           // laps received (total minus missed ones)
+  uint16_t missed;             // lap messages lost on the way (gaps in lap numbers)
   uint32_t bestMs;
   uint16_t bestLap;
-  uint32_t sumMs;
+  uint32_t sumMs;              // sum of the received laps
   uint32_t lastCrossMs;        // time_get_ms() of the last crossing (0 = none)
+  uint32_t runStartMs;         // time_get_ms() of "L0 START" (0 = not seen)
   bool waiting;                // trackside says EZ WAIT
   bool seen;                   // any EasyLap text received
 };
@@ -260,6 +282,8 @@ extern CarLapState carLaps;
 // called from the CRSF telemetry parser with the flight mode text
 void carLapText(uint8_t module, const char * text);
 void carLapsClear();
+// laps, pending lap events and the "first text" state (model load, tests)
+void carLapsReset();
 bool carLapsMuted();
 void carLapsToggleMute();
 

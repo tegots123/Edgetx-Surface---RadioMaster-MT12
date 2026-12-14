@@ -125,7 +125,12 @@ How it works:
   the first in the order steering, throttle, 4WS, ESC, gyro, brake mix keeps it and the other shows
   `CHx busy` and is off.
 - Two knobs can't share a function (if a file has it, the first knob wins). A trim switch on a
-  setting a knob controls shows `KNOB S1` and changes nothing.
+  setting a knob controls shows `KNOB S1` and changes nothing. Only pots and sliders can be knobs.
+- Neutral, forward and brake come from the trigger and wheel themselves; trims are kept as an
+  offset, so a trim is never a pulled trigger. Servo speed and traction ramp keep exact timing at
+  1000 Hz.
+- Safety: battery sensor (RxBt unless chosen), cell count only from a believable pack reading
+  (`cells?` otherwise), receiver supply sensor and alarm.
 - Template resets 4WS, ESC, gyro, brake mix, neutral brake and lap voice first, then applies the
   car type's presets; channel names from other templates are cleared, your own names are kept.
 

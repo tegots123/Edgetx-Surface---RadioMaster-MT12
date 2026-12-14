@@ -82,17 +82,6 @@ static uint8_t trimIndexFor(uint8_t control)
   return control;
 }
 
-// Telemetry sensor slot whose label is 'label', or -1.
-static int findSensor(const char * label)
-{
-  for (int i = 0; i < MAX_TELEMETRY_SENSORS; i++) {
-    const TelemetrySensor & s = g_model.telemetrySensors[i];
-    if (s.isAvailable() && strncmp(s.label, label, TELEM_LABEL_LEN) == 0)
-      return i;
-  }
-  return -1;
-}
-
 static bool modelUsesDriveModes()
 {
   for (uint8_t i = 1; i < MAX_FLIGHT_MODES; i++) {
@@ -130,9 +119,9 @@ static void drawCarLinkBars(coord_t x, coord_t y)
   }
 }
 
-static void drawCarVoltage(coord_t xr, coord_t y)  // car battery, from RxBt
+static void drawCarVoltage(coord_t xr, coord_t y)  // car battery (Car Setup > Safety)
 {
-  int idx = findSensor(STR_SENSOR_BATT);
+  int idx = carBatterySensor();
   if (idx >= 0 && telemetryItems[idx].isAvailable()) {
     const TelemetrySensor & s = g_model.telemetrySensors[idx];
     LcdFlags flags = RIGHT;
@@ -205,7 +194,10 @@ static void drawBigTimer(coord_t x, coord_t y)
       if (carLaps.lastCrossMs) {
         uint32_t now = time_get_ms();
         uint32_t ms = now - carLaps.lastCrossMs;
-        if (carSettings.bigTimer == 2) ms += carLaps.sumMs;
+        if (carSettings.bigTimer == 2) {
+          // run: from "L0 START"; without it, the laps received so far
+          ms = carLaps.runStartMs ? now - carLaps.runStartMs : ms + carLaps.sumMs;
+        }
         char buf[12];
         // mm:ss up to 10 min, then mmm:ss
         snprintf(buf, sizeof(buf), "%u:%02u", (unsigned)(ms / 60000), (unsigned)(ms / 1000 % 60));
@@ -329,7 +321,7 @@ static void drawCarRacePage()
 // Car battery in big digits (RxBt), "---" when no receiver telemetry.
 static void drawCarVoltageBig(coord_t x, coord_t y)
 {
-  int idx = findSensor(STR_SENSOR_BATT);
+  int idx = carBatterySensor();
   if (idx >= 0 && telemetryItems[idx].isAvailable()) {
     const TelemetrySensor & s = g_model.telemetrySensors[idx];
     LcdFlags flags = DBLSIZE;
@@ -618,15 +610,19 @@ static void drawCarLapsPage()
     lcdDrawText(79, 18, "--.---", SMLSIZE);
   }
   lcdDrawText(79, 27, "AVG", SMLSIZE);
-  if (L.total) {
+  if (L.received) {
     snprintf(buf, sizeof(buf), "of %u", (unsigned)L.total);
     lcdDrawText(LCD_W - 2, 27, buf, RIGHT | SMLSIZE);
-    carFormatLap(buf, L.sumMs / L.total);
+    carFormatLap(buf, L.sumMs / L.received);
     lcdDrawText(79, 34, buf, SMLSIZE);
   } else {
     lcdDrawText(79, 34, "--.---", SMLSIZE);
   }
-  if (carSettings.lapTarget > 0) {
+  if (L.missed) {
+    // lap messages lost on the way: the run has gaps
+    snprintf(buf, sizeof(buf), "%u MISSED", (unsigned)L.missed);
+    lcdDrawText(79, 43, buf, SMLSIZE | INVERS);
+  } else if (carSettings.lapTarget > 0) {
     snprintf(buf, sizeof(buf), "T %d.%02d", carSettings.lapTarget / 100, carSettings.lapTarget % 100);
     lcdDrawText(79, 43, buf, SMLSIZE);
   }
@@ -645,7 +641,8 @@ void menuCarAllLaps(event_t event)
 
   char buf[24];
   lcdDrawSolidFilledRect(0, 0, LCD_W, FH - 1);
-  snprintf(buf, sizeof(buf), "LAPS %u", (unsigned)L.total);
+  if (L.missed) snprintf(buf, sizeof(buf), "LAPS %u (%u lost)", (unsigned)L.total, (unsigned)L.missed);
+  else snprintf(buf, sizeof(buf), "LAPS %u", (unsigned)L.total);
   lcdDrawText(1, 0, buf, INVERS);
   if (L.bestMs) {
     carFormatLap(buf, L.bestMs);

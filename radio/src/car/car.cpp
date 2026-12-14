@@ -13,6 +13,7 @@
 
 #include "edgetx.h"
 #include "os/time.h"
+#include "hal/adc_driver.h"
 #include "ff.h"
 #include "car/car.h"
 #include "telemetry/sensor_names.h"
@@ -62,7 +63,7 @@ static int16_t clampSetting(int v, int mn, int mx)
 void carSettingsLoad()
 {
   carSettingsDefaults();
-  carLapsClear();
+  carLapsReset();
   carResetState();
 
   UserData * ud = g_model.getUserData("car");
@@ -204,8 +205,15 @@ static void showPopup(const char * label, const char * value);
 static void showPopupNum(const char * label, int v, const char * unit);
 
 static uint32_t mixLastMs = 0;
-static int32_t stPos = 0;          // steering output after speed, -1024..1024
-static int32_t thRamp = 0;         // forward throttle after ramp (traction ramp)
+// Positions that move at a set speed are kept in 1/256 units, so the
+// fraction of a step carries over to the next mixer cycle: at 1000 Hz a
+// cycle is 1 ms and whole-unit steps would round slow speeds badly.
+static int32_t stPosQ = 0;         // steering after the servo speed, from neutral, 1/256
+static int32_t thRampQ = 0;        // forward throttle after the traction ramp, 1/256
+// Channel value while the wheel / trigger is at rest: the trims (and any
+// offset from the mixer). The car functions shape the movement away from it.
+static int32_t stNeutral = 0;
+static int32_t thNeutral = 0;
 static uint32_t absStartMs = 0;    // brake passed the ABS point
 static uint32_t tcStartMs = 0;     // throttle passed the traction point
 static CarLaunchState launchState = CAR_LAUNCH_OFF;
@@ -223,8 +231,10 @@ const char * const carBigTimerNames[3] = {"Timer 1", "Lap", "Run"};
 void carResetState()
 {
   mixLastMs = 0;
-  stPos = 0;
-  thRamp = 0;
+  stPosQ = 0;
+  thRampQ = 0;
+  stNeutral = 0;
+  thNeutral = 0;
   absStartMs = tcStartMs = 0;
   launchState = CAR_LAUNCH_OFF;
   launchStartMs = 0;
@@ -234,6 +244,12 @@ void carResetState()
 
 CarLaunchState carLaunchState() { return launchState; }
 const CarSettings & carEffectiveSettings() { return effective; }
+
+bool carKnobUsable(uint8_t i)
+{
+  // a pot or slider: not missing, not set up as a switch or multi-position
+  return i < adcGetMaxInputs(ADC_INPUT_FLEX) && IS_POT_AVAILABLE(i) && !IS_POT_MULTIPOS(i);
+}
 
 int carKnobPercent(uint8_t i)
 {
@@ -267,8 +283,9 @@ static void applyKnobs(CarSettings & e)
   const int16_t lo[4] = {e.kn1Min, e.kn2Min, e.kn3Min, e.kn4Min};
   const int16_t hi[4] = {e.kn1Max, e.kn2Max, e.kn3Max, e.kn4Max};
   for (uint8_t i = 0; i < 4; i++) {
+    if (!carKnobUsable(i)) continue;   // not a pot on this radio
     bool taken = false;
-    for (uint8_t j = 0; j < i; j++) taken = taken || fn[j] == fn[i];
+    for (uint8_t j = 0; j < i; j++) taken = taken || (fn[j] == fn[i] && carKnobUsable(j));
     if (taken) continue;   // an earlier knob already sets this function
     int mn, mx;
     int16_t * target = knobTarget(e, fn[i], mn, mx);
@@ -346,41 +363,54 @@ static int32_t pulse(uint32_t now, uint32_t startMs, int16_t rateHz, int16_t dut
   return phase < period * duty / 100 ? 1 : 0;
 }
 
-static int32_t carSteering(const CarSettings & c, int32_t target, uint32_t dt)
+// distance (1/256 units) covered in dt ms when 'span' units take t10 x 10 ms
+static int32_t speedStepQ(int32_t span, uint32_t dt, int16_t t10)
 {
-  if (c.stTurnSpd == 0 && c.stRetSpd == 0) {
-    stPos = target;
-  } else {
-    bool away = (abs(target) > abs(stPos)) && ((target >= 0) == (stPos >= 0));
-    int16_t spd = away ? c.stTurnSpd : c.stRetSpd;
-    if (spd == 0) {
-      stPos = target;
-    } else {
-      // spd = time in 10 ms for a full sweep (2048 units)
-      int32_t step = (int32_t)(2048 * dt / (spd * 10));
-      if (step < 1) step = 1;
-      if (target > stPos) stPos = min<int32_t>(target, stPos + step);
-      else stPos = max<int32_t>(target, stPos - step);
-    }
-  }
-  return carShapeSteeringStatic(c, stPos);
+  return (int32_t)(((int64_t)span * 256 * dt) / ((int32_t)t10 * 10));
 }
 
-static void updateLaunch(const CarSettings & c, int32_t x, uint32_t now)
+// wheel: the steering wheel (no trims); x: the steering channel value.
+// Returns the channel value; base = the part away from neutral (no trims).
+static int32_t carSteering(const CarSettings & c, int32_t wheel, int32_t x, uint32_t dt, int32_t & base)
+{
+  if (abs(wheel) <= NEUTRAL_BAND) stNeutral = x;   // wheel at rest: trims
+  const int32_t target = x - stNeutral;
+  const int32_t targetQ = target * 256;
+
+  if (c.stTurnSpd == 0 && c.stRetSpd == 0) {
+    stPosQ = targetQ;
+  } else {
+    const int32_t pos = stPosQ / 256;
+    bool away = (abs(target) > abs(pos)) && ((target >= 0) == (pos >= 0));
+    int16_t spd = away ? c.stTurnSpd : c.stRetSpd;
+    if (spd == 0) {
+      stPosQ = targetQ;
+    } else {
+      // spd = time in 10 ms for a full sweep (2048 units)
+      int32_t step = speedStepQ(2048, dt, spd);
+      if (targetQ > stPosQ) stPosQ = min<int32_t>(targetQ, stPosQ + step);
+      else stPosQ = max<int32_t>(targetQ, stPosQ - step);
+    }
+  }
+  base = carShapeSteeringStatic(c, stPosQ / 256);
+  return stNeutral + base;
+}
+
+static void updateLaunch(const CarSettings & c, int32_t trig, uint32_t now)
 {
   bool armed = c.thLaunch > 0 && swOn(c.thLaunchSw);
   if (!armed) {
     launchState = CAR_LAUNCH_OFF;
     return;
   }
-  bool neutral = abs(x) <= NEUTRAL_BAND;
+  bool neutral = abs(trig) <= NEUTRAL_BAND;
   switch (launchState) {
     case CAR_LAUNCH_OFF:
       // arming with the trigger pulled waits for neutral first
       if (neutral) launchState = CAR_LAUNCH_READY;
       break;
     case CAR_LAUNCH_READY:
-      if (x > NEUTRAL_BAND) {
+      if (trig > NEUTRAL_BAND) {
         launchState = CAR_LAUNCH_ACTIVE;
         launchStartMs = now;
       }
@@ -391,39 +421,42 @@ static void updateLaunch(const CarSettings & c, int32_t x, uint32_t now)
   }
 }
 
-static int32_t carThrottle(const CarSettings & c, int32_t x, uint32_t now, uint32_t dt)
+// trig: the throttle trigger (no trims); x: the throttle channel value.
+// Forward / brake / neutral come from the trigger, so a trim (which moves the
+// channel at rest) is never taken for a pulled trigger. Returns the channel
+// value; base = the part away from neutral (no trims), for dual ESC and
+// brake mix.
+static int32_t carThrottle(const CarSettings & c, int32_t trig, int32_t x, uint32_t now,
+                           uint32_t dt, int32_t & base)
 {
-  // engine cut overrides everything
+  if (abs(trig) <= NEUTRAL_BAND) thNeutral = x;    // trigger at rest: trims
+  const int32_t b = x - thNeutral;
+
+  // engine cut overrides everything (a fixed position)
   if (swOn(c.thCutSw)) {
-    thRamp = 0;
+    thRampQ = 0;
     absStartMs = tcStartMs = 0;
     launchState = CAR_LAUNCH_OFF;
-    return pct(RESX, c.thCutPos);
+    int32_t out = pct(RESX, c.thCutPos);
+    base = out - thNeutral;
+    return out;
   }
 
   bool idle = c.thIdleUp > 0 && swOn(c.thIdleSw);
-  updateLaunch(c, x, now);
+  updateLaunch(c, trig, now);
 
-  if (x > NEUTRAL_BAND) {
+  if (trig > NEUTRAL_BAND) {
     absStartMs = 0;
-    int32_t y = fwdShape(c, x);
-
-    if (c.tcOn && swAllows(c.tcSw)) {
-      if (c.tcMode == 1) {
-        // ramp: limit how fast forward throttle can rise
-        int32_t step = (int32_t)(RESX * dt / (c.tcRise * 10));
-        if (step < 1) step = 1;
-        if (y > thRamp + step) y = thRamp + step;
-      } else if (y > pct(RESX, c.tcPoint)) {
-        if (!tcStartMs) tcStartMs = now;
-        if (!pulse(now, tcStartMs, c.tcRate, c.tcDuty))
-          y = pct(y, 100 - c.tcCut);
-      } else {
-        tcStartMs = 0;
-      }
+    if (b <= 0) {
+      // the channel doesn't move with the trigger (reversed in a mix, or
+      // another source): leave it as the mixer made it
+      thRampQ = 0;
+      base = b;
+      return x;
     }
-    thRamp = y;
+    int32_t y = fwdShape(c, b);
 
+    bool launchHold = false;
     if (launchState == CAR_LAUNCH_ACTIVE) {
       // launch: hold at the launch throttle, then ramp up to the trigger
       uint32_t t = now - launchStartMs;
@@ -431,19 +464,53 @@ static int32_t carThrottle(const CarSettings & c, int32_t x, uint32_t now, uint3
       int32_t l = pct(RESX, c.thLaunch);
       if (t < hold) {
         y = min<int32_t>(y, l);
+        launchHold = true;
       } else if (t < hold + ramp) {
         y = min<int32_t>(y, l + (RESX - l) * (int32_t)(t - hold) / (int32_t)ramp);
       }
     }
-    return fwdFinal(c, y, idle);
+
+    if (c.tcOn && swAllows(c.tcSw)) {
+      if (c.tcMode == 1) {
+        // ramp: forward throttle rises no faster than RESX per rise time.
+        // The launch hold sets its own level; after it, the ramp goes on
+        // from where the launch left the throttle.
+        int32_t limQ = thRampQ + speedStepQ(RESX, dt, c.tcRise);
+        if (!launchHold && y * 256 > limQ) {
+          y = limQ / 256;
+          thRampQ = limQ;
+        } else {
+          thRampQ = y * 256;
+        }
+      } else {
+        if (y > pct(RESX, c.tcPoint)) {
+          if (!tcStartMs) tcStartMs = now;
+          if (!pulse(now, tcStartMs, c.tcRate, c.tcDuty))
+            y = pct(y, 100 - c.tcCut);
+        } else {
+          tcStartMs = 0;
+        }
+        thRampQ = y * 256;
+      }
+    } else {
+      thRampQ = y * 256;
+    }
+
+    base = fwdFinal(c, y, idle);
+    return thNeutral + base;
   }
 
-  thRamp = 0;
+  thRampQ = 0;
   tcStartMs = 0;
 
-  if (x < -NEUTRAL_BAND) {
+  if (trig < -NEUTRAL_BAND) {
+    if (b >= 0) {
+      absStartMs = 0;
+      base = b;
+      return x;   // the channel doesn't move with the trigger: as the mixer made it
+    }
     // brake / reverse
-    int32_t y = brkShape(c, x);
+    int32_t y = brkShape(c, b);
     if (c.absOn && swAllows(c.absSw) && -y > pct(RESX, c.absPoint)) {
       if (!absStartMs) absStartMs = now;
       uint32_t delay = (uint32_t)c.absDelay * 10;
@@ -453,14 +520,17 @@ static int32_t carThrottle(const CarSettings & c, int32_t x, uint32_t now, uint3
     } else {
       absStartMs = 0;
     }
-    return pct(y, c.thBrkRate);
+    base = pct(y, c.thBrkRate);
+    return thNeutral + base;
   }
 
+  // trigger at rest
   absStartMs = 0;
-  return neutralOut(c, x, idle);
+  base = neutralOut(c, 0, idle);
+  return thNeutral + base;
 }
 
-void carApplyFunctionsAt(int32_t * q, uint8_t count, uint32_t now)
+void carApplyFunctionsAt(int32_t * q, uint8_t count, uint32_t now, int32_t wheel, int32_t trigger)
 {
   CarSettings e = carSettings;
   applyKnobs(e);
@@ -475,38 +545,39 @@ void carApplyFunctionsAt(int32_t * q, uint8_t count, uint32_t now)
   const bool thOk = carChannelOwned(c, &c.thCh) && c.thCh <= count;
   const uint8_t st = c.stCh - 1, th = c.thCh - 1;
 
-  int32_t steer = 0, thr = 0;
+  // movement away from neutral (no trims): what the other channels follow
+  int32_t steerBase = 0, thrBase = 0;
 
   // outputs are written back only when a function changed them, so the
   // mixer's full resolution is kept when nothing applies
   if (stOk) {
-    int32_t in = limit<int32_t>(-RESX, q[st] / 256, RESX);
-    steer = carSteering(c, in, dt);
+    int32_t in = limit<int32_t>(-2 * RESX, q[st] / 256, 2 * RESX);
+    int32_t steer = carSteering(c, wheel, in, dt, steerBase);
     if (steer != in) q[st] = steer * 256;
   }
   if (thOk) {
-    int32_t in = limit<int32_t>(-RESX, q[th] / 256, RESX);
-    thr = carThrottle(c, in, now, dt);
+    int32_t in = limit<int32_t>(-2 * RESX, q[th] / 256, 2 * RESX);
+    int32_t thr = carThrottle(c, trigger, in, now, dt, thrBase);
     if (thr != in) q[th] = thr * 256;
   }
 
-  // 4WS: rear steering from the steering output
+  // 4WS: rear steering follows the steering (its own trim is its sub-trim)
   if (stOk && carChannelOwned(c, &c.ws4Ch) && c.ws4Ch <= count) {
-    int32_t rear = pct(steer, c.ws4Rate);
+    int32_t rear = pct(steerBase, c.ws4Rate);
     switch (c.ws4Mode) {
-      case 0: rear = 0; break;                       // front only
-      case 1: rear = -rear; break;                   // counter steer
-      case 2: break;                                 // crab
-      case 3: rear = -rear; q[st] = 0; break;        // rear only
+      case 0: rear = 0; break;                                   // front only
+      case 1: rear = -rear; break;                               // counter steer
+      case 2: break;                                             // crab
+      case 3: rear = -rear; q[st] = stNeutral * 256; break;      // rear only: front centred
     }
     q[c.ws4Ch - 1] = rear * 256;
   }
 
-  // dual ESC: front ESC from the throttle output
+  // dual ESC: front ESC follows the throttle
   if (thOk && carChannelOwned(c, &c.escCh) && c.escCh <= count) {
-    int32_t front = pct(thr, c.escRate);
-    if (c.escMode == 1) q[th] = 0;          // front only
-    if (c.escMode == 2) front = 0;          // rear only
+    int32_t front = pct(thrBase, c.escRate);
+    if (c.escMode == 1) q[th] = thNeutral * 256;   // front only: rear ESC at its neutral
+    if (c.escMode == 2) front = 0;                 // rear only
     q[c.escCh - 1] = front * 256;
   }
 
@@ -516,15 +587,17 @@ void carApplyFunctionsAt(int32_t * q, uint8_t count, uint32_t now)
     q[c.gyroCh - 1] = pct(RESX, gain) * 256;
   }
 
-  // brake mixing: brake part of the throttle on a second channel
+  // brake mixing: the brake part of the throttle on a second channel
   if (thOk && carChannelOwned(c, &c.bmixCh) && c.bmixCh <= count) {
-    q[c.bmixCh - 1] = (thr < 0 ? pct(thr, c.bmixRate) : 0) * 256;
+    q[c.bmixCh - 1] = (thrBase < 0 ? pct(thrBase, c.bmixRate) : 0) * 256;
   }
 }
 
 void carApplyFunctions(int32_t * q, uint8_t count)
 {
-  carApplyFunctionsAt(q, count, time_get_ms());
+  carApplyFunctionsAt(q, count, time_get_ms(),
+                      getValue(MIXSRC_FIRST_STICK + ADC_MAIN_ST),
+                      getValue(MIXSRC_FIRST_STICK + ADC_MAIN_TH));
 }
 
 // ================================================================ popup
@@ -751,10 +824,25 @@ static void pushLapEvent(const CarLapEvent & e)
   lapEvtHead = next;
 }
 
+void carLapsReset()
+{
+  carLapsClear();
+  lapEvtHead = lapEvtTail = 0;
+  lapTextPrimed = false;
+  lastLapText[0] = '\0';
+}
+
 void carLapText(uint8_t module, const char * text)
 {
-  (void)module;
   if (!text) return;
+
+#if defined(HARDWARE_INTERNAL_MODULE) && defined(HARDWARE_EXTERNAL_MODULE)
+  // with ELRS on both modules the trackside link is the external one: text
+  // from the car's own link (a flight controller's mode name, say) is not a lap
+  if (module != EXTERNAL_MODULE && isModuleCrossfire(EXTERNAL_MODULE)) return;
+#else
+  (void)module;
+#endif
 
   // the trackside repeats the same text: act on changes only
   if (lapTextPrimed && !strncmp(text, lastLapText, sizeof(lastLapText) - 1)) return;
@@ -784,7 +872,7 @@ void carLapText(uint8_t module, const char * text)
     // "L0 START": new run
     carLapsClear();
     carLaps.seen = true;
-    carLaps.lastCrossMs = time_get_ms();
+    carLaps.lastCrossMs = carLaps.runStartMs = time_get_ms();
     CarLapEvent e = {LAP_EVT_START, false, false, 0, 0, -1};
     pushLapEvent(e);
     return;
@@ -805,7 +893,20 @@ void carLapText(uint8_t module, const char * text)
   }
   while (digits < 3) { frac *= 10; digits++; }
   uint32_t ms = (uint32_t)sec * 1000 + (uint32_t)frac;
-  if (ms == 0) return;
+  if (ms == 0 || n > 9999) return;
+
+  if (carLaps.total && n <= carLaps.total) {
+    // the lap number went back without "L0 START" (that message was lost):
+    // a new run
+    carLapsClear();
+    carLaps.seen = true;
+    CarLapEvent st = {LAP_EVT_START, false, false, 0, 0, -1};
+    pushLapEvent(st);
+  }
+  if (carLaps.total && n > carLaps.total + 1) {
+    // lap messages lost on the way: count them, the lap numbers show the gap
+    carLaps.missed += (uint16_t)(n - carLaps.total - 1);
+  }
 
   CarLapEvent e = {LAP_EVT_LAP, false, false, (uint16_t)n, ms, -1};
   e.best = carLaps.bestMs == 0 || ms < carLaps.bestMs;
@@ -818,7 +919,8 @@ void carLapText(uint8_t module, const char * text)
   carLaps.laps[carLaps.count].number = (uint16_t)n;
   carLaps.laps[carLaps.count].ms = ms;
   carLaps.count++;
-  carLaps.total++;
+  carLaps.total = (uint16_t)n;
+  carLaps.received++;
   carLaps.sumMs += ms;
   if (e.best) {
     carLaps.bestMs = ms;
@@ -828,19 +930,48 @@ void carLapText(uint8_t module, const char * text)
   pushLapEvent(e);
 }
 
-// car battery (RxBt sensor) in 0.01 V, or -1 when there is no fresh value
-int32_t carBatteryCentivolts()
+// ---- voltages from telemetry
+//
+// The car battery is the sensor chosen in Car Setup > Safety, or the one
+// named RxBt. Depending on the receiver and its wiring RxBt can be the main
+// pack, the receiver's own supply (BEC) or missing, so the sensor can be
+// chosen, and a receiver supply sensor has its own alarm.
+
+// value of sensor idx in 0.01 V, -1 = no sensor / no fresh value
+static int32_t sensorCentivolts(int idx)
 {
+  if (idx < 0 || idx >= MAX_TELEMETRY_SENSORS) return -1;
+  const TelemetrySensor & s = g_model.telemetrySensors[idx];
+  if (!s.isAvailable()) return -1;
+  if (!telemetryItems[idx].isAvailable() || telemetryItems[idx].isOld()) return -1;
+  int32_t v = telemetryItems[idx].value;
+  if (s.prec == 1) v *= 10;
+  else if (s.prec == 0) v *= 100;
+  return v;
+}
+
+int carBatterySensor()
+{
+  int16_t chosen = carSettings.battSensor;
+  if (chosen > 0 && chosen <= MAX_TELEMETRY_SENSORS)
+    return g_model.telemetrySensors[chosen - 1].isAvailable() ? chosen - 1 : -1;
   for (int i = 0; i < MAX_TELEMETRY_SENSORS; i++) {
     const TelemetrySensor & s = g_model.telemetrySensors[i];
-    if (!s.isAvailable() || strncmp(s.label, STR_SENSOR_BATT, TELEM_LABEL_LEN) != 0) continue;
-    if (!telemetryItems[i].isAvailable() || telemetryItems[i].isOld()) return -1;
-    int32_t v = telemetryItems[i].value;
-    if (s.prec == 1) v *= 10;
-    else if (s.prec == 0) v *= 100;
-    return v;
+    if (s.isAvailable() && strncmp(s.label, STR_SENSOR_BATT, TELEM_LABEL_LEN) == 0) return i;
   }
   return -1;
+}
+
+int32_t carBatteryCentivolts()
+{
+  return sensorCentivolts(carBatterySensor());
+}
+
+int32_t carReceiverCentivolts()
+{
+  int16_t chosen = carSettings.rxSensor;
+  if (chosen <= 0) return -1;
+  return sensorCentivolts(chosen - 1);
 }
 
 static void logLap(const CarLapEvent & e)
@@ -894,7 +1025,7 @@ static void announceLap(const CarLapEvent & e)
     }
   }
   if (c.lapBeep) {
-    if (e.best && carLaps.total > 1) {
+    if (e.best && carLaps.received > 1) {
       audioQueue.playTone(2000, 120, 40);
       audioQueue.playTone(2500, 120, 0);
     } else if (e.slower) {
@@ -909,7 +1040,19 @@ static uint32_t voltLowSince = 0;
 static uint32_t voltAlarmNext = 0;
 
 // ---- cell count: manual, or detected 1 s after the battery reading
-// appears (LiPo/LiFe/LiHV packs: cells = pack / 4.35 V rounded up)
+// appears. Li packs (LiPo, LiHV, LiFe) read 3.30..4.35 V per cell when they
+// are plugged in: the fewest cells at <= 4.35 V each is the count, if that
+// gives at least 3.30 V per cell. Anything else (a steady 6.0 V receiver
+// supply would be "2S at 3.0 V") gives no count, and no cell alarm.
+uint8_t carCellsFromVoltage(int32_t cv)
+{
+  if (cv <= 0) return 0;
+  int32_t n = (cv + 434) / 435;
+  if (n < 1 || n > 8) return 0;
+  if (cv / n < 330) return 0;
+  return (uint8_t)n;
+}
+
 static uint8_t detectedCells = 0;
 static uint32_t battSeenSince = 0;
 
@@ -922,8 +1065,7 @@ static void detectCells(uint32_t now)
     return;
   }
   if (!battSeenSince) battSeenSince = now;
-  if (!detectedCells && now - battSeenSince > 1000)
-    detectedCells = (uint8_t)limit<int32_t>(1, (cv + 434) / 435, 8);
+  if (!detectedCells && now - battSeenSince > 1000) detectedCells = carCellsFromVoltage(cv);
 }
 
 uint8_t carCellCount()
@@ -964,11 +1106,35 @@ static void checkVoltageAlarm(uint32_t now)
   }
 }
 
+// ---- receiver supply alarm (BEC), on its own sensor
+static uint32_t rxLowSince = 0;
+static uint32_t rxAlarmNext = 0;
+
+static void checkReceiverAlarm(uint32_t now)
+{
+  const CarSettings & c = carSettings;
+  int32_t cv = c.rxAlarm ? carReceiverCentivolts() : -1;
+  if (cv < 0 || cv >= c.rxAlarm * 10) {
+    rxLowSince = 0;
+    return;
+  }
+  if (!rxLowSince) rxLowSince = now;
+  if (now - rxLowSince > 1000 && (int32_t)(now - rxAlarmNext) >= 0) {
+    AUDIO_WARNING2();
+    haptic.play(30, 10, PLAY_NOW);
+    char buf[16];
+    snprintf(buf, sizeof(buf), "%d.%02dV", (int)(cv / 100), (int)(cv % 100));
+    showPopup("RX BATT LOW", buf);
+    rxAlarmNext = now + 10000;
+  }
+}
+
 // ---- which control sets a setting (Car Setup marks those rows)
 int8_t carKnobFor(const int16_t * field)
 {
   const int16_t fn[4] = {carSettings.kn1Fn, carSettings.kn2Fn, carSettings.kn3Fn, carSettings.kn4Fn};
   for (int8_t i = 0; i < 4; i++) {
+    if (!carKnobUsable(i)) continue;   // not a pot: it sets nothing
     if (fn[i] == CAR_KNOB_GYRO) {
       if (field == &carSettings.gyroGain1 || field == &carSettings.gyroGain2) return i;
       continue;
@@ -1018,6 +1184,7 @@ void carPeriodic()
   }
 
   checkVoltageAlarm(now);
+  checkReceiverAlarm(now);
 }
 
 #endif  // CAR_FORK

@@ -38,7 +38,7 @@
 // defaults). Values the radio stores are int16; prec gives the decimals the
 // radio shows (lapTarget 1700 = 17.00 s).
 
-enum CarFieldKind { CF_NUM, CF_CH, CF_SW, CF_ONOFF, CF_CHOICE };
+enum CarFieldKind { CF_NUM, CF_CH, CF_SW, CF_ONOFF, CF_CHOICE, CF_SENSOR };
 
 static const QStringList keyNames = {
   "Trim", "ST D/R", "ST expo", "TH fwd", "Brake", "Punch", "Neut brk",
@@ -84,9 +84,13 @@ static const char * const sectionHelp[S_COUNT] = {
   "main screen.",
   "Pots S1..S4 can set a car function live, between the Min and Max values.",
   "EasyLap lap timing, the big timer on the Drive page, and racing mode (menus locked).",
-  "The throttle warning is always on. Cell alarm: warns when the car battery drops under this "
-  "voltage per cell. Cells Auto counts LiPo/LiFe cells when the battery connects; set the "
-  "count for other packs. Failsafe is set in the receiver (ELRS Lua > Failsafe).",
+  "The throttle warning is always on. Battery sensor: the telemetry sensor that reads the car "
+  "battery (RxBt unless you pick another). Some receivers report their own supply on RxBt "
+  "instead of the pack: a steady 6 V or 7.4 V is the receiver, not the battery. Cells Auto "
+  "counts Li cells when the battery connects; if the reading fits no pack the radio shows "
+  "'cells?' and gives no cell alarm, so set the count (also for NiMH). The receiver supply "
+  "alarm warns when the receiver's own power (BEC) drops. Failsafe is set in the receiver "
+  "(ELRS Lua > Failsafe).",
   "The output channels the car functions work on."};
 
 struct CarPanel::Field {
@@ -104,6 +108,8 @@ struct CarPanel::Field {
 #define NUM(s, l, k, mn, mx, d, p, u, z) {s, l, k, mn, mx, d, p, u, z, CF_NUM, nullptr}
 #define CH(s, l, k, mn, d) {s, l, k, mn, 16, d, 0, nullptr, nullptr, CF_CH, nullptr}
 #define SW(s, l, k) {s, l, k, -512, 512, 0, 0, nullptr, nullptr, CF_SW, nullptr}
+// a voltage sensor of the model: index + 1, 0 = the zero text
+#define SENSOR(s, l, k, zero) {s, l, k, 0, CPN_MAX_SENSORS, 0, 0, nullptr, zero, CF_SENSOR, nullptr}
 #define ONOFF(s, l, k, d) {s, l, k, 0, 1, d, 0, nullptr, nullptr, CF_ONOFF, nullptr}
 #define CHOICE(s, l, k, d, list) {s, l, k, 0, (int)(list).size() - 1, d, 0, nullptr, nullptr, CF_CHOICE, &(list)}
 
@@ -193,8 +199,11 @@ static const QList<CarPanel::Field> & fields()
     ONOFF(S_LAPS, "Lap beeps", "lpb", 1),
     SW(S_LAPS, "Racing mode switch", "rcs"),
 
-    NUM(S_SAFETY, "Cell alarm (per cell)", "vca", 0, 420, 0, 2, " V", "OFF"),
+    SENSOR(S_SAFETY, "Battery sensor", "vbs", "RxBt (default)"),
     CHOICE(S_SAFETY, "Cells", "vcn", 0, cellNames),
+    NUM(S_SAFETY, "Cell alarm (per cell)", "vca", 0, 420, 0, 2, " V", "OFF"),
+    SENSOR(S_SAFETY, "Receiver supply sensor", "vrs", "none"),
+    NUM(S_SAFETY, "Receiver supply alarm", "vra", 0, 120, 0, 1, " V", "OFF"),
 
     CH(S_CHANNELS, "Steering channel", "stc", 1, 1),
     CH(S_CHANNELS, "Throttle channel", "thc", 1, 2),
@@ -482,6 +491,17 @@ QWidget * CarPanel::buildSection(int section)
         break;
       }
 
+      case CF_SENSOR: {
+        // filled in update(): the model's voltage sensors can change
+        auto * cb = new QComboBox(page);
+        connect(cb, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this, idx, cb](int i) {
+          if (lock || i < 0) return;
+          setValue(fields()[idx], cb->itemData(i).toInt());
+        });
+        w = cb;
+        break;
+      }
+
       case CF_SW: {
         auto * cb = new QComboBox(page);
         cb->setModel(switchModel);
@@ -662,7 +682,21 @@ void CarPanel::update()
       } else if (auto * db = qobject_cast<QDoubleSpinBox *>(w)) {
         db->setValue(v / (f.prec == 2 ? 100.0 : 10.0));
       } else if (auto * cb = qobject_cast<QComboBox *>(w)) {
-        if (f.kind == CF_SW) {
+        if (f.kind == CF_SENSOR) {
+          cb->clear();
+          cb->addItem(tr(f.zero), 0);
+          for (int i = 0; i < CPN_MAX_SENSORS; i++) {
+            const SensorData & sd = model->sensorData[i];
+            if (sd.isAvailable() && sd.unit == SensorData::UNIT_VOLTS)
+              cb->addItem(QString("%1 (sensor %2)").arg(sd.label).arg(i + 1), i + 1);
+          }
+          int at = cb->findData(v);
+          if (at < 0) {   // deleted, or not a voltage any more
+            cb->addItem(tr("sensor %1 (not found)").arg(v), v);
+            at = cb->count() - 1;
+          }
+          cb->setCurrentIndex(at);
+        } else if (f.kind == CF_SW) {
           // switch names as in the model file; old numeric values show as none
           const QString sw = values.value(f.key);
           bool numeric = false;
