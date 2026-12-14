@@ -587,8 +587,11 @@ void carLapText(uint8_t module, const char * text)
 static void logLap(const CarLapEvent & e)
 {
   FIL file;
-  if (f_open(&file, "/LOGS/ezlap.csv", FA_OPEN_ALWAYS | FA_WRITE | FA_OPEN_APPEND) != FR_OK)
-    return;
+  if (f_open(&file, "/LOGS/ezlap.csv", FA_OPEN_ALWAYS | FA_WRITE | FA_OPEN_APPEND) != FR_OK) {
+    f_mkdir("/LOGS");  // first lap on a fresh SD card
+    if (f_open(&file, "/LOGS/ezlap.csv", FA_OPEN_ALWAYS | FA_WRITE | FA_OPEN_APPEND) != FR_OK)
+      return;
+  }
   char name[LEN_MODEL_NAME + 1];
   memcpy(name, g_model.header.name, LEN_MODEL_NAME);
   name[LEN_MODEL_NAME] = '\0';
