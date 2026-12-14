@@ -52,7 +52,7 @@ MAP = {
   "servos": "setup_*_Servos.png", "servo": "servo_ch1", "racing-mode": "setup_*_Racing_mode.png",
   "quick-adjust-setup": "setup_*_Quick_adjust.png",
   "race-timer": "setup_race_timer_on", "tank": "setup_tank_on", "aux-list": "aux_list",
-  "aux": "aux_1", "aux-momentary": "aux_2", "lights": "setup_lights_on", "lights-2": "setup_lights_2",
+  "aux-channel": "aux_1", "aux-momentary": "aux_2", "lights": "setup_lights_on", "lights-2": "setup_lights_2",
   "profiles": "setup_profiles", "steering-p2": "setup_steering_p2", "telemetry-setup": "setup_telemetry",
   "steering-curve": "setup_steering_points", "throttle-curve": "setup_throttle_points",
   "launch-profile": "setup_launch_profile", "trans-brake": "setup_launch_trans",

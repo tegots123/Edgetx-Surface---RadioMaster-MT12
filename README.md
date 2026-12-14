@@ -111,7 +111,7 @@ hides its settings).
 | ![Brake mix](docs/car/brake-mix.png) | ![Tank mix](docs/car/tank.png) | ![Lights](docs/car/lights.png) |
 | Two brake channels, each with rate, delay and ABS on or off. | Left and right track (skid steer). | Front, rear, brake, reverse, turn signals, hazard; the car drawing shows what is on. |
 | **Aux channels** | **Aux A1** | **Servos** |
-| ![Aux channels](docs/car/aux-list.png) | ![Aux A1](docs/car/aux.png) | ![Servo](docs/car/servo.png) |
+| ![Aux channels](docs/car/aux-list.png) | ![Aux A1](docs/car/aux-channel.png) | ![Servo](docs/car/servo.png) |
 | Four spare channels, with source and live output. | Switch, knob or trims; position, toggle or momentary; speed. | Reverse, sub-trim, end points, live output and a slow test sweep. |
 | **Profiles** | **Telemetry** | **Race timer** |
 | ![Profiles](docs/car/profiles.png) | ![Telemetry setup](docs/car/telemetry-setup.png) | ![Race timer](docs/car/race-timer.png) |
