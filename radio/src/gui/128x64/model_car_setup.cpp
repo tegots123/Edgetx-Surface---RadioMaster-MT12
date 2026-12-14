@@ -53,6 +53,7 @@ enum CarRowType : uint8_t {
   ROW_LIVE,     // live text from a function, not selectable
   ROW_SENSOR,   // a voltage telemetry sensor (0 = zero text)
   ROW_TIME,     // a time in 15 s steps, shown m:ss (0 = zero text)
+  ROW_AUXSRC,   // an aux channel source (switch, knob, keys)
 };
 
 struct CarRow {
@@ -254,8 +255,9 @@ static int launchLevel(uint32_t t)
   t -= 30;
   if (c.thLaunch == 0) return 100;
   uint32_t hold = (uint32_t)c.lcHold * 10, ramp = (uint32_t)c.lcRamp * 10;
-  if (t < hold) return c.thLaunch;
-  if (t < hold + ramp) return c.thLaunch + (100 - c.thLaunch) * (int)(t - hold) / (int)ramp;
+  if (t < hold) return carLaunchPowerStatic(c, t);
+  int end = carLaunchPowerStatic(c, hold);
+  if (t < hold + ramp) return end + (100 - end) * (int)(t - hold) / (int)ramp;
   return 100;
 }
 
@@ -358,8 +360,22 @@ static void previewBrakeMix()
 {
   previewFrame();
   const CarSettings & c = carEffectiveSettings();
-  drawVBar(PV_X + 8, "TH", channelPct(c.thCh));
-  drawVBar(PV_X + 28, "BRK", channelPct(c.bmixCh));
+  if (c.bmix2Ch) {
+    drawVBar(PV_X + 2, "TH", channelPct(c.thCh));
+    drawVBar(PV_X + 18, "B1", channelPct(c.bmixCh));
+    drawVBar(PV_X + 34, "B2", channelPct(c.bmix2Ch));
+  } else {
+    drawVBar(PV_X + 8, "TH", channelPct(c.thCh));
+    drawVBar(PV_X + 28, "BRK", channelPct(c.bmixCh));
+  }
+}
+
+static void previewTank()
+{
+  previewFrame();
+  const CarSettings & c = carEffectiveSettings();
+  drawVBar(PV_X + 8, "L", channelPct(c.thCh));
+  drawVBar(PV_X + 28, "R", channelPct(c.tankCh));
 }
 
 static int knobRowIndex();  // defined with the screen runner
@@ -395,6 +411,7 @@ static const char * absStatus() { return carSettings.absOn ? "ON" : "OFF"; }
 static const char * tcStatus() { return carSettings.tcOn ? "ON" : "OFF"; }
 static const char * launchStatus()
 {
+  if (carSettings.transSw != SWSRC_NONE && getSwitch(carSettings.transSw)) return "TRANS";
   switch (carLaunchState()) {
     case CAR_LAUNCH_READY: return "READY";
     case CAR_LAUNCH_ACTIVE: return "GO";
@@ -404,24 +421,61 @@ static const char * launchStatus()
 
 // ================================================================ screens
 
+static const char * const curveNames[] = {"Expo", "5-pt"};
+
 static const CarRow rowsSteering[] = {
   {ROW_NUM,     "Dual rate", C(stDr), 0, 100, 0, "%"},
+  {ROW_CHOICE,  "Curve", C(stCurve), 0, 1, 0, nullptr, nullptr, curveNames},
   {ROW_NUM,     "Expo", C(stExpo), -100, 100, 0, "%"},
+  {ROW_NUM,     " at 25%", C(stP1), 0, 100, 0, "%"},
+  {ROW_NUM,     " at 50%", C(stP2), 0, 100, 0, "%"},
+  {ROW_NUM,     " at 75%", C(stP3), 0, 100, 0, "%"},
   {ROW_LIM_END, "End left", nullptr, -1, -1},
   {ROW_LIM_END, "End right", nullptr, -1, +1},
   {ROW_NUM,     "Turn speed", C(stTurnSpd), 0, 100, 2, "s", "OFF"},
   {ROW_NUM,     "Return spd", C(stRetSpd), 0, 100, 2, "s", "OFF"},
+  {ROW_CH,      "2nd servo", C(st2Ch), 0, 16},
+  {ROW_NUM,     " Rate", C(st2Rate), -100, 100, 0, "%"},
+  {ROW_NUM,     " Ackermann", C(st2Ack), -50, 50, 0, "%"},
 };
 
+static bool steeringFilter(const CarRow & r)
+{
+  const CarSettings & c = carSettings;
+  if (r.field == C(stExpo)) return !c.stCurve;
+  if (r.field == C(stP1) || r.field == C(stP2) || r.field == C(stP3)) return c.stCurve;
+  if (r.field == C(st2Rate) || r.field == C(st2Ack)) return c.st2Ch != 0;
+  return true;
+}
+
 static const CarRow rowsThrottle[] = {
-  {ROW_NUM, "Fwd rate", C(thFwdRate), 0, 100, 0, "%"},
-  {ROW_NUM, "Brake rate", C(thBrkRate), 0, 100, 0, "%"},
-  {ROW_NUM, "Full fwd at", C(thFwdFull), 50, 100, 0, "%"},
-  {ROW_NUM, "Full brk at", C(thBrkFull), 50, 100, 0, "%"},
-  {ROW_NUM, "Fwd expo", C(thFwdExpo), -100, 100, 0, "%"},
-  {ROW_NUM, "Brake expo", C(thBrkExpo), -100, 100, 0, "%"},
-  {ROW_NUM, "Punch", C(thPunch), 0, 30, 0, "%", "OFF"},
+  {ROW_NUM,    "Fwd rate", C(thFwdRate), 0, 100, 0, "%"},
+  {ROW_NUM,    "Brake rate", C(thBrkRate), 0, 100, 0, "%"},
+  {ROW_NUM,    "Full fwd at", C(thFwdFull), 50, 100, 0, "%"},
+  {ROW_NUM,    "Full brk at", C(thBrkFull), 50, 100, 0, "%"},
+  {ROW_CHOICE, "Fwd curve", C(thFwdCurve), 0, 1, 0, nullptr, nullptr, curveNames},
+  {ROW_NUM,    "Fwd expo", C(thFwdExpo), -100, 100, 0, "%"},
+  {ROW_NUM,    " F at 25%", C(thF1), 0, 100, 0, "%"},
+  {ROW_NUM,    " F at 50%", C(thF2), 0, 100, 0, "%"},
+  {ROW_NUM,    " F at 75%", C(thF3), 0, 100, 0, "%"},
+  {ROW_CHOICE, "Brk curve", C(thBrkCurve), 0, 1, 0, nullptr, nullptr, curveNames},
+  {ROW_NUM,    "Brake expo", C(thBrkExpo), -100, 100, 0, "%"},
+  {ROW_NUM,    " B at 25%", C(thB1), 0, 100, 0, "%"},
+  {ROW_NUM,    " B at 50%", C(thB2), 0, 100, 0, "%"},
+  {ROW_NUM,    " B at 75%", C(thB3), 0, 100, 0, "%"},
+  {ROW_NUM,    "Punch", C(thPunch), 0, 30, 0, "%", "OFF"},
+  {ROW_NUM,    "Brk speed", C(thBrkSpd), 0, 100, 2, "s", "OFF"},
 };
+
+static bool throttleFilter(const CarRow & r)
+{
+  const CarSettings & c = carSettings;
+  if (r.field == C(thFwdExpo)) return !c.thFwdCurve;
+  if (r.field == C(thF1) || r.field == C(thF2) || r.field == C(thF3)) return c.thFwdCurve;
+  if (r.field == C(thBrkExpo)) return !c.thBrkCurve;
+  if (r.field == C(thB1) || r.field == C(thB2) || r.field == C(thB3)) return c.thBrkCurve;
+  return true;
+}
 
 static const CarRow rowsEngine[] = {
   {ROW_NUM, "Neutral brk", C(thNeutBrk), 0, 50, 0, "%", "OFF"},
@@ -436,8 +490,21 @@ static const CarRow rowsLaunch[] = {
   {ROW_NUM, "Launch thr", C(thLaunch), 0, 100, 0, "%", "OFF"},
   {ROW_SW,  "Arm switch", C(thLaunchSw)},
   {ROW_NUM, "Hold time", C(lcHold), 0, 300, 2, "s"},
+  {ROW_NUM, " Power 1/3", C(lp1), 0, 100, 0, "%", "flat"},
+  {ROW_NUM, " Power 2/3", C(lp2), 0, 100, 0, "%", "flat"},
+  {ROW_NUM, " Power end", C(lp3), 0, 100, 0, "%", "flat"},
   {ROW_NUM, "Ramp time", C(lcRamp), 0, 300, 2, "s"},
+  {ROW_SW,  "Trans brake", C(transSw)},
+  {ROW_NUM, " Hold at", C(transPos), -100, 0, 0, "%", "NEUT"},
 };
+
+static bool launchFilter(const CarRow & r)
+{
+  const CarSettings & c = carSettings;
+  if (r.field == C(lp1) || r.field == C(lp2) || r.field == C(lp3)) return c.thLaunch > 0;
+  if (r.field == C(transPos)) return c.transSw != SWSRC_NONE;
+  return true;
+}
 
 static const CarRow rowsAbs[] = {
   {ROW_ONOFF, "ABS", C(absOn), 0, 1},
@@ -447,6 +514,7 @@ static const CarRow rowsAbs[] = {
   {ROW_NUM,   "Pulse rate", C(absRate), 1, 30, 0, "Hz"},
   {ROW_NUM,   "Duty", C(absDuty), 10, 90, 0, "%"},
   {ROW_NUM,   "Delay", C(absDelay), 0, 100, 2, "s"},
+  {ROW_NUM,   "Steer over", C(absSteer), 0, 100, 0, "%", "ANY"},
 };
 
 static const CarRow rowsTraction[] = {
@@ -489,9 +557,146 @@ static const CarRow rowsGyro[] = {
 };
 
 static const CarRow rowsBrakeMix[] = {
-  {ROW_CH,  "Brake ch", C(bmixCh), 0, 16},
-  {ROW_NUM, "Rate", C(bmixRate), -100, 100, 0, "%"},
+  {ROW_CH,    "Brake ch", C(bmixCh), 0, 16},
+  {ROW_NUM,   " Rate", C(bmixRate), -100, 100, 0, "%"},
+  {ROW_NUM,   " Delay", C(bmixDelay), 0, 100, 2, "s", "OFF"},
+  {ROW_ONOFF, " ABS", C(bmixAbs), 0, 1},
+  {ROW_CH,    "Brake ch 2", C(bmix2Ch), 0, 16},
+  {ROW_NUM,   " Rate", C(bmix2Rate), -100, 100, 0, "%"},
+  {ROW_NUM,   " Delay", C(bmix2Delay), 0, 100, 2, "s", "OFF"},
+  {ROW_ONOFF, " ABS", C(bmix2Abs), 0, 1},
 };
+
+static bool brakeMixFilter(const CarRow & r)
+{
+  const CarSettings & c = carSettings;
+  if (r.field == C(bmixRate) || r.field == C(bmixDelay) || r.field == C(bmixAbs)) return c.bmixCh != 0;
+  if (r.field == C(bmix2Rate) || r.field == C(bmix2Delay) || r.field == C(bmix2Abs)) return c.bmix2Ch != 0;
+  return true;
+}
+
+// ---- tank / skid steer
+
+static const CarRow rowsTank[] = {
+  {ROW_CH,  "Right track", C(tankCh), 0, 16},
+  {ROW_NUM, "Steer mix", C(tankMix), 0, 100, 0, "%"},
+};
+
+// ---- aux channels A1..A4: one screen each, the same rows
+
+static const char * const auxModeNames[] = {"Position", "Toggle", "Momentary"};
+
+#define AUX_ROWS(n)                                                              \
+  static const CarRow rowsAux##n[] = {                                           \
+    {ROW_CH,     "Channel", C(a##n##Ch), 0, 16},                                \
+    {ROW_AUXSRC, "Source", C(a##n##Src), 0, CAR_AUX_SRC_MAX},                   \
+    {ROW_CHOICE, "Mode", C(a##n##Mode), 0, 2, 0, nullptr, nullptr, auxModeNames}, \
+    {ROW_NUM,    "Pos 1", C(a##n##P1), -100, 100, 0, "%"},                     \
+    {ROW_NUM,    "Pos 2", C(a##n##P2), -100, 100, 0, "%"},                     \
+    {ROW_NUM,    "Pos 3", C(a##n##P3), -100, 100, 0, "%"},                     \
+    {ROW_NUM,    "Speed", C(a##n##Spd), 0, 100, 1, "s", "OFF"},               \
+  };
+AUX_ROWS(1)
+AUX_ROWS(2)
+AUX_ROWS(3)
+AUX_ROWS(4)
+
+static uint8_t auxScreen = 0;   // aux channel of the screen open now, 0..3
+
+static bool isTwoPosSwitch(int16_t src)
+{
+  if (src < CAR_AUX_SRC_SW || src >= CAR_AUX_SRC_POT) return false;
+  return g_model.getSwitchType(src - CAR_AUX_SRC_SW) != SWITCH_3POS;
+}
+
+static bool auxFilter(const CarRow & r)
+{
+  CarAuxRef a = carAux(auxScreen);
+  if (r.field == a.ch) return true;
+  if (*a.ch == 0) return false;                      // no channel: nothing else
+  const int16_t src = *a.src;
+  const bool knob = src >= CAR_AUX_SRC_POT && src < CAR_AUX_SRC_KEY;
+  if (r.field == a.mode) return src != CAR_AUX_SRC_NONE && !knob;
+  if (r.field == a.p2)
+    return knob || (*a.mode == CAR_AUX_POSITION && !isTwoPosSwitch(src));
+  return true;
+}
+
+static void previewAux()
+{
+  previewFrame();
+  CarAuxRef a = carAux(auxScreen);
+  drawVBar(PV_X + 4, "OUT", carAuxOutput(auxScreen));
+  lcdDrawText(PV_X + 18, PV_Y + 2, carAuxSourceName(*a.src), SMLSIZE);
+}
+
+// ---- lights
+
+static const char * const blinkNames[] = {"No", "Yes", "Switch"};
+static const char * const reverseNames[] = {"Brake x2", "Direct"};
+
+static const CarRow rowsLights[] = {
+  {ROW_CH,     "Front", C(lFrCh), 0, 16},
+  {ROW_SW,     " Switch", C(lFrSw)},
+  {ROW_CHOICE, " Blink", C(lFrBlink), 0, 2, 0, nullptr, nullptr, blinkNames},
+  {ROW_SW,     " Blink sw", C(lFrBlSw)},
+  {ROW_CH,     "Rear", C(lRrCh), 0, 16},
+  {ROW_SW,     " Switch", C(lRrSw)},
+  {ROW_CHOICE, " Blink", C(lRrBlink), 0, 2, 0, nullptr, nullptr, blinkNames},
+  {ROW_SW,     " Blink sw", C(lRrBlSw)},
+  {ROW_NUM,    " Level", C(lRrLvl), 0, 100, 0, "%"},
+  {ROW_CH,     "Brake", C(lBrCh), 0, 16},
+  {ROW_CH,     "Reverse", C(lRvCh), 0, 16},
+  {ROW_CHOICE, " Reverse", C(lRvMode), 0, 1, 0, nullptr, nullptr, reverseNames},
+  {ROW_CH,     "Turn left", C(lTlCh), 0, 16},
+  {ROW_CH,     "Turn right", C(lTrCh), 0, 16},
+  {ROW_NUM,    " Turn at", C(lTurnPt), 5, 100, 0, "%"},
+  {ROW_SW,     " Turn sw", C(lTurnSw)},
+  {ROW_SW,     "Hazard sw", C(lHzSw)},
+  {ROW_NUM,    "Blink time", C(lBlink), 1, 20, 1, "s"},
+  {ROW_NUM,    "Output on", C(lOn), -100, 100, 0, "%"},
+  {ROW_NUM,    "Output off", C(lOff), -100, 100, 0, "%"},
+};
+
+static bool lightsFilter(const CarRow & r)
+{
+  const CarSettings & c = carSettings;
+  if (r.field == C(lFrSw) || r.field == C(lFrBlink)) return c.lFrCh != 0;
+  if (r.field == C(lFrBlSw)) return c.lFrCh != 0 && c.lFrBlink == 2;
+  if (r.field == C(lRrSw) || r.field == C(lRrBlink) || r.field == C(lRrLvl)) return c.lRrCh != 0;
+  if (r.field == C(lRrBlSw)) return c.lRrCh != 0 && c.lRrBlink == 2;
+  if (r.field == C(lRvMode)) return c.lRvCh != 0;
+  const bool turn = c.lTlCh != 0 || c.lTrCh != 0;
+  if (r.field == C(lTurnPt) || r.field == C(lTurnSw) || r.field == C(lHzSw)) return turn;
+  const bool any = c.lFrCh || c.lRrCh || c.lBrCh || c.lRvCh || turn;
+  if (r.field == C(lBlink) || r.field == C(lOn) || r.field == C(lOff)) return any;
+  return true;
+}
+
+// top view of the car, front up: the lights that are on are filled
+static void previewLights()
+{
+  previewFrame();
+  const uint8_t on = carLightsOn();
+  const coord_t x = PV_X + 12, y = PV_Y + 2, w = 23, h = 38;
+  lcdDrawRect(x, y, w, h);                                   // body
+  lcdDrawRect(x + 4, y + 9, w - 8, 9, DOTTED);               // cabin
+  auto lamp = [](coord_t lx, coord_t ly, coord_t lw, coord_t lh, bool lit) {
+    if (lit) lcdDrawSolidFilledRect(lx, ly, lw, lh);
+    else lcdDrawRect(lx, ly, lw, lh);
+  };
+  lamp(x + 2, y + 1, 5, 3, on & CAR_LIGHT_FRONT);            // headlights
+  lamp(x + w - 7, y + 1, 5, 3, on & CAR_LIGHT_FRONT);
+  lamp(x + 2, y + h - 4, 5, 3, on & (CAR_LIGHT_REAR | CAR_LIGHT_BRAKE));
+  lamp(x + w - 7, y + h - 4, 5, 3, on & (CAR_LIGHT_REAR | CAR_LIGHT_BRAKE));
+  lamp(x + w / 2 - 2, y + h - 4, 4, 3, on & CAR_LIGHT_REVERSE);
+  lamp(x - 5, y + 3, 4, 3, on & CAR_LIGHT_LEFT);             // indicators
+  lamp(x - 5, y + h - 6, 4, 3, on & CAR_LIGHT_LEFT);
+  lamp(x + w + 1, y + 3, 4, 3, on & CAR_LIGHT_RIGHT);
+  lamp(x + w + 1, y + h - 6, 4, 3, on & CAR_LIGHT_RIGHT);
+  if (on & CAR_LIGHT_BRAKE) lcdDrawText(PV_X + PV_W / 2, PV_Y + PV_H + 1, "BRAKE", SMLSIZE | CENTERED);
+  else if (on & CAR_LIGHT_REVERSE) lcdDrawText(PV_X + PV_W / 2, PV_Y + PV_H + 1, "REV", SMLSIZE | CENTERED);
+}
 
 static const char * const feedbackNames[] = {"Off", "Beeps", "Voice"};
 
@@ -690,10 +895,12 @@ static const char * racingStatus() { return carRacingMode() ? "ON" : "OFF"; }
 #define SCREEN(var, ttl, rows, compact, pv, st, flt, act, help) \
   static const CarScreen var = {ttl, rows, (uint8_t)DIM(rows), compact, pv, st, flt, act, help, false}
 
-SCREEN(scrSteering, "STEERING", rowsSteering, true, previewSteering, nullptr, nullptr, nullptr,
-       "Dual rate and expo shape the steering movement (a knob or trim can adjust them while "
-       "driving). End left and end right are the steering servo's end points, the same as in "
-       "Servos. Turn and return speed slow the servo: the time for a full sweep.");
+SCREEN(scrSteering, "STEERING", rowsSteering, true, previewSteering, nullptr, steeringFilter, nullptr,
+       "Dual rate and the curve shape the steering movement (a knob or trim can adjust them "
+       "while driving). Curve: Expo, or 5-pt: the output at 25, 50 and 75 % of the wheel, the "
+       "same on both sides. End left and end right are the steering servo's end points, as in "
+       "Servos. Turn and return speed slow the servo: the time for a full sweep. 2nd servo: one "
+       "servo per front wheel; Ackermann turns the outer wheel less (+ or - picks which side).");
 SCREEN(scrServo, "SERVO", rowsServo, true, previewServo, servoStatus, nullptr, nullptr,
        "Reverse, sub-trim (centre) and end points of this output channel. End points stop the "
        "servo before it binds; the bar shows the output now. Test sweep moves the servo slowly "
@@ -703,20 +910,24 @@ SCREEN(scrRacing, "RACING MODE", rowsRacing, false, nullptr, racingStatus, racin
        "While the racing switch is on, menus and main-screen pages are locked. Choose which "
        "trims and knobs are locked too: a locked knob keeps the value it had when racing mode "
        "came on, a locked trim does nothing. Leave free the ones you adjust while driving.");
-SCREEN(scrThrottle, "THROTTLE", rowsThrottle, true, previewThrottle, nullptr, nullptr, nullptr,
+SCREEN(scrThrottle, "THROTTLE", rowsThrottle, true, previewThrottle, nullptr, throttleFilter, nullptr,
        "Rates scale forward and brake. Full fwd/brk at: the trigger travel where full throttle or "
-       "full brake is reached. Expo softens around neutral. Punch: the throttle jumps to this "
-       "level as soon as it leaves neutral.");
+       "full brake is reached. Curve: Expo softens around neutral; 5-pt sets the output at 25, "
+       "50 and 75 % of the trigger. Punch: the throttle jumps to this level as soon as it leaves "
+       "neutral. Brake speed: the time the brake takes to go fully on (it comes off at once).");
 SCREEN(scrEngine, "NEUTRAL/ENGINE", rowsEngine, true, previewEngine, nullptr, nullptr, nullptr,
        "Neutral brake: drag brake while the trigger is at neutral (optional switch). Idle up "
        "raises the idle of a nitro engine. The cut switch holds the throttle at the cut position.");
-SCREEN(scrLaunch, "LAUNCH", rowsLaunch, true, previewLaunch, launchStatus, nullptr, nullptr,
+SCREEN(scrLaunch, "LAUNCH", rowsLaunch, true, previewLaunch, launchStatus, launchFilter, nullptr,
        "Arm with the switch and hold the trigger at neutral: READY. Pull the trigger: the "
        "throttle holds at the launch value for the hold time, then ramps up to the trigger over "
-       "the ramp time. Back to neutral re-arms.");
+       "the ramp time. Power 1/3, 2/3, end: a profile during the hold (flat = keep the level). "
+       "Trans brake (drag): while its switch is held the throttle stays at the hold position "
+       "whatever the trigger does; let go with the trigger pulled and the launch starts.");
 SCREEN(scrAbs, "ABS", rowsAbs, true, previewAbs, absStatus, nullptr, nullptr,
        "Brake pulled past the trigger point: after the delay the brake pulses, letting off by the "
-       "release amount at the pulse rate. Duty is the part of each pulse at full brake.");
+       "release amount at the pulse rate. Duty is the part of each pulse at full brake. Steer "
+       "over: ABS only while the steering is turned more than this (ANY = always).");
 SCREEN(scrTraction, "TRACTION", rowsTraction, true, previewTraction, tcStatus, tcFilter, nullptr,
        "Pulse: above the trigger point the throttle is cut by the cut amount in pulses. Ramp: "
        "the throttle can rise from neutral to full no faster than the rise time.");
@@ -730,9 +941,34 @@ SCREEN(scrEsc, "DUAL ESC", rowsEsc, true, previewEsc, nullptr, nullptr, nullptr,
 SCREEN(scrGyro, "GYRO", rowsGyro, true, previewGyro, nullptr, nullptr, nullptr,
        "The gain channel sends gain 1, or gain 2 while the switch is on. Only channels no other "
        "car function uses can be picked; CHx busy means another function has it and this one is off.");
-SCREEN(scrBrakeMix, "BRAKE MIX", rowsBrakeMix, true, previewBrakeMix, nullptr, nullptr, nullptr,
-       "The brake side of the trigger also goes to a second channel, for a separate brake "
-       "servo. A negative rate reverses it. Use a free channel.");
+SCREEN(scrBrakeMix, "BRAKE MIX", rowsBrakeMix, true, previewBrakeMix, nullptr, brakeMixFilter, nullptr,
+       "The brake side of the trigger also goes to other channels, for separate brake servos "
+       "(front brakes of a large scale car). A negative rate reverses it. Delay: the brake "
+       "servo follows that long after the brake goes on. ABS: the ABS pulses on that channel "
+       "too. Use free channels.");
+SCREEN(scrTank, "TANK MIX", rowsTank, true, previewTank, nullptr, nullptr, nullptr,
+       "Tracked and skid-steer vehicles: the throttle channel drives the left side and the right "
+       "track channel the right side. Turning the wheel slows one side and speeds the other; "
+       "with the trigger at neutral the vehicle turns on the spot. Steer mix: how much.");
+SCREEN(scrLights, "LIGHTS", rowsLights, true, previewLights, nullptr, lightsFilter, nullptr,
+       "Each light has its channel (lights can share one: the brightest wins). Front and rear: "
+       "on by their switch (--- = always), steady or blinking (Switch: blinks while the blink "
+       "switch is on). Rear level: a dim tail light; brake on the same channel is full. Brake: "
+       "on while braking. Reverse: Brake x2 = an ESC that reverses on the second push after "
+       "neutral, Direct = the brake side is reverse. Turn signals blink with the wheel past "
+       "Turn at (and the turn switch on); the hazard switch blinks both. Output on/off: the "
+       "channel values for a light on and off.");
+#define AUX_SCREEN(n)                                                                     \
+  SCREEN(scrAux##n, "AUX " #n, rowsAux##n, true, previewAux, nullptr, auxFilter, nullptr, \
+         "A spare channel for a winch, gearbox, lights, a horn... Source: a switch, a knob or " \
+         "the trims set to Aux " #n " in Track keys. Position: switch up / middle / down = "   \
+         "pos 1 / 2 / 3, knob min / centre / max = pos 1 / 2 / 3, keys step through them. "   \
+         "Toggle: each flip or press swaps pos 1 and 3. Momentary: pos 3 while the switch is " \
+         "away from up. Speed: the time to move end to end.");
+AUX_SCREEN(1)
+AUX_SCREEN(2)
+AUX_SCREEN(3)
+AUX_SCREEN(4)
 SCREEN(scrKeys, "TRACK KEYS", rowsKeys, false, nullptr, nullptr, nullptr, nullptr,
        "Each trim switch can adjust a car setting while driving instead of trimming. The new "
        "value pops up on the screen. Rows set by a trim show T1..T5 on their screen. Feedback: "
@@ -981,7 +1217,7 @@ void carNewModelWizard()
 
 static const CarScreen * curScreen = nullptr;
 static int8_t armedRow = -1;         // row waiting for the second ENTER
-static const CarRow * visibleRows[20];
+static const CarRow * visibleRows[32];
 static uint8_t visibleCount = 0;
 
 static void collectRows(const CarScreen & s)
@@ -1005,8 +1241,14 @@ static const int16_t * pickingField = nullptr;
 
 static bool isCarChannelFree(int v)
 {
-  return v == 0 || carChannelUser(carSettings, v, pickingField) == CAR_CH_FREE;
+  if (v == 0) return true;
+  CarChannelUser u = carChannelUser(carSettings, v, pickingField);
+  if (u == CAR_CH_FREE) return true;
+  // lights may share a channel with other lights
+  return u == CAR_CH_LIGHTS && carIsLightChannel(carSettings, pickingField);
 }
+
+static bool isAuxSourceAvailable(int v) { return carAuxSourceAvailable(v); }
 
 static int8_t knobIndexOf(const int16_t * field)
 {
@@ -1097,7 +1339,7 @@ static bool rowHasSetting(const CarRow & r)
 {
   switch (r.type) {
     case ROW_NUM: case ROW_CH: case ROW_SW: case ROW_ONOFF: case ROW_CHOICE:
-    case ROW_SENSOR: case ROW_BIT: case ROW_TIME:
+    case ROW_SENSOR: case ROW_BIT: case ROW_TIME: case ROW_AUXSRC:
       return r.field != nullptr;
     case ROW_LIM_END: case ROW_LIM_SUB: case ROW_LIM_REV:
       return true;
@@ -1187,6 +1429,11 @@ static void drawRowValue(const CarRow & r, coord_t xr, coord_t y, LcdFlags font,
       if (attr & INVERS)
         CHECK_INCDEC_MODELSWITCH(event, v, SWSRC_FIRST_IN_MIXES, SWSRC_LAST_IN_MIXES,
                                  isSwitchAvailableInMixes);
+      break;
+
+    case ROW_AUXSRC:
+      snprintf(buf, sizeof(buf), "%s", carAuxSourceName(v));
+      if (attr & INVERS) CHECK_INCDEC_MODELVAR_CHECK(event, v, r.min, r.max, isAuxSourceAvailable);
       break;
 
     case ROW_TIME:
@@ -1327,7 +1574,7 @@ static const CarRow resetRow = {ROW_RESET, "Reset screen"};
 
 static void runCarScreen(event_t event, const CarScreen & s)
 {
-  static uint8_t tab[HEADER_LINE + 20];
+  static uint8_t tab[HEADER_LINE + 32];
 
   if (curScreen != &s || event == EVT_ENTRY) {
     curScreen = &s;
@@ -1379,6 +1626,7 @@ static void runCarScreen(event_t event, const CarScreen & s)
     const char * label = r.label;
     if (r.type == ROW_LIM_END && limChannel(r) == carSettings.thCh)
       label = r.max < 0 ? "End brake" : "End fwd";
+    if (r.type == ROW_RESET && s.compact) label = "Reset";   // room for the preview
     lcdDrawText(3, y, label, font);
     // changed from the default: a mark left of the label
     if (rowHasSetting(r) && rowChanged(r))
@@ -1433,6 +1681,59 @@ SCREEN_MENU(menuCarThrottle, scrThrottle)
 SCREEN_MENU(menuCarEngine, scrEngine)
 SCREEN_MENU(menuCarLaunch, scrLaunch)
 SCREEN_MENU(menuCarRace, scrRace)
+SCREEN_MENU(menuCarTank, scrTank)
+SCREEN_MENU(menuCarLights, scrLights)
+#define AUX_MENU(n)                                \
+  static void menuCarAux##n(event_t event)         \
+  {                                                \
+    auxScreen = n - 1;                             \
+    runCarScreen(event, scrAux##n);                \
+  }
+AUX_MENU(1)
+AUX_MENU(2)
+AUX_MENU(3)
+AUX_MENU(4)
+static void (* const auxMenus[4])(event_t) = {menuCarAux1, menuCarAux2, menuCarAux3, menuCarAux4};
+
+// A1..A4: channel, source and output; ENTER opens one
+static void menuCarAuxList(event_t event)
+{
+  static uint8_t tab[HEADER_LINE + 4];
+  if (event == EVT_KEY_LONG(KEY_ENTER) && s_editMode <= 0) {
+    killEvents(event);
+    openHelp("AUX CHANNELS", "Four spare channels driven by a switch, a knob or the trims "
+                             "(winch, gearbox, horn, servo-switched lights...). ENTER opens "
+                             "one.");
+    return;
+  }
+  check(event, 0, nullptr, 0, tab, HEADER_LINE + 3, HEADER_LINE + 4);
+
+  lcdDrawSolidFilledRect(0, 0, LCD_W, FH - 1);
+  lcdDrawText(1, 0, "AUX CHANNELS", INVERS);
+
+  const int sub = menuVerticalPosition - HEADER_LINE;
+  for (uint8_t k = 0; k < 4; k++) {
+    coord_t y = MENU_HEADER_HEIGHT + 1 + k * FH;
+    CarAuxRef a = carAux(k);
+    char buf[24];
+    snprintf(buf, sizeof(buf), "A%d", k + 1);
+    LcdFlags attr = (sub == k) ? INVERS : 0;
+    lcdDrawText(0, y, buf, attr);
+    if (*a.ch) {
+      char ch[12];
+      chText(ch, sizeof(ch), *a.ch);
+      if (!carChannelOwned(carSettings, a.ch)) snprintf(buf, sizeof(buf), "CH%d busy", *a.ch);
+      else snprintf(buf, sizeof(buf), "%s %s %+d%%", ch, carAuxSourceName(*a.src), carAuxOutput(k));
+    } else {
+      snprintf(buf, sizeof(buf), "OFF");
+    }
+    lcdDrawText(LCD_W - 1, y, buf, RIGHT);
+    if (sub == k && event == EVT_KEY_BREAK(KEY_ENTER)) {
+      s_editMode = 0;
+      pushMenu(auxMenus[k]);
+    }
+  }
+}
 SCREEN_MENU(menuCarAbs, scrAbs)
 SCREEN_MENU(menuCarTraction, scrTraction)
 SCREEN_MENU(menuCar4ws, scr4ws)
@@ -1950,8 +2251,32 @@ static void sumGyro(char * b, size_t n)
 
 static void sumBrakeMix(char * b, size_t n)
 {
-  if (carSettings.bmixCh <= 0) snprintf(b, n, "OFF");
-  else if (!sumBusy(b, n, &carSettings.bmixCh)) snprintf(b, n, "CH%d %d%%", carSettings.bmixCh, carSettings.bmixRate);
+  if (carSettings.bmixCh <= 0 && carSettings.bmix2Ch <= 0) snprintf(b, n, "OFF");
+  else if (carSettings.bmixCh > 0 && carSettings.bmix2Ch > 0) snprintf(b, n, "CH%d+CH%d", carSettings.bmixCh, carSettings.bmix2Ch);
+  else if (carSettings.bmixCh > 0 && !sumBusy(b, n, &carSettings.bmixCh)) snprintf(b, n, "CH%d %d%%", carSettings.bmixCh, carSettings.bmixRate);
+  else if (carSettings.bmix2Ch > 0 && !sumBusy(b, n, &carSettings.bmix2Ch)) snprintf(b, n, "CH%d %d%%", carSettings.bmix2Ch, carSettings.bmix2Rate);
+}
+
+static void sumTank(char * b, size_t n)
+{
+  if (carSettings.tankCh <= 0) snprintf(b, n, "OFF");
+  else if (!sumBusy(b, n, &carSettings.tankCh)) snprintf(b, n, "CH%d %d%%", carSettings.tankCh, carSettings.tankMix);
+}
+
+static void sumAux(char * b, size_t n)
+{
+  int used = 0;
+  for (uint8_t k = 0; k < 4; k++) used += *carAux(k).ch ? 1 : 0;
+  if (used) snprintf(b, n, "%d in use", used);
+  else snprintf(b, n, "none");
+}
+
+static void sumLights(char * b, size_t n)
+{
+  const CarSettings & c = carSettings;
+  int used = (c.lFrCh > 0) + (c.lRrCh > 0) + (c.lBrCh > 0) + (c.lRvCh > 0) + (c.lTlCh > 0) + (c.lTrCh > 0);
+  if (used) snprintf(b, n, "%d lights", used);
+  else snprintf(b, n, "none");
 }
 
 // one assignment: "T3 ABS"; several: "T1 T3 T5"
@@ -2025,7 +2350,7 @@ struct HubItem {
 enum HubId {
   H_TYPE, H_STEER, H_THR, H_ENGINE, H_LAUNCH, H_ABS, H_TC, H_4WS, H_ESC, H_GYRO,
   H_BMIX, H_KEYS, H_KNOBS, H_LAPS, H_SAFETY, H_CH, H_TEMPLATE, H_SERVOS, H_RACING,
-  H_QUICK, H_WIZARD, H_COPY, H_RACE, H_COUNT
+  H_QUICK, H_WIZARD, H_COPY, H_RACE, H_TANK, H_AUX, H_LIGHTS, H_COUNT
 };
 
 static void sumQuick(char * b, size_t n)
@@ -2069,6 +2394,11 @@ static const HubItem hubItems[H_COUNT] = {
    "Copies another model's car type and CAR SETUP settings to this model (not its "
    "channels, end points or mixes). ENTER twice on the model to copy from."},
   {"Race timer", sumRace, menuCarRace, &scrRace},
+  {"Tank mix", sumTank, menuCarTank, &scrTank},
+  {"Aux channels", sumAux, menuCarAuxList, nullptr,
+   "Four spare channels driven by a switch, a knob or the trims (winch, gearbox, horn, "
+   "servo-switched lights...). ENTER opens the list."},
+  {"Lights", sumLights, menuCarLights, &scrLights},
 };
 
 #define HUB_ROWS ((int)H_COUNT)
@@ -2077,20 +2407,20 @@ static const HubItem hubItems[H_COUNT] = {
 static const uint8_t hubOrder[CAR_TYPE_COUNT][H_COUNT] = {
   // race
   {H_TYPE, H_SERVOS, H_STEER, H_THR, H_LAPS, H_RACE, H_QUICK, H_RACING, H_ABS, H_TC,
-   H_LAUNCH, H_ENGINE, H_KEYS, H_KNOBS, H_4WS, H_ESC, H_GYRO, H_BMIX, H_SAFETY, H_CH,
-   H_TEMPLATE, H_WIZARD, H_COPY},
+   H_LAUNCH, H_ENGINE, H_KEYS, H_KNOBS, H_4WS, H_ESC, H_GYRO, H_BMIX, H_LIGHTS, H_AUX,
+   H_TANK, H_SAFETY, H_CH, H_TEMPLATE, H_WIZARD, H_COPY},
   // bash
-  {H_TYPE, H_SERVOS, H_STEER, H_THR, H_ENGINE, H_TC, H_ABS, H_QUICK, H_LAUNCH, H_KEYS,
-   H_KNOBS, H_SAFETY, H_4WS, H_ESC, H_BMIX, H_GYRO, H_LAPS, H_RACE, H_RACING, H_CH,
-   H_TEMPLATE, H_WIZARD, H_COPY},
+  {H_TYPE, H_SERVOS, H_STEER, H_THR, H_ENGINE, H_TC, H_ABS, H_QUICK, H_LIGHTS, H_LAUNCH,
+   H_KEYS, H_KNOBS, H_SAFETY, H_AUX, H_4WS, H_ESC, H_BMIX, H_GYRO, H_TANK, H_LAPS, H_RACE,
+   H_RACING, H_CH, H_TEMPLATE, H_WIZARD, H_COPY},
   // crawler
-  {H_TYPE, H_SERVOS, H_STEER, H_4WS, H_THR, H_ENGINE, H_ESC, H_QUICK, H_KEYS, H_KNOBS,
-   H_SAFETY, H_TC, H_BMIX, H_GYRO, H_ABS, H_LAUNCH, H_LAPS, H_RACE, H_RACING, H_CH,
-   H_TEMPLATE, H_WIZARD, H_COPY},
+  {H_TYPE, H_SERVOS, H_STEER, H_4WS, H_THR, H_ENGINE, H_ESC, H_LIGHTS, H_AUX, H_QUICK,
+   H_KEYS, H_KNOBS, H_SAFETY, H_TANK, H_TC, H_BMIX, H_GYRO, H_ABS, H_LAUNCH, H_LAPS, H_RACE,
+   H_RACING, H_CH, H_TEMPLATE, H_WIZARD, H_COPY},
   // drift
-  {H_TYPE, H_SERVOS, H_GYRO, H_STEER, H_THR, H_QUICK, H_KEYS, H_KNOBS, H_ENGINE, H_TC,
-   H_LAUNCH, H_ABS, H_4WS, H_ESC, H_BMIX, H_LAPS, H_RACE, H_RACING, H_SAFETY, H_CH,
-   H_TEMPLATE, H_WIZARD, H_COPY},
+  {H_TYPE, H_SERVOS, H_GYRO, H_STEER, H_THR, H_QUICK, H_KEYS, H_KNOBS, H_LIGHTS, H_ENGINE,
+   H_TC, H_LAUNCH, H_ABS, H_4WS, H_ESC, H_BMIX, H_AUX, H_TANK, H_LAPS, H_RACE, H_RACING,
+   H_SAFETY, H_CH, H_TEMPLATE, H_WIZARD, H_COPY},
 };
 
 static const char * const carTypeHelp =
@@ -2176,6 +2506,11 @@ void carSetupDrawHelp(int k)
     helpBody = carTypeHelp;
   }
   menuCarHelp(EVT_ENTRY);
+}
+void carSetupRunAux(int n, event_t event)
+{
+  if (n < 0) menuCarAuxList(event);
+  else auxMenus[n](event);
 }
 void carSetupRunServo(int ch, event_t event)
 {

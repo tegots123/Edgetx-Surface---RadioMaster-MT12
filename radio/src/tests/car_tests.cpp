@@ -20,6 +20,7 @@
 #include "simulcd.h"
 #include "stb/stb_image_write.h"
 #include "location.h"
+#include "hal/adc_driver.h"
 
 #include <stdlib.h>
 #include <filesystem>
@@ -27,7 +28,7 @@
 #include <string>
 #include <vector>
 
-static constexpr uint8_t NCH = 6;
+static constexpr uint8_t NCH = 16;
 
 class CarTest : public EdgeTxTest
 {
@@ -823,8 +824,366 @@ extern const char * carSetupItemLabel(int k);
 extern void carSetupRunItem(int k, event_t event);
 extern void carSetupDrawHelp(int k);
 extern void carSetupRunServo(int ch, event_t event);
+extern void carSetupRunAux(int n, event_t event);
 
 // editing on a setup screen with the real key handling
+// ---- curves, brake speed, trans brake, second servo, brake channels,
+// tank, aux channels, lights
+
+TEST_F(CarTest, KnobAndKeyFunctionsSurviveSaveAndLoad)
+{
+  carSettings.kn1Fn = CAR_KNOB_ST_EXPO;        // the last knob function
+  carSettings.key1 = CAR_KEY_COUNT - 1;        // the last key function
+  carSettings.a1Src = CAR_AUX_SRC_KEY;
+  carSettings.lFrSw = SWSRC_ON;
+  CarSettings saved = carSettings;
+  carSettingsChanged();
+  carPeriodic();
+  carSettingsLoad();
+  EXPECT_EQ(carSettings.kn1Fn, CAR_KNOB_ST_EXPO);
+  EXPECT_EQ(carSettings.key1, CAR_KEY_COUNT - 1);
+  EXPECT_EQ(memcmp(&saved, &carSettings, sizeof(saved)), 0);
+}
+
+TEST_F(CarTest, EverySettingChangedStillSaves)
+{
+  // all settings away from their defaults: nothing is dropped on save
+#define CAR_SET(f, k, mn, mx, d) carSettings.f = (d) != (mx) ? (mx) : (mn);
+  CAR_SETTINGS(CAR_SET)
+#undef CAR_SET
+  // switch settings: a switch the loader can name back
+#define CAR_SW(f, k, mn, mx, d) if ((mn) == -512 && (mx) == 512) carSettings.f = SWSRC_ON;
+  CAR_SETTINGS(CAR_SW)
+#undef CAR_SW
+  CarSettings saved = carSettings;
+  carSettingsChanged();
+  carPeriodic();
+  carSettingsLoad();
+  EXPECT_EQ(memcmp(&saved, &carSettings, sizeof(saved)), 0);
+}
+
+TEST_F(CarTest, SteeringPointCurve)
+{
+  carSettings.stCurve = 1;
+  carSettings.stP1 = 10;
+  carSettings.stP2 = 30;
+  carSettings.stP3 = 60;
+  run(1000, 0, 0);
+  run(1001, 256, 0);
+  EXPECT_EQ(out(0), 102);                     // 25 % wheel: 10 %
+  run(1002, -512, 0);
+  EXPECT_EQ(out(0), -307);                    // 50 % the other way: -30 %
+  run(1003, 1024, 0);
+  EXPECT_EQ(out(0), 1024);
+  carSettings.stDr = 50;                      // dual rate after the curve
+  run(1004, 768, 0);
+  EXPECT_EQ(out(0), 307);
+}
+
+TEST_F(CarTest, ThrottlePointCurves)
+{
+  carSettings.thFwdCurve = 1;
+  carSettings.thF1 = 10;
+  carSettings.thF2 = 30;
+  carSettings.thF3 = 60;
+  carSettings.thBrkCurve = 1;
+  carSettings.thB1 = 50;
+  carSettings.thB2 = 80;
+  carSettings.thB3 = 90;
+  run(1000, 0, 0);
+  run(1001, 0, 512);
+  EXPECT_EQ(out(1), 307);
+  run(1002, 0, -256);
+  EXPECT_EQ(out(1), -512);
+  EXPECT_EQ(carShapeThrottleStatic(carSettings, 512), 307);
+}
+
+TEST_F(CarTest, BrakeSpeedSlowsTheBrakeOnly)
+{
+  carSettings.thBrkSpd = 20;                  // 0.20 s to full brake
+  uint32_t t = 1000;
+  run(t, 0, 0);
+  for (int i = 0; i < 100; i++) run(++t, 0, -1024);
+  EXPECT_NEAR(out(1), -512, 6);               // half way after 0.1 s
+  do {
+    run(++t, 0, -1024);
+  } while (out(1) > -1024 && t < 3000);
+  EXPECT_NEAR((int)(t - 1000), 200, 3);       // full brake after 0.2 s
+  run(++t, 0, 0);                             // released at once
+  EXPECT_EQ(out(1), 0);
+}
+
+TEST_F(CarTest, AbsOnlyWithTheSteeringTurned)
+{
+  carSettings.absOn = 1;
+  carSettings.absDelay = 0;
+  carSettings.absSteer = 50;
+  uint32_t t = 1000;
+  run(t, 0, 0);
+  int pulses = 0;
+  for (int i = 0; i < 300; i++) {
+    run(++t, 0, -1024);                       // straight: full brake
+    if (out(1) != -1024) pulses++;
+  }
+  EXPECT_EQ(pulses, 0);
+  for (int i = 0; i < 300; i++) {
+    run(++t, 700, -1024);                     // turned 68 %: ABS pulses
+    if (out(1) != -1024) pulses++;
+  }
+  EXPECT_GT(pulses, 50);
+}
+
+TEST_F(CarTest, TransBrakeHoldsThenLaunches)
+{
+  carSettings.transSw = SWSRC_ON;
+  carSettings.transPos = -20;
+  carSettings.thLaunch = 40;
+  carSettings.lcHold = 50;                    // 0.5 s
+  carSettings.lcRamp = 0;
+  uint32_t t = 1000;
+  run(t, 0, 0);
+  run(++t, 0, 1024);                          // trigger pulled, trans brake held
+  EXPECT_EQ(out(1), -204);
+  EXPECT_EQ(carLaunchState(), CAR_LAUNCH_READY);
+  carSettings.transSw = SWSRC_NONE;           // released: the launch
+  run(++t, 0, 1024);
+  EXPECT_EQ(carLaunchState(), CAR_LAUNCH_ACTIVE);
+  EXPECT_EQ(out(1), 409);
+  for (int i = 0; i < 510; i++) run(++t, 0, 1024);
+  EXPECT_EQ(out(1), 1024);                    // after the hold: the trigger
+  run(++t, 0, 0);                             // back to neutral: launch done
+  run(++t, 0, 0);
+  EXPECT_EQ(carLaunchState(), CAR_LAUNCH_OFF);
+}
+
+TEST_F(CarTest, LaunchProfile)
+{
+  carSettings.thLaunch = 40;
+  carSettings.lp1 = 60;
+  carSettings.lp2 = 80;
+  carSettings.lp3 = 100;
+  carSettings.lcHold = 30;                    // 0.3 s
+  EXPECT_EQ(carLaunchPowerStatic(carSettings, 0), 40);
+  EXPECT_EQ(carLaunchPowerStatic(carSettings, 50), 50);
+  EXPECT_EQ(carLaunchPowerStatic(carSettings, 100), 60);
+  EXPECT_EQ(carLaunchPowerStatic(carSettings, 200), 80);
+  EXPECT_EQ(carLaunchPowerStatic(carSettings, 300), 100);
+  carSettings.lp2 = 0;                        // 0: keeps the level before
+  EXPECT_EQ(carLaunchPowerStatic(carSettings, 200), 60);
+}
+
+TEST_F(CarTest, SecondSteeringServoWithAckermann)
+{
+  carSettings.st2Ch = 3;
+  carSettings.st2Ack = 20;
+  run(1000, 0, 0);
+  run(1001, 512, 0);
+  EXPECT_EQ(out(0), 409);                     // its wheel is the outer one
+  EXPECT_EQ(out(2), 512);
+  run(1002, -512, 0);
+  EXPECT_EQ(out(0), -512);
+  EXPECT_EQ(out(2), -409);
+}
+
+TEST_F(CarTest, BrakeMixDelayAndAbs)
+{
+  carSettings.bmixCh = 3;
+  carSettings.bmixDelay = 10;                 // 0.10 s
+  carSettings.bmixAbs = 0;                    // no ABS pulses on it
+  carSettings.bmix2Ch = 4;
+  carSettings.bmix2Rate = -50;
+  carSettings.absOn = 1;
+  carSettings.absDelay = 0;
+  uint32_t t = 1000;
+  run(t, 0, 0);
+  run(++t, 0, -1024);
+  EXPECT_EQ(out(2), 0);                       // waits
+  EXPECT_EQ(out(3), 512);                     // the second one has no delay
+  bool mixPulsed = false, mainPulsed = false;
+  for (int i = 0; i < 300; i++) {
+    run(++t, 0, -1024);
+    if (i > 100 && out(2) != -1024) mixPulsed = true;
+    if (out(1) != -1024) mainPulsed = true;
+  }
+  EXPECT_TRUE(mainPulsed);
+  EXPECT_FALSE(mixPulsed);
+  EXPECT_EQ(out(2), -1024);
+}
+
+TEST_F(CarTest, TankMixing)
+{
+  carSettings.tankCh = 3;
+  run(1000, 0, 0);
+  run(1001, 0, 512);
+  EXPECT_EQ(out(1), 512);
+  EXPECT_EQ(out(2), 512);
+  run(1002, 256, 512);
+  EXPECT_EQ(out(1), 768);
+  EXPECT_EQ(out(2), 256);
+  run(1003, 512, 0);                          // turn on the spot
+  EXPECT_EQ(out(1), 512);
+  EXPECT_EQ(out(2), -512);
+}
+
+TEST_F(CarTest, AuxFollowsASwitchAtItsSpeed)
+{
+  carSettings.a1Ch = 5;
+  carSettings.a1Src = CAR_AUX_SRC_SW + 0;     // SA (3 positions)
+  carSettings.a1P2 = 20;
+  simuSetSwitch(0, -1);
+  run(1000, 0, 0);
+  EXPECT_EQ(out(4), -1024);
+  simuSetSwitch(0, 0);
+  run(1001, 0, 0);
+  EXPECT_EQ(out(4), 204);
+  simuSetSwitch(0, 1);
+  run(1002, 0, 0);
+  EXPECT_EQ(out(4), 1024);
+  carSettings.a1Spd = 10;                     // 1.0 s end to end
+  simuSetSwitch(0, -1);
+  uint32_t t = 1002;
+  const uint32_t t0 = t;
+  for (int i = 0; i < 500; i++) run(++t, 0, 0);
+  EXPECT_NEAR(out(4), 0, 4);
+  do {
+    run(++t, 0, 0);
+  } while (out(4) > -1024 && t < 5000);
+  EXPECT_NEAR((int)(t - t0), 1000, 5);
+  simuSetSwitch(0, -1);
+}
+
+TEST_F(CarTest, AuxToggleAndKeys)
+{
+  carSettings.a1Ch = 5;
+  carSettings.a1Src = CAR_AUX_SRC_SW + 1;     // SB
+  carSettings.a1Mode = CAR_AUX_TOGGLE;
+  simuSetSwitch(1, -1);
+  run(1000, 0, 0);
+  EXPECT_EQ(out(4), -1024);
+  simuSetSwitch(1, 1);                        // pressed: on
+  run(1001, 0, 0);
+  EXPECT_EQ(out(4), 1024);
+  simuSetSwitch(1, -1);                       // let go: stays on
+  run(1002, 0, 0);
+  EXPECT_EQ(out(4), 1024);
+  simuSetSwitch(1, 1);                        // again: off
+  run(1003, 0, 0);
+  EXPECT_EQ(out(4), -1024);
+  simuSetSwitch(1, -1);
+
+  carSettings.a2Ch = 6;
+  carSettings.a2Src = CAR_AUX_SRC_KEY;
+  carSettings.key4 = CAR_KEY_AUX2;
+  run(1004, 0, 0);
+  EXPECT_EQ(out(5), -1024);
+  EXPECT_TRUE(carTrackKey(3, true, true));    // up: position 2
+  run(1005, 0, 0);
+  EXPECT_EQ(out(5), 0);
+  carTrackKey(3, true, true);                 // up: position 3
+  carTrackKey(3, true, true);                 // stays at 3
+  run(1006, 0, 0);
+  EXPECT_EQ(out(5), 1024);
+  carTrackKey(3, false, true);
+  run(1007, 0, 0);
+  EXPECT_EQ(out(5), 0);
+}
+
+TEST_F(CarTest, AuxFromAKnob)
+{
+  ASSERT_TRUE(carKnobUsable(0));
+  carSettings.a1Ch = 5;
+  carSettings.a1Src = CAR_AUX_SRC_POT + 0;    // S1
+  carSettings.a1P1 = -50;
+  carSettings.a1P2 = 0;
+  carSettings.a1P3 = 100;
+  int16_t & pot = calibratedAnalogs[adcGetInputOffset(ADC_INPUT_FLEX)];
+  pot = -1024;
+  run(1000, 0, 0);
+  EXPECT_EQ(out(4), -512);
+  pot = 512;
+  run(1001, 0, 0);
+  EXPECT_EQ(out(4), 512);
+  pot = 0;
+}
+
+TEST_F(CarTest, FrontLightsSteadyOrBlinking)
+{
+  carSettings.lFrCh = 6;
+  carSettings.lFrSw = SWSRC_ON;
+  run(1000, 0, 0);
+  EXPECT_EQ(out(5), 1024);
+  EXPECT_TRUE(carLightsOn() & CAR_LIGHT_FRONT);
+  carSettings.lFrBlink = 1;                   // 0.5 s on, 0.5 s off
+  run(2100, 0, 0);
+  EXPECT_EQ(out(5), 1024);
+  run(2600, 0, 0);
+  EXPECT_EQ(out(5), -1024);
+  carSettings.lFrBlink = 2;                   // blinks only by its switch
+  carSettings.lFrBlSw = SWSRC_NONE;
+  run(2601, 0, 0);
+  EXPECT_EQ(out(5), 1024);
+  carSettings.lFrSw = SWSRC_NONE;             // no switch: always on
+  carSettings.lFrBlink = 0;
+  run(2602, 0, 0);
+  EXPECT_EQ(out(5), 1024);
+}
+
+TEST_F(CarTest, BrakeAndReverseLights)
+{
+  carSettings.lBrCh = 7;
+  carSettings.lRvCh = 8;
+  run(1000, 0, 0);
+  EXPECT_EQ(out(6), -1024);
+  run(1001, 0, -500);                         // brake
+  EXPECT_EQ(out(6), 1024);
+  EXPECT_EQ(out(7), -1024);
+  run(1002, 0, 0);
+  run(1003, 0, -500);                         // brake again: reverse
+  EXPECT_EQ(out(6), -1024);
+  EXPECT_EQ(out(7), 1024);
+  run(1004, 0, 300);                          // forward: no more reverse
+  run(1005, 0, -500);
+  EXPECT_EQ(out(6), 1024);
+  EXPECT_EQ(out(7), -1024);
+}
+
+TEST_F(CarTest, DimTailLightBrightWhenBraking)
+{
+  carSettings.lRrCh = 7;
+  carSettings.lRrLvl = 30;
+  carSettings.lBrCh = 7;                      // the same channel
+  run(1000, 0, 0);
+  EXPECT_EQ(out(6), -410);                    // 30 %
+  run(1001, 0, -500);
+  EXPECT_EQ(out(6), 1024);
+  EXPECT_TRUE(carChannelOwned(carSettings, &carSettings.lBrCh));
+}
+
+TEST_F(CarTest, TurnSignalsAndHazard)
+{
+  carSettings.lTlCh = 9;
+  carSettings.lTrCh = 10;
+  run(1000, -600, 0);                         // turned left beyond 40 %
+  EXPECT_EQ(out(8), 1024);
+  EXPECT_EQ(out(9), -1024);
+  run(1600, -600, 0);                         // blink off phase
+  EXPECT_EQ(out(8), -1024);
+  run(2000, 0, 0);
+  EXPECT_EQ(out(8), -1024);
+  carSettings.lHzSw = SWSRC_ON;
+  run(2001, 0, 0);
+  EXPECT_EQ(out(8), 1024);
+  EXPECT_EQ(out(9), 1024);
+}
+
+TEST_F(CarTest, LightsGiveWayToOtherFunctions)
+{
+  carSettings.gyroCh = 6;
+  carSettings.lFrCh = 6;
+  EXPECT_FALSE(carChannelOwned(carSettings, &carSettings.lFrCh));
+  EXPECT_EQ(carChannelUser(carSettings, 6), CAR_CH_GYRO);
+}
+
 // ---- laps without EasyLap, race timer, run summary, setup name
 
 class CarTimingTest : public CarTest
@@ -1393,6 +1752,124 @@ TEST_F(CarTest, Screenshots)
     simuFatfsSetPaths(TESTS_PATH, nullptr);
     std::error_code ec;
     std::filesystem::remove_all(sd, ec);
+  }
+
+  // stage 4 screens: curves, launch profile and trans brake, brake mix,
+  // aux channels and lights
+  {
+    auto setupShot = [&](const char * label, int pos, const std::string & name) {
+      for (int k = 1; k < carSetupItemCount(); k++) {
+        if (strcmp(carSetupItemLabel(k), label)) continue;
+        lcdClear();
+        menuVerticalPosition = pos;
+        menuVerticalOffset = max(0, pos - (NUM_BODY_LINES - 1));
+        s_editMode = 0;
+        carSetupRunItem(k, 0);
+        shot(dir, name);
+      }
+    };
+    carPopupHide();
+    carSettings.stCurve = 1;
+    carSettings.stP1 = 15;
+    carSettings.stP2 = 40;
+    carSettings.stP3 = 70;
+    carSettings.st2Ch = 5;
+    carSettings.st2Ack = 15;
+    run(7000, 0, 0);
+    setupShot("Steering", 0, "setup_steering_points");
+    setupShot("Steering", 9, "setup_steering_points_2");
+    carSettings.thFwdCurve = 1;
+    carSettings.thF1 = 35;
+    carSettings.thF2 = 60;
+    carSettings.thF3 = 82;
+    carSettings.thBrkSpd = 15;
+    run(7001, 0, 0);
+    setupShot("Throttle", 4, "setup_throttle_points");
+    setupShot("Throttle", 11, "setup_throttle_points_2");
+    carSettings.thLaunch = 30;
+    carSettings.lp1 = 45;
+    carSettings.lp2 = 70;
+    carSettings.lp3 = 90;
+    carSettings.lcHold = 60;
+    carSettings.transSw = SWSRC_ON;
+    carSettings.transPos = -25;
+    run(7002, 0, 0);
+    setupShot("Launch", 3, "setup_launch_profile");
+    setupShot("Launch", 8, "setup_launch_trans");
+    carSettings.transSw = SWSRC_NONE;
+    carSettings.thLaunch = 0;
+    carSettings.bmixCh = 6;
+    carSettings.bmixDelay = 8;
+    carSettings.bmix2Ch = 7;
+    carSettings.bmix2Rate = -80;
+    run(7003, 0, -600);
+    setupShot("Brake mix", 0, "setup_brakemix_two");
+    carSettings.bmixCh = carSettings.bmix2Ch = 0;
+    carSettings.st2Ch = 0;
+    carSettings.stCurve = carSettings.thFwdCurve = 0;
+    carSettings.thBrkSpd = 0;
+
+    carSettings.tankCh = 3;
+    carSettings.ws4Ch = 0;
+    run(7004, 300, 400);
+    setupShot("Tank mix", 0, "setup_tank_on");
+    carSettings.tankCh = 0;
+
+    // aux: a winch on SA (3 positions) and a horn on SB (momentary)
+    carSettings.a1Ch = 5;
+    carSettings.a1Src = CAR_AUX_SRC_SW + 0;
+    carSettings.a1Spd = 20;
+    carSettings.a2Ch = 6;
+    carSettings.a2Src = CAR_AUX_SRC_SW + 1;
+    carSettings.a2Mode = CAR_AUX_MOMENTARY;
+    carSettings.a3Ch = 7;
+    carSettings.a3Src = CAR_AUX_SRC_KEY;
+    carSettings.key4 = CAR_KEY_AUX3;
+    simuSetSwitch(0, 1);
+    for (uint32_t t = 7005; t < 9100; t++) run(t, 0, 0);
+    lcdClear();
+    menuVerticalPosition = 0;
+    menuVerticalOffset = 0;
+    carSetupRunAux(-1, 0);
+    shot(dir, "aux_list");
+    lcdClear();
+    s_editMode = 0;
+    carSetupRunAux(0, EVT_ENTRY);
+    lcdClear();
+    carSetupRunAux(0, 0);
+    shot(dir, "aux_1");
+    lcdClear();
+    carSetupRunAux(1, EVT_ENTRY);
+    lcdClear();
+    carSetupRunAux(1, 0);
+    shot(dir, "aux_2");
+    simuSetSwitch(0, -1);
+    carSettings.a1Ch = carSettings.a2Ch = carSettings.a3Ch = 0;
+    carSettings.key4 = 0;
+
+    // lights: front on SA (blinking with SA down), dim tail + brake on one
+    // channel, reverse, turn signals
+    carSettings.lFrCh = 8;
+    carSettings.lFrSw = SWSRC_ON;
+    carSettings.lFrBlink = 2;
+    carSettings.lRrCh = 9;
+    carSettings.lRrSw = SWSRC_ON;
+    carSettings.lRrLvl = 30;
+    carSettings.lBrCh = 9;
+    carSettings.lRvCh = 10;
+    carSettings.lTlCh = 11;
+    carSettings.lTrCh = 12;
+    run(10000, -700, -500);                   // braking, turned left
+    setupShot("Lights", 0, "setup_lights_on");
+    setupShot("Lights", 9, "setup_lights_2");
+    setupShot("Lights", 17, "setup_lights_3");
+    memset(&carSettings.lFrCh, 0, sizeof(int16_t));
+    carSettings.lFrCh = carSettings.lRrCh = carSettings.lBrCh = carSettings.lRvCh = 0;
+    carSettings.lTlCh = carSettings.lTrCh = 0;
+    carSettings.lFrSw = carSettings.lRrSw = SWSRC_NONE;
+    carSettings.lFrBlink = 0;
+    carSettings.lRrLvl = 100;
+    run(10001, 0, 0);
   }
 
   // traction in ramp mode (rows change)

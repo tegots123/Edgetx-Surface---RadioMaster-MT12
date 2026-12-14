@@ -33,6 +33,7 @@ bool carQuickPick = false;
 const char * const carKeyNames[CAR_KEY_COUNT] = {
   "Trim", "ST D/R", "ST expo", "TH fwd", "Brake", "Punch", "Neut brk",
   "ABS", "Traction", "Gyro", "4WS mode", "ESC mode", "Lap tgt", "Lap",
+  "Aux 1", "Aux 2", "Aux 3", "Aux 4",
 };
 const char * const car4wsModeNames[4] = {"Front", "Counter", "Crab", "Rear"};
 const char * const carEscModeNames[3] = {"4WD", "Front", "Rear"};
@@ -106,7 +107,8 @@ void carSettingsChanged()
 
 static void carSettingsSave()
 {
-  char buf[1024];
+  // every setting away from its default fits (static: not on the task stack)
+  static char buf[2048];
   int len = 0;
   buf[0] = '\0';
   // only values that differ from the default are written
@@ -136,19 +138,52 @@ bool carChannelValid(int16_t ch)
 }
 
 const char * const carChannelUserNames[] = {
-  "free", "Steering", "Throttle", "4WS", "Dual ESC", "Gyro", "Brake mix",
+  "free", "Steering", "Throttle", "4WS", "Dual ESC", "Gyro", "Brake mix", "Brake mix 2",
+  "Steering 2", "Tank", "Aux 1", "Aux 2", "Aux 3", "Aux 4", "Lights",
 };
+
+struct ChannelSlot { const int16_t * f; CarChannelUser u; };
+
+// every channel setting, in the order that decides who owns a channel
+static uint8_t channelOrder(const CarSettings & c, ChannelSlot * o)
+{
+  uint8_t n = 0;
+  o[n++] = {&c.stCh, CAR_CH_STEERING};
+  o[n++] = {&c.thCh, CAR_CH_THROTTLE};
+  o[n++] = {&c.ws4Ch, CAR_CH_4WS};
+  o[n++] = {&c.escCh, CAR_CH_ESC};
+  o[n++] = {&c.gyroCh, CAR_CH_GYRO};
+  o[n++] = {&c.bmixCh, CAR_CH_BRAKEMIX};
+  o[n++] = {&c.bmix2Ch, CAR_CH_BRAKEMIX2};
+  o[n++] = {&c.st2Ch, CAR_CH_STEER2};
+  o[n++] = {&c.tankCh, CAR_CH_TANK};
+  o[n++] = {&c.a1Ch, CAR_CH_AUX1};
+  o[n++] = {&c.a2Ch, CAR_CH_AUX2};
+  o[n++] = {&c.a3Ch, CAR_CH_AUX3};
+  o[n++] = {&c.a4Ch, CAR_CH_AUX4};
+  o[n++] = {&c.lFrCh, CAR_CH_LIGHTS};
+  o[n++] = {&c.lRrCh, CAR_CH_LIGHTS};
+  o[n++] = {&c.lBrCh, CAR_CH_LIGHTS};
+  o[n++] = {&c.lRvCh, CAR_CH_LIGHTS};
+  o[n++] = {&c.lTlCh, CAR_CH_LIGHTS};
+  o[n++] = {&c.lTrCh, CAR_CH_LIGHTS};
+  return n;
+}
+
+bool carIsLightChannel(const CarSettings & c, const int16_t * chField)
+{
+  return chField == &c.lFrCh || chField == &c.lRrCh || chField == &c.lBrCh ||
+         chField == &c.lRvCh || chField == &c.lTlCh || chField == &c.lTrCh;
+}
 
 CarChannelUser carChannelUser(const CarSettings & c, int16_t ch, const int16_t * except)
 {
   if (!carChannelValid(ch)) return CAR_CH_FREE;
-  struct { const int16_t * f; CarChannelUser u; } order[] = {
-    {&c.stCh, CAR_CH_STEERING}, {&c.thCh, CAR_CH_THROTTLE}, {&c.ws4Ch, CAR_CH_4WS},
-    {&c.escCh, CAR_CH_ESC}, {&c.gyroCh, CAR_CH_GYRO}, {&c.bmixCh, CAR_CH_BRAKEMIX},
-  };
-  for (auto & o : order) {
-    if (o.f == except) continue;
-    if (*o.f == ch) return o.u;
+  ChannelSlot order[20];
+  uint8_t n = channelOrder(c, order);
+  for (uint8_t i = 0; i < n; i++) {
+    if (order[i].f == except) continue;
+    if (*order[i].f == ch) return order[i].u;
   }
   return CAR_CH_FREE;
 }
@@ -156,11 +191,14 @@ CarChannelUser carChannelUser(const CarSettings & c, int16_t ch, const int16_t *
 bool carChannelOwned(const CarSettings & c, const int16_t * chField)
 {
   if (!carChannelValid(*chField)) return false;
-  // owned when no function before it in the order uses the same channel
-  const int16_t * order[] = {&c.stCh, &c.thCh, &c.ws4Ch, &c.escCh, &c.gyroCh, &c.bmixCh};
-  for (const int16_t * f : order) {
-    if (f == chField) return true;
-    if (*f == *chField) return false;
+  // owned when no function before it in the order uses the same channel;
+  // lights only give way to the functions that are not lights
+  const bool light = carIsLightChannel(c, chField);
+  ChannelSlot order[20];
+  uint8_t n = channelOrder(c, order);
+  for (uint8_t i = 0; i < n; i++) {
+    if (order[i].f == chField) return true;
+    if (*order[i].f == *chField && !(light && order[i].u == CAR_CH_LIGHTS)) return false;
   }
   return true;
 }
@@ -227,6 +265,21 @@ static uint32_t absStartMs = 0;    // brake passed the ABS point
 static uint32_t tcStartMs = 0;     // throttle passed the traction point
 static CarLaunchState launchState = CAR_LAUNCH_OFF;
 static uint32_t launchStartMs = 0;
+static bool transHeld = false;     // trans brake held in the last cycle
+static bool launchByTrans = false; // released trans brake arms the launch
+static int32_t brkPosQ = 0;        // brake after the brake speed (<= 0), 1/256
+static int32_t brkNoAbs = 0;       // brake movement before the ABS pulses
+static uint32_t brakeStartMs = 0;  // trigger went into the brake side
+static int32_t wheelNow = 0;       // steering wheel this cycle (ABS steering)
+static bool escReverse = false;    // ESC in reverse (reverse lights)
+static bool brakedOnce = false;    // braked, then back to neutral
+static bool lastTrigBrake = false;
+static int32_t auxQ[4];            // aux outputs after their speed, 1/256
+static uint8_t auxPos[4];          // aux position 0..2 (keys, toggle)
+static int8_t auxLastSw[4];        // aux switch position last cycle (-1 none)
+static int16_t auxOut[4];          // aux outputs for the screens, -100..100
+static uint8_t lightsOn = 0;       // CarLightBits
+static CarSettings mixSettings;    // the mixer's copy (not on its small stack)
 static CarSettings effective;      // carSettings with knob overrides
 static int16_t knobLast[4];
 static bool knobPrimed = false;
@@ -247,6 +300,16 @@ void carResetState()
   absStartMs = tcStartMs = 0;
   launchState = CAR_LAUNCH_OFF;
   launchStartMs = 0;
+  transHeld = launchByTrans = false;
+  brkPosQ = brkNoAbs = 0;
+  brakeStartMs = 0;
+  wheelNow = 0;
+  escReverse = brakedOnce = lastTrigBrake = false;
+  memset(auxQ, 0, sizeof(auxQ));
+  memset(auxPos, 0, sizeof(auxPos));
+  memset(auxLastSw, -1, sizeof(auxLastSw));
+  memset(auxOut, 0, sizeof(auxOut));
+  lightsOn = 0;
   effective = carSettings;
   knobPrimed = false;
 }
@@ -315,11 +378,29 @@ static void applyKnobs(CarSettings & e)
   knobPrimed = true;
 }
 
+// 5-point curve on 0..RESX: (0,0), (25 %, p1), (50 %, p2), (75 %, p3),
+// (100 %, 100 %); p in %
+static int32_t pointCurve(int32_t x, int16_t p1, int16_t p2, int16_t p3)
+{
+  const int32_t q = RESX / 4;
+  const int32_t pts[5] = {0, pct(RESX, p1), pct(RESX, p2), pct(RESX, p3), RESX};
+  int32_t a = limit<int32_t>(0, x, RESX);
+  int32_t i = min<int32_t>(3, a / q);
+  return pts[i] + (pts[i + 1] - pts[i]) * (a - i * q) / q;
+}
+
+// symmetric: the same curve on both sides of centre
+static int32_t pointCurveSym(int32_t x, int16_t p1, int16_t p2, int16_t p3)
+{
+  return x < 0 ? -pointCurve(-x, p1, p2, p3) : pointCurve(x, p1, p2, p3);
+}
+
 // ---- throttle shaping shared by the car and the preview graphs
 static int32_t fwdShape(const CarSettings & c, int32_t x)
 {
   x = min<int32_t>(RESX, x * 100 / c.thFwdFull);           // full throttle at
-  if (c.thFwdExpo) x = expo(x, c.thFwdExpo);
+  if (c.thFwdCurve) x = pointCurve(x, c.thF1, c.thF2, c.thF3);
+  else if (c.thFwdExpo) x = expo(x, c.thFwdExpo);
   if (c.thPunch) {
     // jump to the punch level off neutral; full trigger stays full
     int32_t p = pct(RESX, c.thPunch);
@@ -331,7 +412,8 @@ static int32_t fwdShape(const CarSettings & c, int32_t x)
 static int32_t brkShape(const CarSettings & c, int32_t x)
 {
   x = max<int32_t>(-RESX, x * 100 / c.thBrkFull);          // full brake at
-  if (c.thBrkExpo) x = expo(x, c.thBrkExpo);
+  if (c.thBrkCurve) x = -pointCurve(-x, c.thB1, c.thB2, c.thB3);
+  else if (c.thBrkExpo) x = expo(x, c.thBrkExpo);
   return x;
 }
 
@@ -365,7 +447,8 @@ int32_t carShapeThrottleStatic(const CarSettings & c, int32_t x)
 // channel's output limits (Car Setup > Servos), applied after the car layer.
 int32_t carShapeSteeringStatic(const CarSettings & c, int32_t x)
 {
-  if (c.stExpo) x = expo(x, c.stExpo);
+  if (c.stCurve) x = pointCurveSym(x, c.stP1, c.stP2, c.stP3);
+  else if (c.stExpo) x = expo(x, c.stExpo);
   return pct(x, c.stDr);
 }
 
@@ -412,12 +495,18 @@ static int32_t carSteering(const CarSettings & c, int32_t wheel, int32_t x, uint
 
 static void updateLaunch(const CarSettings & c, int32_t trig, uint32_t now)
 {
-  bool armed = c.thLaunch > 0 && swOn(c.thLaunchSw);
+  // armed by its switch, or by the trans brake that was just released
+  bool armed = c.thLaunch > 0 && (swOn(c.thLaunchSw) || launchByTrans);
   if (!armed) {
     launchState = CAR_LAUNCH_OFF;
     return;
   }
   bool neutral = abs(trig) <= NEUTRAL_BAND;
+  if (launchByTrans && neutral && launchState == CAR_LAUNCH_ACTIVE) {
+    launchByTrans = false;            // the launch after the trans brake is done
+    launchState = CAR_LAUNCH_OFF;
+    return;
+  }
   switch (launchState) {
     case CAR_LAUNCH_OFF:
       // arming with the trigger pulled waits for neutral first
@@ -433,6 +522,26 @@ static void updateLaunch(const CarSettings & c, int32_t trig, uint32_t now)
       if (neutral) launchState = CAR_LAUNCH_READY;
       break;
   }
+}
+
+// launch power at t ms into the hold (%): the launch throttle, then the
+// profile points at 1/3, 2/3 and the end of the hold (0 = keep the last)
+static int32_t launchPower(const CarSettings & c, uint32_t t, uint32_t hold)
+{
+  int32_t p[4] = {c.thLaunch, c.lp1, c.lp2, c.lp3};
+  for (int i = 1; i < 4; i++)
+    if (!p[i]) p[i] = p[i - 1];
+  if (!hold || t >= hold) return p[3];
+  uint32_t seg = hold / 3 ? hold / 3 : 1;
+  uint32_t i = min<uint32_t>(2, t / seg);
+  uint32_t into = t - i * seg;
+  uint32_t len = i == 2 ? hold - 2 * seg : seg;
+  return p[i] + (p[i + 1] - p[i]) * (int32_t)into / (int32_t)(len ? len : 1);
+}
+
+int32_t carLaunchPowerStatic(const CarSettings & c, uint32_t t)
+{
+  return launchPower(c, t, (uint32_t)c.lcHold * 10);
 }
 
 // trig: the throttle trigger (no trims); x: the throttle channel value.
@@ -453,10 +562,29 @@ static int32_t carThrottle(const CarSettings & c, int32_t trig, int32_t x, uint3
     launchState = CAR_LAUNCH_OFF;
     int32_t out = pct(RESX, c.thCutPos);
     base = out - thNeutral;
+    brkNoAbs = base < 0 ? base : 0;
     return out;
   }
 
   bool idle = c.thIdleUp > 0 && swOn(c.thIdleSw);
+
+  // trans brake: held, the throttle stays at the hold position whatever the
+  // trigger does (the launch waits); released, the launch starts
+  if (swOn(c.transSw)) {
+    transHeld = true;
+    thRampQ = brkPosQ = 0;
+    absStartMs = tcStartMs = 0;
+    launchByTrans = false;
+    launchState = c.thLaunch > 0 ? CAR_LAUNCH_READY : CAR_LAUNCH_OFF;
+    base = pct(RESX, c.transPos);
+    brkNoAbs = base;
+    return thNeutral + base;
+  }
+  if (transHeld) {
+    transHeld = false;
+    launchByTrans = c.thLaunch > 0;
+  }
+
   updateLaunch(c, trig, now);
 
   if (trig > NEUTRAL_BAND) {
@@ -472,14 +600,15 @@ static int32_t carThrottle(const CarSettings & c, int32_t trig, int32_t x, uint3
 
     bool launchHold = false;
     if (launchState == CAR_LAUNCH_ACTIVE) {
-      // launch: hold at the launch throttle, then ramp up to the trigger
+      // launch: hold at the launch throttle (or its profile), then ramp up
+      // to the trigger
       uint32_t t = now - launchStartMs;
       uint32_t hold = (uint32_t)c.lcHold * 10, ramp = (uint32_t)c.lcRamp * 10;
-      int32_t l = pct(RESX, c.thLaunch);
       if (t < hold) {
-        y = min<int32_t>(y, l);
+        y = min<int32_t>(y, pct(RESX, launchPower(c, t, hold)));
         launchHold = true;
       } else if (t < hold + ramp) {
+        int32_t l = pct(RESX, launchPower(c, hold, hold));
         y = min<int32_t>(y, l + (RESX - l) * (int32_t)(t - hold) / (int32_t)ramp);
       }
     }
@@ -510,6 +639,8 @@ static int32_t carThrottle(const CarSettings & c, int32_t trig, int32_t x, uint3
       thRampQ = y * 256;
     }
 
+    brkPosQ = 0;
+    brkNoAbs = 0;
     base = fwdFinal(c, y, idle);
     return thNeutral + base;
   }
@@ -521,11 +652,24 @@ static int32_t carThrottle(const CarSettings & c, int32_t trig, int32_t x, uint3
     if (b >= 0) {
       absStartMs = 0;
       base = b;
+      brkNoAbs = 0;
       return x;   // the channel doesn't move with the trigger: as the mixer made it
     }
     // brake / reverse
     int32_t y = brkShape(c, b);
-    if (c.absOn && swAllows(c.absSw) && -y > pct(RESX, c.absPoint)) {
+    if (c.thBrkSpd) {
+      // brake speed: the brake goes on no faster than full brake per time;
+      // it comes off at once
+      int32_t tQ = y * 256;
+      int32_t stepQ = speedStepQ(RESX, dt, c.thBrkSpd);
+      brkPosQ = tQ < brkPosQ ? max<int32_t>(tQ, brkPosQ - stepQ) : tQ;
+      y = brkPosQ / 256;
+    } else {
+      brkPosQ = y * 256;
+    }
+    brkNoAbs = pct(y, c.thBrkRate);
+    const bool absSteerOk = c.absSteer == 0 || abs(wheelNow) * 100 >= (int32_t)c.absSteer * RESX;
+    if (c.absOn && swAllows(c.absSw) && absSteerOk && -y > pct(RESX, c.absPoint)) {
       if (!absStartMs) absStartMs = now;
       uint32_t delay = (uint32_t)c.absDelay * 10;
       if (now - absStartMs >= delay &&
@@ -540,16 +684,172 @@ static int32_t carThrottle(const CarSettings & c, int32_t trig, int32_t x, uint3
 
   // trigger at rest
   absStartMs = 0;
+  brkPosQ = 0;
   base = neutralOut(c, 0, idle);
+  brkNoAbs = base < 0 ? base : 0;
   return thNeutral + base;
+}
+
+// ---- aux channels
+
+static CarAuxRef auxOf(CarSettings & c, uint8_t n)
+{
+  switch (n) {
+    case 0: return {&c.a1Ch, &c.a1Src, &c.a1Mode, &c.a1P1, &c.a1P2, &c.a1P3, &c.a1Spd};
+    case 1: return {&c.a2Ch, &c.a2Src, &c.a2Mode, &c.a2P1, &c.a2P2, &c.a2P3, &c.a2Spd};
+    case 2: return {&c.a3Ch, &c.a3Src, &c.a3Mode, &c.a3P1, &c.a3P2, &c.a3P3, &c.a3Spd};
+    default: return {&c.a4Ch, &c.a4Src, &c.a4Mode, &c.a4P1, &c.a4P2, &c.a4P3, &c.a4Spd};
+  }
+}
+
+CarAuxRef carAux(uint8_t n) { return auxOf(carSettings, n); }
+
+bool carAuxSourceAvailable(int16_t src)
+{
+  if (src == CAR_AUX_SRC_NONE || src == CAR_AUX_SRC_KEY) return true;
+  if (src >= CAR_AUX_SRC_SW && src < CAR_AUX_SRC_POT) {
+    int i = src - CAR_AUX_SRC_SW;
+    return i < switchGetMaxSwitches() && SWITCH_EXISTS(i);
+  }
+  if (src >= CAR_AUX_SRC_POT && src < CAR_AUX_SRC_KEY) return carKnobUsable(src - CAR_AUX_SRC_POT);
+  return false;
+}
+
+const char * carAuxSourceName(int16_t src)
+{
+  static char buf[16];
+  if (src >= CAR_AUX_SRC_SW && src < CAR_AUX_SRC_POT) {
+    getSwitchName(buf, src - CAR_AUX_SRC_SW);
+    return buf;
+  }
+  if (src >= CAR_AUX_SRC_POT && src < CAR_AUX_SRC_KEY) return getPotLabel(src - CAR_AUX_SRC_POT);
+  if (src == CAR_AUX_SRC_KEY) return "Keys";
+  return "---";
+}
+
+int carAuxOutput(uint8_t n) { return n < 4 ? auxOut[n] : 0; }
+
+// a key set to "Aux n": up / down step through positions 1..3 (toggle
+// mode: any press swaps 1 and 3)
+static void auxKey(uint8_t n, bool up)
+{
+  CarAuxRef a = carAux(n);
+  if (*a.src != CAR_AUX_SRC_KEY) return;
+  if (*a.mode == CAR_AUX_TOGGLE) auxPos[n] = auxPos[n] == 2 ? 0 : 2;
+  else if (up && auxPos[n] < 2) auxPos[n]++;
+  else if (!up && auxPos[n] > 0) auxPos[n]--;
+}
+
+// target of aux n now, -RESX..RESX
+static int32_t auxTarget(const CarAuxRef & a, uint8_t n)
+{
+  const int32_t pos[3] = {pct(RESX, *a.p1), pct(RESX, *a.p2), pct(RESX, *a.p3)};
+  const int16_t src = *a.src;
+  if (src >= CAR_AUX_SRC_POT && src < CAR_AUX_SRC_KEY) {
+    // a knob: positions 1, 2, 3 at its min, centre and max
+    int32_t v = limit<int32_t>(-RESX, getValue(MIXSRC_FIRST_POT + src - CAR_AUX_SRC_POT), RESX);
+    return v < 0 ? pos[1] + (pos[1] - pos[0]) * v / RESX : pos[1] + (pos[2] - pos[1]) * v / RESX;
+  }
+  if (src >= CAR_AUX_SRC_SW && src < CAR_AUX_SRC_POT) {
+    int32_t v = getValue(MIXSRC_FIRST_SWITCH + src - CAR_AUX_SRC_SW);
+    int8_t sw = v < -RESX / 2 ? 0 : (v > RESX / 2 ? 2 : 1);   // up, middle, down
+    int8_t last = auxLastSw[n];
+    auxLastSw[n] = sw;
+    switch (*a.mode) {
+      case CAR_AUX_TOGGLE:
+        // each time the switch leaves its first position
+        if (last == 0 && sw != 0) auxPos[n] = auxPos[n] == 2 ? 0 : 2;
+        return pos[auxPos[n]];
+      case CAR_AUX_MOMENTARY:
+        return sw != 0 ? pos[2] : pos[0];
+      default:
+        return pos[sw];
+    }
+  }
+  if (src == CAR_AUX_SRC_KEY) return pos[auxPos[n] % 3];
+  return 0;
+}
+
+// ---- lights
+
+uint8_t carLightsOn() { return lightsOn; }
+
+static bool blinkPhase(const CarSettings & c, uint32_t now)
+{
+  uint32_t half = (uint32_t)c.lBlink * 100;
+  return (now / (half ? half : 1)) % 2 == 0;
+}
+
+// one light: channel level (0..100) and its bit when on
+static void lightLevel(int16_t * level, int16_t ch, int lvl, uint8_t bit)
+{
+  if (lvl <= 0) return;
+  lightsOn |= bit;
+  if (!carChannelValid(ch)) return;
+  if (lvl > level[ch - 1]) level[ch - 1] = lvl;
+}
+
+static void applyLights(const CarSettings & c, int32_t * q, uint8_t count, uint32_t now,
+                        int32_t wheel, int32_t trigger)
+{
+  const bool blink = blinkPhase(c, now);
+
+  // ESC reverse: direct, or the second push to the brake side after the
+  // trigger came back to neutral (forward clears it)
+  const bool brakeSide = trigger < -NEUTRAL_BAND;
+  if (trigger > NEUTRAL_BAND) {
+    escReverse = brakedOnce = false;
+  } else if (brakeSide && !lastTrigBrake) {
+    if (c.lRvMode == 1 || brakedOnce) escReverse = true;
+    brakedOnce = true;
+  }
+  lastTrigBrake = brakeSide;
+  const bool reversing = brakeSide && escReverse;
+
+  static int16_t level[MAX_OUTPUT_CHANNELS];   // static: the mixer's stack is small
+  memset(level, 0, sizeof(level));
+  lightsOn = 0;
+
+  // front and rear: on by their switch (none = always), steady or blinking
+  auto group = [&](int16_t ch, int16_t sw, int16_t mode, int16_t blSw, int lvl, uint8_t bit) {
+    if (!carChannelValid(ch) || !swAllows(sw)) return;
+    bool blinks = mode == 1 || (mode == 2 && swOn(blSw));
+    lightLevel(level, ch, blinks && !blink ? 0 : lvl, bit);
+  };
+  group(c.lFrCh, c.lFrSw, c.lFrBlink, c.lFrBlSw, 100, CAR_LIGHT_FRONT);
+  group(c.lRrCh, c.lRrSw, c.lRrBlink, c.lRrBlSw, c.lRrLvl, CAR_LIGHT_REAR);
+
+  if (carChannelValid(c.lBrCh) && brakeSide && !reversing) lightLevel(level, c.lBrCh, 100, CAR_LIGHT_BRAKE);
+  if (carChannelValid(c.lRvCh) && reversing) lightLevel(level, c.lRvCh, 100, CAR_LIGHT_REVERSE);
+
+  // turn signals: steering beyond the point (and the enable switch), or hazard
+  const bool hazard = swOn(c.lHzSw);
+  const bool turnOk = swAllows(c.lTurnSw);
+  const int32_t pt = (int32_t)c.lTurnPt * RESX / 100;
+  bool left = hazard || (turnOk && wheel < -pt);
+  bool right = hazard || (turnOk && wheel > pt);
+  if (carChannelValid(c.lTlCh) && left && blink) lightLevel(level, c.lTlCh, 100, CAR_LIGHT_LEFT);
+  if (carChannelValid(c.lTrCh) && right && blink) lightLevel(level, c.lTrCh, 100, CAR_LIGHT_RIGHT);
+
+  // each light channel this layer owns: off level, or the brightest light on it
+  const int16_t * chans[] = {&c.lFrCh, &c.lRrCh, &c.lBrCh, &c.lRvCh, &c.lTlCh, &c.lTrCh};
+  for (const int16_t * f : chans) {
+    if (!carChannelOwned(c, f) || *f > count) continue;
+    int16_t l = level[*f - 1];
+    int32_t v = pct(RESX, c.lOff) + (pct(RESX, c.lOn) - pct(RESX, c.lOff)) * l / 100;
+    q[*f - 1] = v * 256;
+  }
 }
 
 void carApplyFunctionsAt(int32_t * q, uint8_t count, uint32_t now, int32_t wheel, int32_t trigger)
 {
-  CarSettings e = carSettings;
+  // the mixer task has a small stack: the copy with knob values is static
+  CarSettings & e = mixSettings;
+  e = carSettings;
   applyKnobs(e);
   effective = e;
   const CarSettings & c = e;
+  wheelNow = wheel;
 
   uint32_t dt = mixLastMs ? now - mixLastMs : 0;
   if (dt > 100) dt = 100;
@@ -573,6 +873,23 @@ void carApplyFunctionsAt(int32_t * q, uint8_t count, uint32_t now, int32_t wheel
     int32_t in = limit<int32_t>(-2 * RESX, q[th] / 256, 2 * RESX);
     int32_t thr = carThrottle(c, trigger, in, now, dt, thrBase);
     if (thr != in) q[th] = thr * 256;
+  }
+
+  // second steering servo (one servo per front wheel); Ackermann: the outer
+  // wheel turns less (+: the steering channel's wheel is the outer one when
+  // turning to +, the second servo's when turning to -)
+  if (stOk && carChannelOwned(c, &c.st2Ch) && c.st2Ch <= count) {
+    int32_t mainB = steerBase, secB = pct(steerBase, c.st2Rate);
+    const int32_t a = c.st2Ack;
+    if (a > 0) {
+      if (steerBase > 0) mainB = pct(mainB, 100 - a);
+      else secB = pct(secB, 100 - a);
+    } else if (a < 0) {
+      if (steerBase < 0) mainB = pct(mainB, 100 + a);
+      else secB = pct(secB, 100 + a);
+    }
+    if (mainB != steerBase) q[st] = (stNeutral + mainB) * 256;
+    q[c.st2Ch - 1] = secB * 256;
   }
 
   // 4WS: rear steering follows the steering (its own trim is its sub-trim)
@@ -601,10 +918,54 @@ void carApplyFunctionsAt(int32_t * q, uint8_t count, uint32_t now, int32_t wheel
     q[c.gyroCh - 1] = pct(RESX, gain) * 256;
   }
 
-  // brake mixing: the brake part of the throttle on a second channel
-  if (thOk && carChannelOwned(c, &c.bmixCh) && c.bmixCh <= count) {
-    q[c.bmixCh - 1] = (thrBase < 0 ? pct(thrBase, c.bmixRate) : 0) * 256;
+  // brake mixing: the brake part of the throttle on a second (and third)
+  // channel, after a delay from the moment the brake goes on, with or
+  // without the ABS pulses
+  if (trigger < -NEUTRAL_BAND) {
+    if (!brakeStartMs) brakeStartMs = now ? now : 1;
+  } else {
+    brakeStartMs = 0;
   }
+  auto brakeMix = [&](const int16_t * chField, int16_t rate, int16_t delay, int16_t absOn) {
+    if (!thOk || !carChannelOwned(c, chField) || *chField > count) return;
+    int32_t b = absOn ? thrBase : brkNoAbs;
+    bool waiting = delay && (!brakeStartMs || now - brakeStartMs < (uint32_t)delay * 10);
+    if (b > 0 || (waiting && trigger < -NEUTRAL_BAND)) b = 0;
+    q[*chField - 1] = pct(b, rate) * 256;
+  };
+  brakeMix(&c.bmixCh, c.bmixRate, c.bmixDelay, c.bmixAbs);
+  brakeMix(&c.bmix2Ch, c.bmix2Rate, c.bmix2Delay, c.bmix2Abs);
+
+  // tank / skid steer: left track on the throttle channel, right track on
+  // its own channel; steering turns them in opposite directions
+  if (thOk && stOk && carChannelOwned(c, &c.tankCh) && c.tankCh <= count) {
+    int32_t m = pct(steerBase, c.tankMix);
+    int32_t left = limit<int32_t>(-RESX, thrBase + m, RESX);
+    int32_t right = limit<int32_t>(-RESX, thrBase - m, RESX);
+    q[th] = (thNeutral + left) * 256;
+    q[c.tankCh - 1] = right * 256;
+  }
+
+  // aux channels A1..A4: switch, knob or keys, at their speed
+  for (uint8_t n = 0; n < 4; n++) {
+    CarAuxRef a = auxOf(e, n);
+    if (!carChannelOwned(c, a.ch) || *a.ch > count || *a.src == CAR_AUX_SRC_NONE) {
+      auxOut[n] = 0;
+      continue;
+    }
+    int32_t tQ = auxTarget(a, n) * 256;
+    if (*a.spd && dt) {
+      int32_t stepQ = speedStepQ(2 * RESX, dt, *a.spd * 10);
+      if (auxQ[n] < tQ) auxQ[n] = min(tQ, auxQ[n] + stepQ);
+      else auxQ[n] = max(tQ, auxQ[n] - stepQ);
+    } else {
+      auxQ[n] = tQ;
+    }
+    q[*a.ch - 1] = auxQ[n];
+    auxOut[n] = (int16_t)(auxQ[n] / 256 * 100 / RESX);
+  }
+
+  applyLights(c, q, count, now, wheel, trigger);
 
   // servo test (Car Setup > Servos): a slow sweep, end to end in 2 s, while
   // the screen is open; output limits, sub-trim and reverse still apply
@@ -836,6 +1197,18 @@ bool carTrackKey(uint8_t trimIdx, bool up, bool first)
     case CAR_KEY_LAP:
       if (first) carManualLap();
       return true;
+
+    case CAR_KEY_AUX1: case CAR_KEY_AUX2: case CAR_KEY_AUX3: case CAR_KEY_AUX4: {
+      if (!first) return true;
+      uint8_t n = fn - CAR_KEY_AUX1;
+      auxKey(n, up);
+      CarAuxRef a = carAux(n);
+      char buf[16];
+      if (*a.src != CAR_AUX_SRC_KEY) snprintf(buf, sizeof(buf), "not on keys");
+      else snprintf(buf, sizeof(buf), "POS %d", auxPos[n] + 1);
+      showPopup(name, buf);
+      return true;
+    }
 
     case CAR_KEY_LAP_TARGET: {
       c.lapTarget = stepSetting(c.lapTarget, up, 0, 9999, 10);

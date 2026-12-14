@@ -27,7 +27,19 @@
 
 #if defined(CAR_FORK)
 
-// X(field, key, min, max, default)  -- all values are int16_t
+// aux channel n (1..4): channel, source (CarAuxSource), mode (CarAuxMode),
+// positions 1..3 (%), speed (0.1 s for full travel, 0 = instant)
+#define CAR_AUX(X, n)                                     \
+  X(a##n##Ch,   "a" #n "c", 0, 16, 0)                     \
+  X(a##n##Src,  "a" #n "s", 0, CAR_AUX_SRC_MAX, 0)        \
+  X(a##n##Mode, "a" #n "m", 0, 2, 0)                      \
+  X(a##n##P1,   "a" #n "1", -100, 100, -100)              \
+  X(a##n##P2,   "a" #n "2", -100, 100, 0)                 \
+  X(a##n##P3,   "a" #n "3", -100, 100, 100)               \
+  X(a##n##Spd,  "a" #n "v", 0, 100, 0)
+
+// X(field, key, min, max, default)  -- all values are int16_t. Ranges may use
+// the enums below: the table is only expanded with ranges after this header.
 #define CAR_SETTINGS(X)                         \
   /* channels (1-based output channel numbers, 0 = off) */ \
   X(stCh,       "stc", 1, 16, 1)                \
@@ -37,6 +49,15 @@
   X(stExpo,     "sex", -100, 100, 0)            \
   X(stTurnSpd,  "sts", 0, 100, 0)               \
   X(stRetSpd,   "srs", 0, 100, 0)               \
+  /* steering curve: 0 expo, 1 points (output % at 25/50/75 % wheel) */ \
+  X(stCurve,    "scv", 0, 1, 0)                 \
+  X(stP1,       "sp1", 0, 100, 25)              \
+  X(stP2,       "sp2", 0, 100, 50)              \
+  X(stP3,       "sp3", 0, 100, 75)              \
+  /* second steering servo: channel, rate, Ackermann (+/- %) */ \
+  X(st2Ch,      "s2c", 0, 16, 0)                \
+  X(st2Rate,    "s2r", -100, 100, 100)          \
+  X(st2Ack,     "s2a", -50, 50, 0)              \
   /* throttle */                                \
   X(thFwdRate,  "tfr", 0, 100, 100)             \
   X(thBrkRate,  "tbr", 0, 100, 100)             \
@@ -51,11 +72,29 @@
   X(thCutSw,    "tcs", -512, 512, 0)            \
   X(thFwdFull,  "tff", 50, 100, 100)            \
   X(thBrkFull,  "tbf", 50, 100, 100)            \
+  /* throttle curves: 0 expo, 1 points (output % at 25/50/75 % trigger) */ \
+  X(thFwdCurve, "tfc", 0, 1, 0)                 \
+  X(thF1,       "tf1", 0, 100, 25)              \
+  X(thF2,       "tf2", 0, 100, 50)              \
+  X(thF3,       "tf3", 0, 100, 75)              \
+  X(thBrkCurve, "tbc", 0, 1, 0)                 \
+  X(thB1,       "tb1", 0, 100, 25)              \
+  X(thB2,       "tb2", 0, 100, 50)              \
+  X(thB3,       "tb3", 0, 100, 75)              \
+  /* brake speed: time to full brake (0.01 s, 0 = off) */ \
+  X(thBrkSpd,   "tbs", 0, 100, 0)               \
   /* launch control */                          \
   X(thLaunch,   "tla", 0, 100, 0)               \
   X(thLaunchSw, "tls", -512, 512, 0)            \
   X(lcHold,     "lch", 0, 300, 50)              \
   X(lcRamp,     "lcr", 0, 300, 30)              \
+  /* launch profile: power at 1/3, 2/3 and the end of the hold (0 = flat) */ \
+  X(lp1,        "lp1", 0, 100, 0)               \
+  X(lp2,        "lp2", 0, 100, 0)               \
+  X(lp3,        "lp3", 0, 100, 0)               \
+  /* trans brake: held = throttle at the hold position, release launches */ \
+  X(transSw,    "trs", -512, 512, 0)            \
+  X(transPos,   "trp", -100, 0, 0)              \
   /* ABS */                                     \
   X(absOn,      "abo", 0, 1, 0)                 \
   X(absSw,      "abs", -512, 512, 0)            \
@@ -64,6 +103,8 @@
   X(absRate,    "abh", 1, 30, 12)               \
   X(absDuty,    "abd", 10, 90, 50)              \
   X(absDelay,   "abt", 0, 100, 10)              \
+  /* ABS only with the steering beyond this (%; 0 = always) */ \
+  X(absSteer,   "abx", 0, 100, 0)               \
   /* traction control */                        \
   X(tcOn,       "tco", 0, 1, 0)                 \
   X(tcSw,       "tcw", -512, 512, 0)            \
@@ -86,23 +127,62 @@
   X(gyroSw,     "gys", -512, 512, 0)            \
   X(bmixCh,     "bmc", 0, 16, 0)                \
   X(bmixRate,   "bmr", -100, 100, 100)          \
+  /* brake mix: delay (0.01 s), ABS pulses on it; a second brake channel */ \
+  X(bmixDelay,  "bmd", 0, 100, 0)               \
+  X(bmixAbs,    "bma", 0, 1, 1)                 \
+  X(bmix2Ch,    "b2c", 0, 16, 0)                \
+  X(bmix2Rate,  "b2r", -100, 100, 100)          \
+  X(bmix2Delay, "b2d", 0, 100, 0)               \
+  X(bmix2Abs,   "b2a", 0, 1, 1)                 \
+  /* tank / skid steer: right track channel, steering mix % */ \
+  X(tankCh,     "tkc", 0, 16, 0)                \
+  X(tankMix,    "tkm", 0, 100, 100)             \
+  /* aux channels A1..A4 */                     \
+  CAR_AUX(X, 1)                                 \
+  CAR_AUX(X, 2)                                 \
+  CAR_AUX(X, 3)                                 \
+  CAR_AUX(X, 4)                                 \
+  /* lights: front and rear (switch, blink 0 no / 1 yes / 2 by switch), */ \
+  /* rear level, brake, reverse (0 brake twice, 1 direct), turn signals */ \
+  /* (steering beyond %, enable switch), hazard, blink period (0.1 s), */ \
+  /* output for on and off */                   \
+  X(lFrCh,      "lfc", 0, 16, 0)                \
+  X(lFrSw,      "lfs", -512, 512, 0)            \
+  X(lFrBlink,   "lfb", 0, 2, 0)                 \
+  X(lFrBlSw,    "lfw", -512, 512, 0)            \
+  X(lRrCh,      "lrc", 0, 16, 0)                \
+  X(lRrSw,      "lrs", -512, 512, 0)            \
+  X(lRrBlink,   "lrb", 0, 2, 0)                 \
+  X(lRrBlSw,    "lrw", -512, 512, 0)            \
+  X(lRrLvl,     "lrl", 0, 100, 100)             \
+  X(lBrCh,      "lbc", 0, 16, 0)                \
+  X(lRvCh,      "lvc", 0, 16, 0)                \
+  X(lRvMode,    "lvm", 0, 1, 0)                 \
+  X(lTlCh,      "ltl", 0, 16, 0)                \
+  X(lTrCh,      "ltr", 0, 16, 0)                \
+  X(lTurnPt,    "ltp", 5, 100, 40)              \
+  X(lTurnSw,    "lts", -512, 512, 0)            \
+  X(lHzSw,      "lhz", -512, 512, 0)            \
+  X(lBlink,     "lbr", 1, 20, 5)                \
+  X(lOn,        "lon", -100, 100, 100)          \
+  X(lOff,       "lof", -100, 100, -100)         \
   /* track keys: function for trims T1..T5 (0 = normal trim) */ \
-  X(key1,       "k1", 0, 13, 0)                 \
-  X(key2,       "k2", 0, 13, 0)                 \
-  X(key3,       "k3", 0, 13, 0)                 \
-  X(key4,       "k4", 0, 13, 0)                 \
-  X(key5,       "k5", 0, 13, 0)                 \
+  X(key1,       "k1", 0, CAR_KEY_COUNT - 1, 0) \
+  X(key2,       "k2", 0, CAR_KEY_COUNT - 1, 0) \
+  X(key3,       "k3", 0, CAR_KEY_COUNT - 1, 0) \
+  X(key4,       "k4", 0, CAR_KEY_COUNT - 1, 0) \
+  X(key5,       "k5", 0, CAR_KEY_COUNT - 1, 0) \
   /* knobs S1..S4: function, value at knob min and max */ \
-  X(kn1Fn,      "n1f", 0, 9, 0)                 \
+  X(kn1Fn,      "n1f", 0, CAR_KNOB_COUNT - 1, 0) \
   X(kn1Min,     "n1a", -100, 100, 0)            \
   X(kn1Max,     "n1b", -100, 100, 100)          \
-  X(kn2Fn,      "n2f", 0, 9, 0)                 \
+  X(kn2Fn,      "n2f", 0, CAR_KNOB_COUNT - 1, 0) \
   X(kn2Min,     "n2a", -100, 100, 0)            \
   X(kn2Max,     "n2b", -100, 100, 100)          \
-  X(kn3Fn,      "n3f", 0, 9, 0)                 \
+  X(kn3Fn,      "n3f", 0, CAR_KNOB_COUNT - 1, 0) \
   X(kn3Min,     "n3a", -100, 100, 0)            \
   X(kn3Max,     "n3b", -100, 100, 100)          \
-  X(kn4Fn,      "n4f", 0, 9, 0)                 \
+  X(kn4Fn,      "n4f", 0, CAR_KNOB_COUNT - 1, 0) \
   X(kn4Min,     "n4a", -100, 100, 0)            \
   X(kn4Max,     "n4b", -100, 100, 100)          \
   /* laps, racing mode, alarms */               \
@@ -185,12 +265,17 @@ bool carKnobUsable(uint8_t i);
 
 // ---- channel ownership
 // Each output channel can be driven by one car function. Steering and
-// throttle come first, then 4WS, dual ESC, gyro and brake mix in that order;
-// a function whose channel is already taken is switched off (not applied).
+// throttle come first, then 4WS, dual ESC, gyro, brake mixes, second
+// steering servo, tank, aux A1..A4 and lights, in that order; a function
+// whose channel is already taken is switched off (not applied). Lights can
+// share a channel with each other (the brightest one wins).
 enum CarChannelUser : uint8_t {
   CAR_CH_FREE, CAR_CH_STEERING, CAR_CH_THROTTLE, CAR_CH_4WS, CAR_CH_ESC,
-  CAR_CH_GYRO, CAR_CH_BRAKEMIX
+  CAR_CH_GYRO, CAR_CH_BRAKEMIX, CAR_CH_BRAKEMIX2, CAR_CH_STEER2, CAR_CH_TANK,
+  CAR_CH_AUX1, CAR_CH_AUX2, CAR_CH_AUX3, CAR_CH_AUX4, CAR_CH_LIGHTS
 };
+// a light channel setting (lights may share their channels)
+bool carIsLightChannel(const CarSettings & c, const int16_t * chField);
 extern const char * const carChannelUserNames[];
 // which function owns channel ch (1-based), ignoring the setting 'except'
 CarChannelUser carChannelUser(const CarSettings & c, int16_t ch, const int16_t * except = nullptr);
@@ -220,8 +305,43 @@ enum CarKeyFunction {
   CAR_KEY_ESC_MODE,
   CAR_KEY_LAP_TARGET,
   CAR_KEY_LAP,          // a lap (laps without EasyLap)
+  CAR_KEY_AUX1,         // aux A1..A4 with source Keys: up/down steps
+  CAR_KEY_AUX2,         // through positions 1..3 (toggle mode: 1 <-> 3)
+  CAR_KEY_AUX3,
+  CAR_KEY_AUX4,
   CAR_KEY_COUNT
 };
+
+// ---- aux channels A1..A4
+// source: a switch (its position), a knob (proportional), or trim keys set
+// to "Aux n" in Track keys
+enum CarAuxSource {
+  CAR_AUX_SRC_NONE = 0,
+  CAR_AUX_SRC_SW = 1,         // + switch index (SA = 1, SB = 2, ...)
+  CAR_AUX_SRC_POT = 33,       // + pot index (S1 = 33, S2 = 34, ...)
+  CAR_AUX_SRC_KEY = 41,       // trim keys
+  CAR_AUX_SRC_MAX = CAR_AUX_SRC_KEY
+};
+// mode: position (switch position / knob / key steps choose position 1..3),
+// toggle (each flip or press: position 1 <-> 3), momentary (position 3
+// while the switch is away from its first position)
+enum CarAuxMode { CAR_AUX_POSITION, CAR_AUX_TOGGLE, CAR_AUX_MOMENTARY };
+struct CarAuxRef {           // the settings of one aux channel
+  int16_t * ch, * src, * mode, * p1, * p2, * p3, * spd;
+};
+CarAuxRef carAux(uint8_t n);   // n 0..3
+// source name for the screens ("SA", "S1", "Keys", "---")
+const char * carAuxSourceName(int16_t src);
+bool carAuxSourceAvailable(int16_t src);
+// output of aux n (0..3) now, -100..100 (0 when off)
+int carAuxOutput(uint8_t n);
+
+// ---- lights: which lights are on now (bits), for the screens
+enum CarLightBits {
+  CAR_LIGHT_FRONT = 1, CAR_LIGHT_REAR = 2, CAR_LIGHT_BRAKE = 4, CAR_LIGHT_REVERSE = 8,
+  CAR_LIGHT_LEFT = 16, CAR_LIGHT_RIGHT = 32
+};
+uint8_t carLightsOn();
 extern const char * const carKeyNames[CAR_KEY_COUNT];
 
 // knob functions: the knob sets the value live (between the knob's min and
@@ -274,6 +394,8 @@ void carResetState();
 // the pure shaping functions (used by the mixer layer and the preview graphs)
 // x = -1024..1024; nowMs/startMs only matter for ABS / traction pulses
 int32_t carShapeThrottleStatic(const CarSettings & c, int32_t x);
+// launch power (%) t ms after the launch, during the hold (profile)
+int32_t carLaunchPowerStatic(const CarSettings & c, uint32_t t);
 int32_t carShapeSteeringStatic(const CarSettings & c, int32_t x);
 
 // trims: returns true when the trim press was used by a track key

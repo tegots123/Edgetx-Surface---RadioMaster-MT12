@@ -39,11 +39,17 @@
 // defaults). Values the radio stores are int16; prec gives the decimals the
 // radio shows (lapTarget 1700 = 17.00 s).
 
-enum CarFieldKind { CF_NUM, CF_CH, CF_SW, CF_ONOFF, CF_CHOICE, CF_SENSOR, CF_BIT };
+enum CarFieldKind { CF_NUM, CF_CH, CF_SW, CF_ONOFF, CF_CHOICE, CF_SENSOR, CF_BIT, CF_AUXSRC };
 
 static const QStringList keyNames = {
   "Trim", "ST D/R", "ST expo", "TH fwd", "Brake", "Punch", "Neut brk",
-  "ABS", "Traction", "Gyro", "4WS mode", "ESC mode", "Lap tgt", "Lap"};
+  "ABS", "Traction", "Gyro", "4WS mode", "ESC mode", "Lap tgt", "Lap",
+  "Aux 1", "Aux 2", "Aux 3", "Aux 4"};
+static const QStringList curveNames = {"Expo", "5-point"};
+static const QStringList blinkNames = {"No", "Yes", "By the blink switch"};
+static const QStringList reverseNames = {"Brake twice (ESC with brake, then reverse)",
+                                         "Direct (forward/reverse ESC)"};
+static const QStringList auxModeNames = {"Position", "Toggle", "Momentary"};
 static const QStringList knobNames = {
   "---", "Fwd rate", "Brake rate", "Punch", "Neut brk", "Gyro gain",
   "4WS rate", "ESC rate", "ABS release", "TC cut", "ST D/R", "ST expo"};
@@ -74,35 +80,56 @@ static const QStringList cellNames = {"Auto", "1S", "2S", "3S", "4S", "5S", "6S"
 
 enum CarSection {
   S_SERVOS, S_STEERING, S_THROTTLE, S_ENGINE, S_LAUNCH, S_ABS, S_TRACTION, S_4WS,
-  S_ESC, S_GYRO, S_BMIX, S_KEYS, S_KNOBS, S_LAPS, S_RACE, S_RACING, S_QUICK, S_SAFETY,
-  S_CHANNELS, S_COUNT
+  S_ESC, S_GYRO, S_BMIX, S_TANK, S_AUX, S_LIGHTS, S_KEYS, S_KNOBS, S_LAPS, S_RACE, S_RACING,
+  S_QUICK, S_SAFETY, S_CHANNELS, S_COUNT
 };
 
 static const char * const sectionNames[S_COUNT] = {
   "Servos", "Steering", "Throttle", "Neutral / engine", "Launch", "ABS", "Traction",
-  "4WS", "Dual ESC", "Gyro", "Brake mix", "Track keys", "Knobs",
-  "Laps", "Race timer", "Racing mode", "Quick adjust", "Safety", "Channels"};
+  "4WS", "Dual ESC", "Gyro", "Brake mix", "Tank mix", "Aux channels", "Lights",
+  "Track keys", "Knobs", "Laps", "Race timer", "Racing mode", "Quick adjust", "Safety",
+  "Channels"};
 
 static const char * const sectionHelp[S_COUNT] = {
   "Reverse, sub-trim (centre) and end points of each output channel are the "
   "channel's settings in the Outputs tab. On the radio: CAR SETUP > Servos, with "
   "the output shown live and a slow test sweep.",
-  "Dual rate and expo shape the steering movement (a knob or a trim switch can "
-  "adjust them while driving). Turn and return speed slow the servo. The end points "
-  "are in the Outputs tab (Servos on the radio).",
-  "Shape of the throttle channel: rates, the trigger point where full "
-  "throttle or brake is reached, expo, and punch (a jump off neutral).",
+  "Dual rate and the curve shape the steering movement (a knob or a trim switch can "
+  "adjust them while driving). Curve: expo, or a 5-point curve (the output at 25, 50 and "
+  "75 % of the wheel, the same on both sides). Turn and return speed slow the servo. The "
+  "end points are in the Outputs tab (Servos on the radio). Second servo: one servo per "
+  "front wheel; Ackermann turns the outer wheel less (+ or - picks which side).",
+  "Shape of the throttle channel: rates, the trigger point where full throttle or brake "
+  "is reached, expo or a 5-point curve, punch (a jump off neutral) and brake speed (the "
+  "time the brake takes to go fully on; it comes off at once).",
   "Drag brake at neutral, idle up for nitro engines, and the engine cut switch.",
-  "Arm with the switch, hold the trigger at neutral, then pull: the throttle "
-  "holds at the launch value, then ramps up to the trigger.",
+  "Arm with the switch, hold the trigger at neutral, then pull: the throttle holds at "
+  "the launch value (or the power profile at 1/3, 2/3 and the end of the hold), then "
+  "ramps up to the trigger. Trans brake (drag): while its switch is held the throttle "
+  "stays at the hold position whatever the trigger does; let go with the trigger pulled "
+  "and the launch starts.",
   "Pulses the brake when it is pulled past the trigger point, so the wheels "
-  "don't lock.",
+  "don't lock. Steering over: ABS only while the steering is turned more than this.",
   "Pulse: cuts throttle in pulses above the trigger point. Ramp: limits how "
   "fast the throttle can rise.",
   "Rear steering servo on its own channel, driven from the steering.",
   "Front ESC on its own channel, driven from the throttle (rear ESC = throttle channel).",
   "Gyro gain on its own channel, two gains chosen by a switch.",
-  "Brake side of the trigger on a second channel (separate brake servo).",
+  "Brake side of the trigger on other channels (separate brake servos), each with its "
+  "rate, a delay after the brake goes on, and the ABS pulses or not.",
+  "Tracked and skid-steer vehicles: the throttle channel drives the left side, this "
+  "channel the right side; the steering wheel turns them in opposite directions.",
+  "Four spare channels driven by a switch (its position), a knob, or the trims set to "
+  "Aux 1..4 in Track keys. Position: switch up / middle / down = position 1 / 2 / 3, "
+  "knob min / centre / max = position 1 / 2 / 3, keys step through them. Toggle: each "
+  "flip or press swaps positions 1 and 3. Momentary: position 3 while the switch is away "
+  "from up. Speed: the time to move end to end.",
+  "Each light has its channel; lights can share one (the brightest wins: a dim tail light "
+  "with the brake light on the same channel). Front and rear: on by their switch (none = "
+  "always), steady or blinking. Brake: while braking. Reverse: an ESC that reverses on "
+  "the second push after neutral, or a forward/reverse ESC. Turn signals blink with the "
+  "wheel past the turn point; the hazard switch blinks both. Output on / off: the channel "
+  "values for a light on and off.",
   "What each trim switch adjusts while driving. The new value pops up on the "
   "main screen. Feedback: Beeps gives a beep per step and on/off tones; Voice also "
   "speaks the value once the key is still. Lap: each press is a lap (laps without "
@@ -150,6 +177,16 @@ struct CarPanel::Field {
 #define SENSOR(s, l, k, zero) {s, l, k, 0, CPN_MAX_SENSORS, 0, 0, nullptr, zero, CF_SENSOR, nullptr}
 #define ONOFF(s, l, k, d) {s, l, k, 0, 1, d, 0, nullptr, nullptr, CF_ONOFF, nullptr}
 #define CHOICE(s, l, k, d, list) {s, l, k, 0, (int)(list).size() - 1, d, 0, nullptr, nullptr, CF_CHOICE, &(list)}
+// aux source: 0 none, 1.. switches SA.., 33.. knobs S1.., 41 trim keys (as the radio)
+#define AUXSRC(s, l, k) {s, l, k, 0, 41, 0, 0, nullptr, nullptr, CF_AUXSRC, nullptr}
+#define AUX_FIELDS(n)                                                              \
+    CH(S_AUX, "A" #n " channel", "a" #n "c", 0, 0),                                \
+    AUXSRC(S_AUX, "A" #n " source", "a" #n "s"),                                   \
+    CHOICE(S_AUX, "A" #n " mode", "a" #n "m", 0, auxModeNames),                    \
+    NUM(S_AUX, "A" #n " position 1", "a" #n "1", -100, 100, -100, 0, "%", nullptr), \
+    NUM(S_AUX, "A" #n " position 2", "a" #n "2", -100, 100, 0, 0, "%", nullptr),    \
+    NUM(S_AUX, "A" #n " position 3", "a" #n "3", -100, 100, 100, 0, "%", nullptr),  \
+    NUM(S_AUX, "A" #n " speed", "a" #n "v", 0, 100, 0, 1, " s", "OFF")
 
 static const QList<CarPanel::Field> & fields()
 {
@@ -158,6 +195,13 @@ static const QList<CarPanel::Field> & fields()
     NUM(S_STEERING, "Expo", "sex", -100, 100, 0, 0, "%", nullptr),
     NUM(S_STEERING, "Turn speed", "sts", 0, 100, 0, 2, " s", "OFF"),
     NUM(S_STEERING, "Return speed", "srs", 0, 100, 0, 2, " s", "OFF"),
+    CHOICE(S_STEERING, "Curve", "scv", 0, curveNames),
+    NUM(S_STEERING, "Curve at 25 %", "sp1", 0, 100, 25, 0, "%", nullptr),
+    NUM(S_STEERING, "Curve at 50 %", "sp2", 0, 100, 50, 0, "%", nullptr),
+    NUM(S_STEERING, "Curve at 75 %", "sp3", 0, 100, 75, 0, "%", nullptr),
+    CH(S_STEERING, "Second steering servo", "s2c", 0, 0),
+    NUM(S_STEERING, "Second servo rate", "s2r", -100, 100, 100, 0, "%", nullptr),
+    NUM(S_STEERING, "Ackermann", "s2a", -50, 50, 0, 0, "%", nullptr),
 
     NUM(S_THROTTLE, "Forward rate", "tfr", 0, 100, 100, 0, "%", nullptr),
     NUM(S_THROTTLE, "Brake rate", "tbr", 0, 100, 100, 0, "%", nullptr),
@@ -166,6 +210,15 @@ static const QList<CarPanel::Field> & fields()
     NUM(S_THROTTLE, "Forward expo", "tfe", -100, 100, 0, 0, "%", nullptr),
     NUM(S_THROTTLE, "Brake expo", "tbe", -100, 100, 0, 0, "%", nullptr),
     NUM(S_THROTTLE, "Punch", "tpu", 0, 30, 0, 0, "%", "OFF"),
+    CHOICE(S_THROTTLE, "Forward curve", "tfc", 0, curveNames),
+    NUM(S_THROTTLE, "Forward at 25 %", "tf1", 0, 100, 25, 0, "%", nullptr),
+    NUM(S_THROTTLE, "Forward at 50 %", "tf2", 0, 100, 50, 0, "%", nullptr),
+    NUM(S_THROTTLE, "Forward at 75 %", "tf3", 0, 100, 75, 0, "%", nullptr),
+    CHOICE(S_THROTTLE, "Brake curve", "tbc", 0, curveNames),
+    NUM(S_THROTTLE, "Brake at 25 %", "tb1", 0, 100, 25, 0, "%", nullptr),
+    NUM(S_THROTTLE, "Brake at 50 %", "tb2", 0, 100, 50, 0, "%", nullptr),
+    NUM(S_THROTTLE, "Brake at 75 %", "tb3", 0, 100, 75, 0, "%", nullptr),
+    NUM(S_THROTTLE, "Brake speed", "tbs", 0, 100, 0, 2, " s", "OFF"),
 
     NUM(S_ENGINE, "Neutral brake", "tnb", 0, 50, 0, 0, "%", "OFF"),
     SW(S_ENGINE, "Neutral brake switch", "tns"),
@@ -178,6 +231,11 @@ static const QList<CarPanel::Field> & fields()
     SW(S_LAUNCH, "Arm switch", "tls"),
     NUM(S_LAUNCH, "Hold time", "lch", 0, 300, 50, 2, " s", nullptr),
     NUM(S_LAUNCH, "Ramp time", "lcr", 0, 300, 30, 2, " s", nullptr),
+    NUM(S_LAUNCH, "Power at 1/3 of the hold", "lp1", 0, 100, 0, 0, "%", "flat"),
+    NUM(S_LAUNCH, "Power at 2/3 of the hold", "lp2", 0, 100, 0, 0, "%", "flat"),
+    NUM(S_LAUNCH, "Power at the end of the hold", "lp3", 0, 100, 0, 0, "%", "flat"),
+    SW(S_LAUNCH, "Trans brake switch", "trs"),
+    NUM(S_LAUNCH, "Trans brake hold at", "trp", -100, 0, 0, 0, "%", nullptr),
 
     ONOFF(S_ABS, "ABS", "abo", 0),
     SW(S_ABS, "Switch", "abs"),
@@ -186,6 +244,7 @@ static const QList<CarPanel::Field> & fields()
     NUM(S_ABS, "Pulse rate", "abh", 1, 30, 12, 0, " Hz", nullptr),
     NUM(S_ABS, "Duty", "abd", 10, 90, 50, 0, "%", nullptr),
     NUM(S_ABS, "Delay", "abt", 0, 100, 10, 2, " s", nullptr),
+    NUM(S_ABS, "Only with the steering over", "abx", 0, 100, 0, 0, "%", "always"),
 
     ONOFF(S_TRACTION, "Traction control", "tco", 0),
     SW(S_TRACTION, "Switch", "tcw"),
@@ -211,6 +270,41 @@ static const QList<CarPanel::Field> & fields()
 
     CH(S_BMIX, "Brake channel", "bmc", 0, 0),
     NUM(S_BMIX, "Rate", "bmr", -100, 100, 100, 0, "%", nullptr),
+    NUM(S_BMIX, "Delay", "bmd", 0, 100, 0, 2, " s", "OFF"),
+    ONOFF(S_BMIX, "ABS pulses", "bma", 1),
+    CH(S_BMIX, "Second brake channel", "b2c", 0, 0),
+    NUM(S_BMIX, "Second rate", "b2r", -100, 100, 100, 0, "%", nullptr),
+    NUM(S_BMIX, "Second delay", "b2d", 0, 100, 0, 2, " s", "OFF"),
+    ONOFF(S_BMIX, "Second ABS pulses", "b2a", 1),
+
+    CH(S_TANK, "Right track channel", "tkc", 0, 0),
+    NUM(S_TANK, "Steering mix", "tkm", 0, 100, 100, 0, "%", nullptr),
+
+    AUX_FIELDS(1),
+    AUX_FIELDS(2),
+    AUX_FIELDS(3),
+    AUX_FIELDS(4),
+
+    CH(S_LIGHTS, "Front lights channel", "lfc", 0, 0),
+    SW(S_LIGHTS, "Front lights switch", "lfs"),
+    CHOICE(S_LIGHTS, "Front lights blink", "lfb", 0, blinkNames),
+    SW(S_LIGHTS, "Front blink switch", "lfw"),
+    CH(S_LIGHTS, "Rear lights channel", "lrc", 0, 0),
+    SW(S_LIGHTS, "Rear lights switch", "lrs"),
+    CHOICE(S_LIGHTS, "Rear lights blink", "lrb", 0, blinkNames),
+    SW(S_LIGHTS, "Rear blink switch", "lrw"),
+    NUM(S_LIGHTS, "Rear lights level", "lrl", 0, 100, 100, 0, "%", nullptr),
+    CH(S_LIGHTS, "Brake lights channel", "lbc", 0, 0),
+    CH(S_LIGHTS, "Reverse lights channel", "lvc", 0, 0),
+    CHOICE(S_LIGHTS, "Reverse with", "lvm", 0, reverseNames),
+    CH(S_LIGHTS, "Left turn signal channel", "ltl", 0, 0),
+    CH(S_LIGHTS, "Right turn signal channel", "ltr", 0, 0),
+    NUM(S_LIGHTS, "Turn signals with the wheel over", "ltp", 5, 100, 40, 0, "%", nullptr),
+    SW(S_LIGHTS, "Turn signals switch", "lts"),
+    SW(S_LIGHTS, "Hazard switch", "lhz"),
+    NUM(S_LIGHTS, "Blink time", "lbr", 1, 20, 5, 1, " s", nullptr),
+    NUM(S_LIGHTS, "Output for on", "lon", -100, 100, 100, 0, "%", nullptr),
+    NUM(S_LIGHTS, "Output for off", "lof", -100, 100, -100, 0, "%", nullptr),
 
     CHOICE(S_KEYS, "Feedback", "kvo", 1, feedbackNames),
     CHOICE(S_KEYS, "T1", "k1", 0, keyNames),
@@ -371,6 +465,21 @@ void CarPanel::setValue(const Field & f, int v)
 static constexpr int RESX = 1024;
 
 static int pct(int x, int p) { return x * p / 100; }
+
+// 5-point curve on 0..RESX: (0,0), (25 %, p1), (50 %, p2), (75 %, p3), (100 %, 100 %)
+static int pointCurve(int x, int p1, int p2, int p3)
+{
+  const int q = RESX / 4;
+  const int pts[5] = {0, pct(RESX, p1), pct(RESX, p2), pct(RESX, p3), RESX};
+  int a = std::max(0, std::min(RESX, x));
+  int i = std::min(3, a / q);
+  return pts[i] + (pts[i + 1] - pts[i]) * (a - i * q) / q;
+}
+
+static int pointCurveSym(int x, int p1, int p2, int p3)
+{
+  return x < 0 ? -pointCurve(-x, p1, p2, p3) : pointCurve(x, p1, p2, p3);
+}
 
 static int expoCurve(int x, int k)
 {
@@ -561,6 +670,22 @@ QWidget * CarPanel::buildSection(int section)
         break;
       }
 
+      case CF_AUXSRC: {
+        auto * cb = new QComboBox(page);
+        cb->addItem(tr("---"), 0);
+        const char * const switches[] = {"SA", "SB", "SC", "SD"};
+        for (int i = 0; i < 4; i++) cb->addItem(switches[i], 1 + i);
+        cb->addItem("S1", 33);
+        cb->addItem("S2", 34);
+        cb->addItem(tr("Trim keys"), 41);
+        connect(cb, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this, idx, cb](int i) {
+          if (lock || i < 0) return;
+          setValue(fields()[idx], cb->itemData(i).toInt());
+        });
+        w = cb;
+        break;
+      }
+
       case CF_BIT: {
         auto * cb = new QCheckBox(page);
         connect(cb, &QCheckBox::toggled, this, [this, idx](bool on) {
@@ -613,21 +738,23 @@ QWidget * CarPanel::buildSection(int section)
   switch (section) {
     case S_STEERING:
       pv = new CarPreview(page, CarPreview::CURVE, tr("Steering"), [V](int x) {
-        return pct(expoCurve(x, V("sex")), V("sdr"));   // expo, then dual rate
+        // curve (expo or 5 points), then dual rate
+        int y = V("scv") ? pointCurveSym(x, V("sp1"), V("sp2"), V("sp3")) : expoCurve(x, V("sex"));
+        return pct(y, V("sdr"));
       });
       break;
     case S_THROTTLE:
       pv = new CarPreview(page, CarPreview::CURVE, tr("Throttle"), [V](int x) {
         if (x > 20) {
           x = std::min(RESX, x * 100 / V("tff"));
-          x = expoCurve(x, V("tfe"));
+          x = V("tfc") ? pointCurve(x, V("tf1"), V("tf2"), V("tf3")) : expoCurve(x, V("tfe"));
           int pu = pct(RESX, V("tpu"));
           if (pu) x = pu + x * (RESX - pu) / RESX;
           return pct(x, V("tfr"));
         }
         if (x < -20) {
           x = std::max(-RESX, x * 100 / V("tbf"));
-          x = expoCurve(x, V("tbe"));
+          x = V("tbc") ? -pointCurve(-x, V("tb1"), V("tb2"), V("tb3")) : expoCurve(x, V("tbe"));
           return pct(x, V("tbr"));
         }
         return V("tns") ? 0 : -pct(RESX, V("tnb"));
@@ -639,8 +766,17 @@ QWidget * CarPanel::buildSection(int section)
         t -= 30;
         int l = V("tla"), hold = V("lch") * 10, ramp = V("lcr") * 10;
         if (!l) return 100;
-        if (t < hold) return l;
-        if (t < hold + ramp) return l + (100 - l) * (t - hold) / std::max(1, ramp);
+        // power profile during the hold: 0 keeps the level before
+        int p[4] = {l, V("lp1"), V("lp2"), V("lp3")};
+        for (int i = 1; i < 4; i++)
+          if (!p[i]) p[i] = p[i - 1];
+        if (t < hold) {
+          int seg = std::max(1, hold / 3);
+          int i = std::min(2, t / seg);
+          int len = i == 2 ? hold - 2 * seg : seg;
+          return p[i] + (p[i + 1] - p[i]) * (t - i * seg) / std::max(1, len);
+        }
+        if (t < hold + ramp) return p[3] + (100 - p[3]) * (t - hold) / std::max(1, ramp);
         return 100;
       }, [V]() { return std::max(400, (V("lch") + V("lcr")) * 10 * 4 / 3); });
       break;
@@ -695,20 +831,30 @@ QWidget * CarPanel::buildSection(int section)
 }
 
 // Same rules as the radio: one car function per channel (steering, throttle,
-// then 4WS, dual ESC, gyro, brake mix: a later one on a taken channel is
-// off), and two knobs on one function: the first one wins.
+// then 4WS, dual ESC, gyro, brake mixes, second steering servo, tank, aux and
+// lights: a later one on a taken channel is off; lights can share), and two
+// knobs on one function: the first one wins.
 void CarPanel::updateWarnings()
 {
-  struct ChUse { const char * key; int section; const char * name; };
+  struct ChUse { const char * key; int section; const char * name; bool light; };
   static const ChUse order[] = {
-    {"stc", S_CHANNELS, "Steering"}, {"thc", S_CHANNELS, "Throttle"}, {"w4c", S_4WS, "4WS"},
-    {"ecc", S_ESC, "Dual ESC"}, {"gyc", S_GYRO, "Gyro"}, {"bmc", S_BMIX, "Brake mix"},
+    {"stc", S_CHANNELS, "Steering", false}, {"thc", S_CHANNELS, "Throttle", false},
+    {"w4c", S_4WS, "4WS", false}, {"ecc", S_ESC, "Dual ESC", false},
+    {"gyc", S_GYRO, "Gyro", false}, {"bmc", S_BMIX, "Brake mix", false},
+    {"b2c", S_BMIX, "Second brake channel", false}, {"s2c", S_STEERING, "Second steering servo", false},
+    {"tkc", S_TANK, "Tank mix", false}, {"a1c", S_AUX, "A1", false}, {"a2c", S_AUX, "A2", false},
+    {"a3c", S_AUX, "A3", false}, {"a4c", S_AUX, "A4", false},
+    {"lfc", S_LIGHTS, "Front lights", true}, {"lrc", S_LIGHTS, "Rear lights", true},
+    {"lbc", S_LIGHTS, "Brake lights", true}, {"lvc", S_LIGHTS, "Reverse lights", true},
+    {"ltl", S_LIGHTS, "Left turn signal", true}, {"ltr", S_LIGHTS, "Right turn signal", true},
   };
   QMap<int, QStringList> text;
-  for (int i = 0; i < 6; i++) {
+  const int count = sizeof(order) / sizeof(order[0]);
+  for (int i = 0; i < count; i++) {
     int ch = value(order[i].key);
     if (ch <= 0) continue;
     for (int j = 0; j < i; j++) {
+      if (order[i].light && order[j].light) continue;   // lights share channels
       if (value(order[j].key) == ch) {
         text[order[i].section] << tr("CH%1 is already used by %2, so %3 is off. Pick a free channel.")
                                      .arg(ch).arg(tr(order[j].name)).arg(tr(order[i].name));
@@ -789,7 +935,7 @@ void CarPanel::update()
           sw.toInt(&numeric);
           int code = (sw.isEmpty() || numeric) ? 0 : YamlRawSwitchDecode(sw.toStdString()).toValue();
           cb->setCurrentIndex(qMax(0, cb->findData(code)));
-        } else if (f.kind == CF_CH) {
+        } else if (f.kind == CF_CH || f.kind == CF_AUXSRC) {
           cb->setCurrentIndex(qMax(0, cb->findData(v)));
         } else {
           cb->setCurrentIndex(v);
