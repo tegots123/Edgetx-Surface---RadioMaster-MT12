@@ -54,49 +54,67 @@ Input 2 (throttle) line that covers the brake side (`x<0` or both sides).
 3. Optional: put chassis setup sheets in `/CARSETUP/<model name>.yml` (the file name must match the
    model name, e.g. model `MRXME` -> `/CARSETUP/MRXME.yml`).
 
-### Simulator on Windows
+### Simulator and Companion on Windows
 The *edgetx-car Windows Companion* workflow builds `companion-car-windows-<version>.exe` with the
 MT12 car simulator. It installs as **"EdgeTX Companion <version> Car"**, next to a regular
-Companion. In Companion, add a radio profile for the RadioMaster MT12, open a model and start the
-simulator. Companion keeps the car type and the car settings (User Data) when it saves models;
-the car settings themselves are edited on the radio or in the simulator (Car Setup page), not in
-Companion's model editor.
+Companion. Add a radio profile for the RadioMaster MT12, open a model and start the simulator.
+
+The model editor has a **Car** tab: the car type, and every car setting in the same sections as
+CAR SETUP on the radio, each with a short explanation and a *Reset to defaults* button. Switches
+are picked on the radio (the tab shows whether one is assigned).
 
 ### Main screen
 - Roller or PAGE keys switch between **Drive**, **Laps** and **Channels**.
-- **Drive** depends on *Model Setup > Car type*: Race (timer, laps, trims, D/R / EXP / BRK),
-  Bash (timer and car battery big, trims), Crawler (wheel angles, channels, 4WS mode),
+- **Drive** depends on the car type: Race (big timer, last/best/target, trims, D/R / EXP / BRK),
+  Bash (big timer and car battery, trims), Crawler (wheel angles, channels, 4WS mode),
   Drift (gyro gain and steering expo big, steering output).
-- **Laps**: newest lap first, best inverted, best / average, lap-navigate deltas.
-  ENTER = mute/unmute lap voice and beeps, long ENTER = clear the run.
-- Model name shown **inverted** = racing mode is on (menus locked).
+- The big timer is Timer 1, the lap running now, or the run (CAR SETUP > Laps & race).
+- **LAUNCH** shows under the timer when launch control is armed, and blinks while it runs.
+- **Laps**: newest lap first, best inverted, best / average, difference to the lap target.
+  ENTER opens a menu: mute or unmute lap voice, **All laps** (every lap of the run with the
+  difference to the best lap and to the target), clear the run.
+- Model name shown **inverted** = racing mode is on: menus are locked and a key press says so.
 - Hold **ENTER while switching the radio on** to go straight to the model list.
 
 ### Car Setup (MDL > CAR SETUP, page 3)
-All car functions of the model, grouped. With default values nothing is changed in the outputs.
+A list of the car functions, each with its current state on the right (for example
+`ABS 12Hz 40%`, `4WS CH3 Counter`). ENTER opens the function's own screen; EXIT goes back.
+The car type is changed on the first line. Screens that shape the outputs show a live preview
+on the right while you edit.
 
-| Group | Settings |
-|---|---|
-| Steering | steering channel, dual rate and expo (edit the active input line), left/right end, turn and return speed |
-| Throttle | throttle channel, forward/brake rate and expo, punch, neutral brake (+ switch), idle up (+ switch), engine cut switch and position, launch limit (+ switch) |
-| ABS | on/off, switch, trigger point, release, pulse rate, duty, start delay |
-| Traction | on/off, switch, mode Pulse (trigger point, cut, pulse rate, duty) or Ramp (rise time) |
-| 4WS | rear steering channel, mode (front / counter / crab / rear), rear rate |
-| Dual ESC | front ESC channel, mode (4WD / front / rear), front rate |
-| Gyro | gain channel, gain 1, gain 2, gain 2 switch |
-| Brake mix | brake channel, rate |
-| Track keys | T1..T5: Trim (normal) or ST D/R, ST expo, TH fwd, Brake, Punch, Neut brk, ABS, Traction, Gyro, 4WS mode, ESC mode, Lap tgt |
-| Laps | lap target (lap navigate), lap voice, lap beeps |
-| Racing / alarms | racing mode switch, car battery low voltage |
-| Template | names the channels and sets presets for the car type (ENTER twice) |
+| Screen | Settings | Preview |
+|---|---|---|
+| Steering | dual rate and expo (the active input line), left/right end, turn and return speed | steering curve, live wheel position |
+| Throttle | forward/brake rate, full forward / full brake trigger point, forward/brake expo, punch | throttle curve, live trigger |
+| Neutral/engine | neutral brake (+ switch), idle up (+ switch), engine cut switch and position | throttle output, NB / IDLE / CUT tags |
+| Launch | launch throttle, arm switch, hold time, ramp time | throttle over time; title shows SET / READY / GO |
+| ABS | on/off, switch, trigger point, release, pulse rate, duty, delay | brake over time with the pulses |
+| Traction | on/off, switch, mode; Pulse: trigger point, cut, pulse rate, duty; Ramp: rise time (only the rows of the mode are shown) | throttle over time |
+| 4WS | rear steering channel, mode (front / counter / crab / rear), rear rate | car from above, wheels turning |
+| Dual ESC | front ESC channel, mode (4WD / front / rear), front rate | front and rear outputs |
+| Gyro | gain channel, gain 1, gain 2, gain 2 switch | active gain |
+| Brake mix | brake channel, rate | throttle and brake outputs |
+| Track keys | T1..T5: Trim (normal) or ST D/R, ST expo, TH fwd, Brake, Punch, Neut brk, ABS, Traction, Gyro, 4WS mode, ESC mode, Lap tgt | |
+| Knobs | S1..S4: function (forward/brake rate, punch, neutral brake, gyro gain, 4WS rate, ESC rate, ABS release, TC cut) and its value at the knob's min and max | knob position and value |
+| Laps & race | lap target, big timer, lap voice, lap beeps, racing mode switch | |
+| Safety | throttle warning (always on), car battery low alarm, where failsafe is set | |
+| Channels | steering and throttle channel | |
+| Template | names the channels and sets presets for the car type (ENTER twice) | |
+
+How it works:
+- **Full forward / full brake at**: the trigger travel where full throttle or brake is reached (e.g. 80 %).
+- **Punch**: the throttle jumps to this level as soon as it leaves neutral; full trigger stays full.
+- **Launch**: arm with the switch, hold the trigger at neutral (READY), pull: the throttle stays at the
+  launch value for the hold time, then ramps to the trigger over the ramp time.
+- **Knobs**: a knob overrides the setting while it is assigned; turning it shows the value.
+- 4WS / dual ESC / gyro / brake mix **replace** the output of the channel you pick, so use a free channel.
 
 Settings are stored in the model file as User Data `car` (only values that differ from the default).
-4WS / dual ESC / gyro / brake mix **replace** the output of the channel you pick, so use a free channel.
 
 ### EasyLap
 The firmware reads the trackside text (`EZ WAIT`, `L0 START`, `L12 23.456`) from the CRSF flight-mode
 sensor. Laps show on the Drive and Laps pages, are spoken (or, with a lap target, the difference to
-the target is spoken), and are logged to `/LOGS/ezlap.csv`. With ELRS on both modules, telemetry
+the target is spoken), and are logged to `/LOGS/ezlap.csv` (time, model, lap, ms, car battery volts). With ELRS on both modules, telemetry
 sensors from the external (trackside) module are ignored, so voltage and link come from the car.
 `ezlap.lua` is no longer needed.
 
@@ -104,7 +122,7 @@ sensors from the external (trackside) module are ignored, so voltage and link co
 Current setup values (ENTER edits; front then rear), setups (ENTER = make current, long ENTER =
 copy, best EasyLap lap per setup), history (every change; ENTER = lap average before/after),
 gearing (FDR and rollout from `Spur`, `Pinion`, `Internal`, `Tire dia`), pinion table, lap graph
-of the last run, params (side, step, min, max). Names, option lists and track notes (`note:`) are
+of the last run (with the car battery per lap when it was logged), params (side, step, min, max). Names, option lists and track notes (`note:`) are
 edited on the PC.
 
 ## Roadmap
@@ -116,15 +134,18 @@ edited on the PC.
 | 3 | Track keys with value popup | Done (`car/functions`) |
 | 4 | EasyLap in the firmware: lap block, Laps page (80 laps), voice/beeps, lap navigate, racing mode, CSV log, car telemetry from the internal module | Done (`car/functions`) |
 | 5 | Car Setup: steering | Done (`car/functions`) |
-| 6 | Car Setup: throttle | Done (`car/functions`); the 70:30 forward/brake trigger split is not included (it is a mechanical trigger setting); start/launch is a launch limit on a switch |
-| 7 | ABS | Done (`car/functions`); no live preview graph yet |
+| 6 | Car Setup: throttle | Done; full-throttle/brake trigger point, launch control with hold and ramp (`car/ux-review`). The 70:30 trigger split is mechanical on the MT12 |
+| 7 | ABS | Done, with live preview (`car/ux-review`) |
 | 8 | Traction control (pulse / ramp) | Done (`car/functions`) |
 | 9 | Mixing presets: 4WS, dual ESC, gyro, brake mix | Done (`car/functions`) |
 | 10 | Model tools: car-type template, ENTER at power-on for the model list, car battery alarm | Done (`car/functions`); model list sorted by car type not included |
 | 11 | Chassis setup sheets with history (Lua tool) | Done (`car/setup-tools`) |
-| 12 | Setup tools: gearing, rollout, pinion table, lap graph, track notes | Done (`car/setup-tools`); lap graph has lap times only (no voltage) |
+| 12 | Setup tools: gearing, rollout, pinion table, lap graph (with battery voltage), track notes | Done (`car/setup-tools`, `car/ux-review`) |
 | 13 | Drift screen | Done (`car/functions`) |
-| 14 | Polish: Windows Companion with the car simulator (done, `car/setup-tools`); Companion model-editor pages for car settings, translated strings, releases | Partly done |
+| 14 | UX review: CAR SETUP as a hub with one screen per function and live previews, knob controls, big timer choice, launch tag, Laps menu and All laps, racing-mode message | Done (`car/ux-review`) |
+| 15 | Windows Companion with the car simulator, and a Car tab in the model editor | Done (`car/setup-tools`, `car/ux-review`) |
+| 16 | Tests: unit tests for every car function; CI saves a picture of every car screen to the `shots/<branch>` branch | Done (`car/ux-review`) |
+| 17 | Translated strings, releases, model list grouped by car type | To do |
 
 Not planned: touch-screen features, motion steering, brand-specific servo/ESC programming.
 
