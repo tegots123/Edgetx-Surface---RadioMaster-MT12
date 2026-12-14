@@ -2,6 +2,7 @@
 project(modeledit)
 
 set(${PROJECT_NAME}_NAMES
+  carpanel
   channels
   checklistdialog
   colorcustomscreens

@@ -24,6 +24,7 @@
 #include "ui_modeledit.h"
 #include "setup.h"
 #include "heli.h"
+#include "carpanel.h"
 #include "flightmodes.h"
 #include "inputs.h"
 #include "mixes.h"
@@ -77,6 +78,10 @@ ModelEdit::ModelEdit(QWidget * parent, RadioData & radioData, int modelId, Firmw
   SetupPanel *setupPanel = new SetupPanel(this, model, generalSettings, firmware, sharedItemModels);
   addTab(setupPanel, tr("Setup"));
   s1.report("Setup");
+
+  // edgetx-car: car type and car functions (CAR SETUP on the radio)
+  addTab(new CarPanel(this, model, generalSettings, firmware), tr("Car"));
+  s1.report("Car");
 
   if (firmware->getCapability(Heli)) {
     addTab(new HeliPanel(this, model, generalSettings, firmware, sharedItemModels), tr("Heli"));

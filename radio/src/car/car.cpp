@@ -242,7 +242,11 @@ static int32_t fwdShape(const CarSettings & c, int32_t x)
 {
   x = min<int32_t>(RESX, x * 100 / c.thFwdFull);           // full throttle at
   if (c.thFwdExpo) x = expo(x, c.thFwdExpo);
-  if (c.thPunch) x = pct(RESX, c.thPunch) + pct(x, 100 - c.thPunch);
+  if (c.thPunch) {
+    // jump to the punch level off neutral; full trigger stays full
+    int32_t p = pct(RESX, c.thPunch);
+    x = p + x * (RESX - p) / RESX;
+  }
   return x;
 }
 
@@ -256,7 +260,10 @@ static int32_t brkShape(const CarSettings & c, int32_t x)
 static int32_t fwdFinal(const CarSettings & c, int32_t x, bool idle)
 {
   x = pct(x, c.thFwdRate);
-  if (idle) x = pct(RESX, c.thIdleUp) + pct(x, 100 - c.thIdleUp);
+  if (idle) {
+    int32_t i = pct(RESX, c.thIdleUp);
+    x = i + x * (RESX - i) / RESX;
+  }
   return x;
 }
 

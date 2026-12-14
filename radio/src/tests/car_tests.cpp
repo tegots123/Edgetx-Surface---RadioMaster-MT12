@@ -32,6 +32,17 @@ class CarTest : public EdgeTxTest
     carResetState();
   }
 
+  // the car settings are global: put back the power-on state (all zero,
+  // no car channel) so the other test suites see the plain mixer
+  void TearDown() override
+  {
+    memset(&carSettings, 0, sizeof(carSettings));
+    carResetState();
+    carLapsClear();
+    g_model.carType = 0;
+    EdgeTxTest::TearDown();
+  }
+
   // runs the car layer on one frame: st, th in -1024..1024, other channels 0
   void run(uint32_t now, int32_t st, int32_t th)
   {

@@ -1,0 +1,420 @@
+/*
+ * Copyright (C) EdgeTX
+ *
+ * License GPLv2: http://www.gnu.org/licenses/gpl-2.0.html
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License version 2 as
+ * published by the Free Software Foundation.
+ */
+
+#include "carpanel.h"
+
+#include <QComboBox>
+#include <QDoubleSpinBox>
+#include <QFormLayout>
+#include <QHBoxLayout>
+#include <QLabel>
+#include <QListWidget>
+#include <QPushButton>
+#include <QSpinBox>
+#include <QStackedWidget>
+#include <QVBoxLayout>
+
+// ---------------------------------------------------------------- table
+//
+// Keep in step with CAR_SETTINGS in radio/src/car/car.h (keys, ranges and
+// defaults). Values the radio stores are int16; prec gives the decimals the
+// radio shows (lapTarget 1700 = 17.00 s).
+
+enum CarFieldKind { CF_NUM, CF_CH, CF_SW, CF_ONOFF, CF_CHOICE };
+
+static const QStringList keyNames = {
+  "Trim", "ST D/R", "ST expo", "TH fwd", "Brake", "Punch", "Neut brk",
+  "ABS", "Traction", "Gyro", "4WS mode", "ESC mode", "Lap tgt"};
+static const QStringList knobNames = {
+  "---", "Fwd rate", "Brake rate", "Punch", "Neut brk", "Gyro gain",
+  "4WS rate", "ESC rate", "ABS release", "TC cut"};
+static const QStringList ws4Names = {"Front", "Counter", "Crab", "Rear"};
+static const QStringList escNames = {"4WD", "Front", "Rear"};
+static const QStringList tcNames = {"Pulse", "Ramp"};
+static const QStringList timerNames = {"Timer 1", "Lap", "Run"};
+static const QStringList carTypeNames = {"Race", "Bash", "Crawler", "Drift"};
+
+enum CarSection {
+  S_STEERING, S_THROTTLE, S_ENGINE, S_LAUNCH, S_ABS, S_TRACTION, S_4WS,
+  S_ESC, S_GYRO, S_BMIX, S_KEYS, S_KNOBS, S_LAPS, S_SAFETY, S_CHANNELS,
+  S_COUNT
+};
+
+static const char * const sectionNames[S_COUNT] = {
+  "Steering", "Throttle", "Neutral / engine", "Launch", "ABS", "Traction",
+  "4WS", "Dual ESC", "Gyro", "Brake mix", "Track keys", "Knobs",
+  "Laps & race", "Safety", "Channels"};
+
+static const char * const sectionHelp[S_COUNT] = {
+  "End points and servo speed of the steering channel. Dual rate and expo "
+  "are the steering input line (Inputs tab, or the radio's Steering screen).",
+  "Shape of the throttle channel: rates, the trigger point where full "
+  "throttle or brake is reached, expo, and punch (a jump off neutral).",
+  "Drag brake at neutral, idle up for nitro engines, and the engine cut switch.",
+  "Arm with the switch, hold the trigger at neutral, then pull: the throttle "
+  "holds at the launch value, then ramps up to the trigger.",
+  "Pulses the brake when it is pulled past the trigger point, so the wheels "
+  "don't lock.",
+  "Pulse: cuts throttle in pulses above the trigger point. Ramp: limits how "
+  "fast the throttle can rise.",
+  "Rear steering servo on its own channel, driven from the steering.",
+  "Front ESC on its own channel, driven from the throttle (rear ESC = throttle channel).",
+  "Gyro gain on its own channel, two gains chosen by a switch.",
+  "Brake side of the trigger on a second channel (separate brake servo).",
+  "What each trim switch adjusts while driving. The new value pops up on the "
+  "main screen.",
+  "Pots S1..S4 can set a car function live, between the Min and Max values.",
+  "EasyLap lap timing, the big timer on the Drive page, and racing mode (menus locked).",
+  "The throttle warning is always on. Failsafe is set in the receiver (ELRS Lua > Failsafe).",
+  "The output channels the car functions work on."};
+
+struct CarPanel::Field {
+  int section;
+  const char * label;
+  const char * key;
+  int min, max, def;
+  int prec;
+  const char * unit;
+  const char * zero;        // text shown for 0
+  CarFieldKind kind;
+  const QStringList * choices;
+};
+
+#define NUM(s, l, k, mn, mx, d, p, u, z) {s, l, k, mn, mx, d, p, u, z, CF_NUM, nullptr}
+#define CH(s, l, k, mn, d) {s, l, k, mn, 16, d, 0, nullptr, nullptr, CF_CH, nullptr}
+#define SW(s, l, k) {s, l, k, -512, 512, 0, 0, nullptr, nullptr, CF_SW, nullptr}
+#define ONOFF(s, l, k, d) {s, l, k, 0, 1, d, 0, nullptr, nullptr, CF_ONOFF, nullptr}
+#define CHOICE(s, l, k, d, list) {s, l, k, 0, (int)(list).size() - 1, d, 0, nullptr, nullptr, CF_CHOICE, &(list)}
+
+static const QList<CarPanel::Field> & fields()
+{
+  static const QList<CarPanel::Field> table = {
+    NUM(S_STEERING, "Left end", "stl", 0, 100, 100, 0, "%", nullptr),
+    NUM(S_STEERING, "Right end", "str", 0, 100, 100, 0, "%", nullptr),
+    NUM(S_STEERING, "Turn speed", "sts", 0, 100, 0, 2, " s", "OFF"),
+    NUM(S_STEERING, "Return speed", "srs", 0, 100, 0, 2, " s", "OFF"),
+
+    NUM(S_THROTTLE, "Forward rate", "tfr", 0, 100, 100, 0, "%", nullptr),
+    NUM(S_THROTTLE, "Brake rate", "tbr", 0, 100, 100, 0, "%", nullptr),
+    NUM(S_THROTTLE, "Full forward at", "tff", 50, 100, 100, 0, "%", nullptr),
+    NUM(S_THROTTLE, "Full brake at", "tbf", 50, 100, 100, 0, "%", nullptr),
+    NUM(S_THROTTLE, "Forward expo", "tfe", -100, 100, 0, 0, "%", nullptr),
+    NUM(S_THROTTLE, "Brake expo", "tbe", -100, 100, 0, 0, "%", nullptr),
+    NUM(S_THROTTLE, "Punch", "tpu", 0, 30, 0, 0, "%", "OFF"),
+
+    NUM(S_ENGINE, "Neutral brake", "tnb", 0, 50, 0, 0, "%", "OFF"),
+    SW(S_ENGINE, "Neutral brake switch", "tns"),
+    NUM(S_ENGINE, "Idle up", "tiu", 0, 50, 0, 0, "%", "OFF"),
+    SW(S_ENGINE, "Idle up switch", "tis"),
+    SW(S_ENGINE, "Engine cut switch", "tcs"),
+    NUM(S_ENGINE, "Engine cut position", "tcp", -100, 0, -100, 0, "%", nullptr),
+
+    NUM(S_LAUNCH, "Launch throttle", "tla", 0, 100, 0, 0, "%", "OFF"),
+    SW(S_LAUNCH, "Arm switch", "tls"),
+    NUM(S_LAUNCH, "Hold time", "lch", 0, 300, 50, 2, " s", nullptr),
+    NUM(S_LAUNCH, "Ramp time", "lcr", 0, 300, 30, 2, " s", nullptr),
+
+    ONOFF(S_ABS, "ABS", "abo", 0),
+    SW(S_ABS, "Switch", "abs"),
+    NUM(S_ABS, "Trigger point", "abp", 0, 100, 60, 0, "%", nullptr),
+    NUM(S_ABS, "Release", "abr", 0, 100, 40, 0, "%", nullptr),
+    NUM(S_ABS, "Pulse rate", "abh", 1, 30, 12, 0, " Hz", nullptr),
+    NUM(S_ABS, "Duty", "abd", 10, 90, 50, 0, "%", nullptr),
+    NUM(S_ABS, "Delay", "abt", 0, 100, 10, 2, " s", nullptr),
+
+    ONOFF(S_TRACTION, "Traction control", "tco", 0),
+    SW(S_TRACTION, "Switch", "tcw"),
+    CHOICE(S_TRACTION, "Mode", "tcm", 0, tcNames),
+    NUM(S_TRACTION, "Trigger point (pulse)", "tct", 0, 100, 30, 0, "%", nullptr),
+    NUM(S_TRACTION, "Cut (pulse)", "tcc", 0, 100, 30, 0, "%", nullptr),
+    NUM(S_TRACTION, "Pulse rate (pulse)", "tch", 1, 30, 15, 0, " Hz", nullptr),
+    NUM(S_TRACTION, "Duty (pulse)", "tcd", 10, 90, 50, 0, "%", nullptr),
+    NUM(S_TRACTION, "Rise time (ramp)", "tcr", 1, 200, 20, 2, " s", nullptr),
+
+    CH(S_4WS, "Rear steering channel", "w4c", 0, 0),
+    CHOICE(S_4WS, "Mode", "w4m", 1, ws4Names),
+    NUM(S_4WS, "Rear rate", "w4r", 0, 100, 100, 0, "%", nullptr),
+
+    CH(S_ESC, "Front ESC channel", "ecc", 0, 0),
+    CHOICE(S_ESC, "Mode", "ecm", 0, escNames),
+    NUM(S_ESC, "Front rate", "ecr", 0, 100, 100, 0, "%", nullptr),
+
+    CH(S_GYRO, "Gain channel", "gyc", 0, 0),
+    NUM(S_GYRO, "Gain 1", "gy1", 0, 100, 50, 0, "%", nullptr),
+    NUM(S_GYRO, "Gain 2", "gy2", 0, 100, 70, 0, "%", nullptr),
+    SW(S_GYRO, "Gain 2 switch", "gys"),
+
+    CH(S_BMIX, "Brake channel", "bmc", 0, 0),
+    NUM(S_BMIX, "Rate", "bmr", -100, 100, 100, 0, "%", nullptr),
+
+    CHOICE(S_KEYS, "T1", "k1", 0, keyNames),
+    CHOICE(S_KEYS, "T2", "k2", 0, keyNames),
+    CHOICE(S_KEYS, "T3", "k3", 0, keyNames),
+    CHOICE(S_KEYS, "T4", "k4", 0, keyNames),
+    CHOICE(S_KEYS, "T5", "k5", 0, keyNames),
+
+    CHOICE(S_KNOBS, "S1 function", "n1f", 0, knobNames),
+    NUM(S_KNOBS, "S1 min", "n1a", -100, 100, 0, 0, "%", nullptr),
+    NUM(S_KNOBS, "S1 max", "n1b", -100, 100, 100, 0, "%", nullptr),
+    CHOICE(S_KNOBS, "S2 function", "n2f", 0, knobNames),
+    NUM(S_KNOBS, "S2 min", "n2a", -100, 100, 0, 0, "%", nullptr),
+    NUM(S_KNOBS, "S2 max", "n2b", -100, 100, 100, 0, "%", nullptr),
+    CHOICE(S_KNOBS, "S3 function", "n3f", 0, knobNames),
+    NUM(S_KNOBS, "S3 min", "n3a", -100, 100, 0, 0, "%", nullptr),
+    NUM(S_KNOBS, "S3 max", "n3b", -100, 100, 100, 0, "%", nullptr),
+    CHOICE(S_KNOBS, "S4 function", "n4f", 0, knobNames),
+    NUM(S_KNOBS, "S4 min", "n4a", -100, 100, 0, 0, "%", nullptr),
+    NUM(S_KNOBS, "S4 max", "n4b", -100, 100, 100, 0, "%", nullptr),
+
+    NUM(S_LAPS, "Lap target", "lpt", 0, 9999, 0, 2, " s", "OFF"),
+    CHOICE(S_LAPS, "Big timer", "btm", 0, timerNames),
+    ONOFF(S_LAPS, "Lap voice", "lpv", 1),
+    ONOFF(S_LAPS, "Lap beeps", "lpb", 1),
+    SW(S_LAPS, "Racing mode switch", "rcs"),
+
+    NUM(S_SAFETY, "Car battery low", "vla", 0, 250, 0, 1, " V", "OFF"),
+
+    CH(S_CHANNELS, "Steering channel", "stc", 1, 1),
+    CH(S_CHANNELS, "Throttle channel", "thc", 1, 2),
+  };
+  return table;
+}
+
+// ---------------------------------------------------------------- user data
+
+static int findCarEntry(const ModelData * model)
+{
+  for (int i = 0; i < CPN_MAX_USER_DATA; i++)
+    if (model->userData[i].key == "car") return i;
+  return -1;
+}
+
+void CarPanel::load()
+{
+  values.clear();
+  int i = findCarEntry(model);
+  if (i < 0) return;
+  const QString text = QString::fromStdString(model->userData[i].value);
+  for (const QString & pair : text.split(';', Qt::SkipEmptyParts)) {
+    int eq = pair.indexOf('=');
+    if (eq > 0) values[pair.left(eq).trimmed()] = pair.mid(eq + 1).trimmed();
+  }
+}
+
+void CarPanel::store()
+{
+  // same order as the radio, defaults left out, unknown keys kept at the end
+  QString text;
+  QMap<QString, QString> rest = values;
+  for (const Field & f : fields()) {
+    rest.remove(f.key);
+    int v = value(f);
+    if (v != f.def) text += QString("%1=%2;").arg(f.key).arg(v);
+  }
+  for (auto it = rest.cbegin(); it != rest.cend(); ++it)
+    text += QString("%1=%2;").arg(it.key(), it.value());
+
+  int i = findCarEntry(model);
+  if (text.isEmpty()) {
+    if (i >= 0) model->userData[i].clear();
+  } else {
+    if (i < 0) {
+      for (int k = 0; k < CPN_MAX_USER_DATA && i < 0; k++)
+        if (model->userData[k].key.empty()) i = k;
+      if (i < 0) return;  // no free entry
+      model->userData[i].key = "car";
+    }
+    model->userData[i].value = text.toStdString();
+  }
+  emit modified();
+}
+
+int CarPanel::value(const Field & f) const
+{
+  bool ok = false;
+  int v = values.value(f.key).toInt(&ok);
+  if (!ok) return f.def;
+  return qBound(f.min, v, f.max);
+}
+
+void CarPanel::setValue(const Field & f, int v)
+{
+  values[f.key] = QString::number(qBound(f.min, v, f.max));
+  if (!lock) store();
+}
+
+// ---------------------------------------------------------------- UI
+
+CarPanel::CarPanel(QWidget * parent, ModelData & model, GeneralSettings & generalSettings, Firmware * firmware):
+  ModelPanel(parent, model, generalSettings, firmware)
+{
+  load();
+
+  auto * top = new QVBoxLayout(this);
+
+  auto * typeRow = new QHBoxLayout();
+  typeRow->addWidget(new QLabel(tr("Car type")));
+  carType = new QComboBox(this);
+  carType->addItems(carTypeNames);
+  carType->setToolTip(tr("Picks the radio's main screen: Race (laps), Bash (trims, timer), "
+                         "Crawler (all steering channels), Drift (gyro)"));
+  typeRow->addWidget(carType);
+  typeRow->addStretch();
+  top->addLayout(typeRow);
+  connect(carType, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int i) {
+    if (lock || i < 0) return;
+    this->model->carType = i;
+    emit modified();
+  });
+
+  auto * body = new QHBoxLayout();
+  sections = new QListWidget(this);
+  sections->setMaximumWidth(170);
+  pages = new QStackedWidget(this);
+  for (int s = 0; s < S_COUNT; s++) {
+    sections->addItem(tr(sectionNames[s]));
+    pages->addWidget(buildSection(s));
+  }
+  body->addWidget(sections);
+  body->addWidget(pages, 1);
+  top->addLayout(body, 1);
+  connect(sections, &QListWidget::currentRowChanged, pages, &QStackedWidget::setCurrentIndex);
+  sections->setCurrentRow(0);
+
+  update();
+}
+
+QWidget * CarPanel::buildSection(int section)
+{
+  auto * page = new QWidget(this);
+  auto * v = new QVBoxLayout(page);
+
+  auto * title = new QLabel(QString("<b>%1</b>").arg(tr(sectionNames[section])));
+  v->addWidget(title);
+  auto * help = new QLabel(tr(sectionHelp[section]));
+  help->setWordWrap(true);
+  v->addWidget(help);
+
+  auto * form = new QFormLayout();
+  v->addLayout(form);
+
+  const QList<Field> & all = fields();
+  for (int idx = 0; idx < all.size(); idx++) {
+    const Field & f = all[idx];
+    if (f.section != section) continue;
+    QWidget * w = nullptr;
+
+    switch (f.kind) {
+      case CF_NUM:
+        if (f.prec) {
+          auto * sb = new QDoubleSpinBox(page);
+          double scale = f.prec == 2 ? 100.0 : 10.0;
+          sb->setDecimals(f.prec);
+          sb->setRange(f.min / scale, f.max / scale);
+          sb->setSingleStep(1.0 / scale);
+          if (f.unit) sb->setSuffix(f.unit);
+          if (f.zero && f.min == 0) sb->setSpecialValueText(f.zero);
+          connect(sb, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this,
+                  [this, idx, scale](double d) { setValue(fields()[idx], qRound(d * scale)); });
+          w = sb;
+        } else {
+          auto * sb = new QSpinBox(page);
+          sb->setRange(f.min, f.max);
+          if (f.unit) sb->setSuffix(f.unit);
+          if (f.zero && f.min == 0) sb->setSpecialValueText(f.zero);
+          connect(sb, QOverload<int>::of(&QSpinBox::valueChanged), this,
+                  [this, idx](int i) { setValue(fields()[idx], i); });
+          w = sb;
+        }
+        break;
+
+      case CF_CH: {
+        auto * cb = new QComboBox(page);
+        if (f.min == 0) cb->addItem(tr("OFF"), 0);
+        for (int ch = 1; ch <= f.max; ch++) cb->addItem(tr("CH%1").arg(ch), ch);
+        connect(cb, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this, idx, cb](int i) {
+          if (i >= 0) setValue(fields()[idx], cb->itemData(i).toInt());
+        });
+        w = cb;
+        break;
+      }
+
+      case CF_ONOFF:
+      case CF_CHOICE: {
+        auto * cb = new QComboBox(page);
+        if (f.kind == CF_ONOFF) cb->addItems({tr("OFF"), tr("ON")});
+        else cb->addItems(*f.choices);
+        connect(cb, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this, idx](int i) {
+          if (i >= 0) setValue(fields()[idx], i);
+        });
+        w = cb;
+        break;
+      }
+
+      case CF_SW: {
+        // switch codes are the radio's own: choose them on the radio
+        auto * l = new QLabel(page);
+        l->setToolTip(tr("Choose the switch on the radio (CAR SETUP)"));
+        w = l;
+        break;
+      }
+    }
+
+    w->setProperty("carField", idx);
+    form->addRow(tr(f.label), w);
+  }
+
+  auto * reset = new QPushButton(tr("Reset %1 to defaults").arg(tr(sectionNames[section])), page);
+  connect(reset, &QPushButton::clicked, this, [this, section]() { resetSection(section); });
+  auto * row = new QHBoxLayout();
+  row->addStretch();
+  row->addWidget(reset);
+  v->addLayout(row);
+  v->addStretch();
+
+  pageWidgets.append(page);
+  return page;
+}
+
+void CarPanel::resetSection(int section)
+{
+  for (const Field & f : fields())
+    if (f.section == section) values.remove(f.key);
+  store();
+  update();
+}
+
+void CarPanel::update()
+{
+  lock = true;
+  load();
+  carType->setCurrentIndex(qBound(0, (int)model->carType, carTypeNames.size() - 1));
+
+  const QList<Field> & all = fields();
+  for (QWidget * page : pageWidgets) {
+    for (QWidget * w : page->findChildren<QWidget *>()) {
+      QVariant p = w->property("carField");
+      if (!p.isValid()) continue;
+      const Field & f = all[p.toInt()];
+      int v = value(f);
+      if (auto * sb = qobject_cast<QSpinBox *>(w)) {
+        sb->setValue(v);
+      } else if (auto * db = qobject_cast<QDoubleSpinBox *>(w)) {
+        db->setValue(v / (f.prec == 2 ? 100.0 : 10.0));
+      } else if (auto * cb = qobject_cast<QComboBox *>(w)) {
+        if (f.kind == CF_CH) cb->setCurrentIndex(qMax(0, cb->findData(v)));
+        else cb->setCurrentIndex(v);
+      } else if (auto * l = qobject_cast<QLabel *>(w)) {
+        l->setText(v ? tr("assigned (change it on the radio)") : tr("none (assign on the radio)"));
+      }
+    }
+  }
+  lock = false;
+}
