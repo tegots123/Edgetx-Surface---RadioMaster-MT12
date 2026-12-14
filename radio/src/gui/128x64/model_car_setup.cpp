@@ -37,8 +37,13 @@ enum CarRowType : uint8_t {
   ROW_SW,       // switch, --- = none
   ROW_ONOFF,    // 0/1
   ROW_CHOICE,   // text choice
-  ROW_ST_DR,    // active steering line weight
-  ROW_ST_EXPO,  // active steering line expo
+  ROW_LIM_END,  // an output end point: min -1 = steering channel, 0 = servo screen
+                // channel; max -1 = left/brake side, +1 = right/forward side
+  ROW_LIM_SUB,  // the channel's sub-trim (min as for ROW_LIM_END)
+  ROW_LIM_REV,  // the channel's reverse
+  ROW_TEST,     // servo test sweep on/off
+  ROW_BIT,      // one bit (min) of a field: locked / free
+  ROW_RESET,    // ENTER twice: the screen's settings back to defaults
   ROW_INFO,     // text only, not selectable
   ROW_ACTION,   // ENTER twice runs the screen's action
   ROW_LIVE,     // live text from a function, not selectable
@@ -70,6 +75,9 @@ struct CarScreen {
   void (*action)();              // ROW_ACTION
   const char * help;             // long ENTER
 };
+
+static int16_t servoCh = 1;        // channel on the servo screen, 1-based
+static bool servoTestOn = false;   // servo test sweep running
 
 static const char * const onOffNames[] = {"OFF", "ON"};
 static const char * const tcModeNames[] = {"Pulse", "Ramp"};
@@ -141,13 +149,6 @@ static void drawCurve(int32_t (*fn)(int32_t), int32_t liveIn, const char * label
 
 static int32_t steerCurveFn(int32_t x)
 {
-  ExpoData * ed = carActiveExpoLine(0, x >= 0 ? +1 : -1);
-  if (ed) {
-    SourceNumVal e;
-    e.rawValue = ed->curve.value;
-    if (ed->curve.type == CURVE_REF_EXPO && !e.isSource && e.value) x = expo(x, e.value);
-    x = x * getSourceNumFieldValue(ed->weight, -100, 100) / 1000;
-  }
   return carShapeSteeringStatic(carEffectiveSettings(), x);
 }
 
@@ -397,10 +398,10 @@ static const char * launchStatus()
 // ================================================================ screens
 
 static const CarRow rowsSteering[] = {
-  {ROW_ST_DR,   "Dual rate"},
-  {ROW_ST_EXPO, "Expo"},
-  {ROW_NUM,     "Left end", C(stLeft), 0, 100, 0, "%"},
-  {ROW_NUM,     "Right end", C(stRight), 0, 100, 0, "%"},
+  {ROW_NUM,     "Dual rate", C(stDr), 0, 100, 0, "%"},
+  {ROW_NUM,     "Expo", C(stExpo), -100, 100, 0, "%"},
+  {ROW_LIM_END, "End left", nullptr, -1, -1},
+  {ROW_LIM_END, "End right", nullptr, -1, +1},
   {ROW_NUM,     "Turn speed", C(stTurnSpd), 0, 100, 2, "s", "OFF"},
   {ROW_NUM,     "Return spd", C(stRetSpd), 0, 100, 2, "s", "OFF"},
 };
@@ -513,7 +514,6 @@ static const CarRow rowsLaps[] = {
   {ROW_CHOICE, "Big timer", C(bigTimer), 0, 2, 0, nullptr, nullptr, carBigTimerNames},
   {ROW_ONOFF,  "Lap voice", C(lapVoice), 0, 1},
   {ROW_ONOFF,  "Lap beeps", C(lapBeep), 0, 1},
-  {ROW_SW,     "Racing sw", C(raceSw)},
 };
 
 static const char * const cellNames[] = {"Auto", "1S", "2S", "3S", "4S", "5S", "6S", "7S", "8S"};
@@ -572,12 +572,94 @@ static const CarRow rowsTemplate[] = {
   {ROW_ACTION, "Apply"},
 };
 
+// ---- Servos: one channel's reverse, sub-trim and end points (the EdgeTX
+// output limits) with a live output bar and a slow test sweep
+static const CarRow rowsServo[] = {
+  {ROW_LIM_REV, "Reverse", nullptr, 0},
+  {ROW_LIM_SUB, "Sub-trim", nullptr, 0},
+  {ROW_LIM_END, "End left", nullptr, 0, -1},
+  {ROW_LIM_END, "End right", nullptr, 0, +1},
+  {ROW_TEST,    "Test sweep", nullptr, 0},
+};
+
+static void channelName(char * buf, size_t len, int16_t ch)
+{
+  // "CH2 TH": number and the channel's name, if it has one
+  char name[LEN_CHANNEL_NAME + 1];
+  memset(name, 0, sizeof(name));
+  if (carChannelValid(ch)) memcpy(name, g_model.limitData[ch - 1].name, LEN_CHANNEL_NAME);
+  for (int i = LEN_CHANNEL_NAME - 1; i >= 0 && (name[i] == ' ' || name[i] == '\0'); i--) name[i] = '\0';
+  if (name[0]) snprintf(buf, len, "CH%d %s", ch, name);
+  else snprintf(buf, len, "CH%d", ch);
+}
+
+static const char * servoStatus()
+{
+  static char buf[16];
+  channelName(buf, sizeof(buf), servoCh);
+  return buf;
+}
+
+static void previewServo()
+{
+  previewFrame();
+  // output after limits, sub-trim and reverse: -100..100 % (150 % extended)
+  int32_t out = carChannelValid(servoCh) ? channelOutputs[servoCh - 1] : 0;
+  int pctOut = (int)(out * 100 / RESX);
+  const coord_t top = PV_Y + 2, h = 30, x = PV_X + PV_W / 2 - 4, mid = top + h / 2;
+  lcdDrawRect(x, top, 9, h);
+  coord_t n = limit<int>(-(h / 2 - 1), pctOut * (h / 2 - 1) / 100, h / 2 - 1);
+  if (n > 0) lcdDrawSolidFilledRect(x + 1, mid - n, 7, n);
+  else if (n < 0) lcdDrawSolidFilledRect(x + 1, mid, 7, -n);
+  lcdDrawSolidHorizontalLine(x - 2, mid, 13);
+  char buf[12];
+  snprintf(buf, sizeof(buf), "%d%%", pctOut);
+  lcdDrawText(PV_X + PV_W / 2, top + h + 2, buf, SMLSIZE | CENTERED);
+  if (carChannelValid(servoCh)) {
+    snprintf(buf, sizeof(buf), "%dus", (int)(PPM_CH_CENTER(servoCh - 1) + out / 2));
+    lcdDrawText(PV_X + PV_W / 2, PV_Y + PV_H + 1, buf, SMLSIZE | CENTERED);
+  }
+}
+
+// ---- Racing mode: what it locks besides the menus
+static const CarRow rowsRacing[] = {
+  {ROW_SW,  "Racing sw", C(raceSw)},
+  {ROW_BIT, "T1 trim", C(raceLockT), 0},
+  {ROW_BIT, "T2 trim", C(raceLockT), 1},
+  {ROW_BIT, "T3 trim", C(raceLockT), 2},
+  {ROW_BIT, "T4 trim", C(raceLockT), 3},
+  {ROW_BIT, "T5 trim", C(raceLockT), 4},
+  {ROW_BIT, "S1 knob", C(raceLockS), 0},
+  {ROW_BIT, "S2 knob", C(raceLockS), 1},
+  {ROW_BIT, "S3 knob", C(raceLockS), 2},
+  {ROW_BIT, "S4 knob", C(raceLockS), 3},
+};
+
+static bool racingFilter(const CarRow & r)
+{
+  // knobs that are not pots on this radio are not listed
+  if (r.type == ROW_BIT && r.field == C(raceLockS)) return carKnobUsable(r.min);
+  return true;
+}
+
+static const char * racingStatus() { return carRacingMode() ? "ON" : "OFF"; }
+
 #define SCREEN(var, ttl, rows, compact, pv, st, flt, act, help) \
   static const CarScreen var = {ttl, rows, (uint8_t)DIM(rows), compact, pv, st, flt, act, help}
 
 SCREEN(scrSteering, "STEERING", rowsSteering, true, previewSteering, nullptr, nullptr, nullptr,
-       "Dual rate and expo change the steering input line in use. Left and right end limit each "
-       "side. Turn and return speed slow the servo: the time for a full sweep.");
+       "Dual rate and expo shape the steering movement (a knob or trim can adjust them while "
+       "driving). End left and end right are the steering servo's end points, the same as in "
+       "Servos. Turn and return speed slow the servo: the time for a full sweep.");
+SCREEN(scrServo, "SERVO", rowsServo, true, previewServo, servoStatus, nullptr, nullptr,
+       "Reverse, sub-trim (centre) and end points of this output channel. End points stop the "
+       "servo before it binds; the bar shows the output now. Test sweep moves the servo slowly "
+       "end to end while this screen is open (not on the throttle or ESC channels): keep the "
+       "wheels off the ground.");
+SCREEN(scrRacing, "RACING MODE", rowsRacing, false, nullptr, racingStatus, racingFilter, nullptr,
+       "While the racing switch is on, menus and main-screen pages are locked. Choose which "
+       "trims and knobs are locked too: a locked knob keeps the value it had when racing mode "
+       "came on, a locked trim does nothing. Leave free the ones you adjust while driving.");
 SCREEN(scrThrottle, "THROTTLE", rowsThrottle, true, previewThrottle, nullptr, nullptr, nullptr,
        "Rates scale forward and brake. Full fwd/brk at: the trigger travel where full throttle or "
        "full brake is reached. Expo softens around neutral. Punch: the throttle jumps to this "
@@ -790,9 +872,9 @@ static void openHelp(const char * title, const char * body)
 // track key function that changes a row's setting, CAR_KEY_TRIM = none
 static uint8_t rowKeyFunction(const CarRow & r)
 {
-  if (r.type == ROW_ST_DR) return CAR_KEY_ST_DR;
-  if (r.type == ROW_ST_EXPO) return CAR_KEY_ST_EXPO;
   const CarSettings & c = carSettings;
+  if (r.field == &c.stDr) return CAR_KEY_ST_DR;
+  if (r.field == &c.stExpo) return CAR_KEY_ST_EXPO;
   if (r.field == &c.thFwdRate) return CAR_KEY_TH_FWD;
   if (r.field == &c.thBrkRate) return CAR_KEY_TH_BRAKE;
   if (r.field == &c.thPunch) return CAR_KEY_PUNCH;
@@ -845,8 +927,8 @@ void carNewModelWizard()
 // ================================================================ screen runner
 
 static const CarScreen * curScreen = nullptr;
-static bool actionArmed = false;
-static const CarRow * visibleRows[16];
+static int8_t armedRow = -1;         // row waiting for the second ENTER
+static const CarRow * visibleRows[20];
 static uint8_t visibleCount = 0;
 
 static void collectRows(const CarScreen & s)
@@ -907,9 +989,117 @@ static bool isVoltSensorChoice(int v)
   return s.isAvailable() && s.unit == UNIT_VOLTS;
 }
 
+// ---- output limits (EdgeTX Outputs) of the steering channel or of the
+// channel on the servo screen: end points, sub-trim, reverse
+
+static int16_t limChannel(const CarRow & r)
+{
+  return r.min < 0 ? carSettings.stCh : servoCh;
+}
+
+static LimitData * limOf(int16_t ch)
+{
+  return carChannelValid(ch) ? limitAddress(ch - 1) : nullptr;
+}
+
+static bool limIsSource(uint16_t raw)
+{
+  LimitNumVal v;
+  v.rawValue = raw;
+  return v.isSource;
+}
+
+// end point in whole percent (left/brake: of min, right/forward: of max)
+static int limEndPercent(const LimitData * ld, int side)
+{
+  return side < 0 ? -LIMIT_MIN(ld) / 10 : LIMIT_MAX(ld) / 10;
+}
+
+static void limSetEnd(LimitData * ld, int side, int pct)
+{
+  if (side < 0) ld->min = makeLimitNumVal(1000 - pct * 10);   // stored: min + 1000
+  else ld->max = makeLimitNumVal(pct * 10 - 1000);           // stored: max - 1000
+}
+
+static void limReset(int16_t ch)
+{
+  LimitData * ld = limOf(ch);
+  if (!ld) return;
+  ld->min = makeLimitNumVal(0);
+  ld->max = makeLimitNumVal(0);
+  ld->offset = makeLimitNumVal(0);
+  ld->revert = 0;
+  storageDirty(EE_MODEL);
+}
+
+// ---- defaults: changed-from-default marks and "Reset screen"
+
+static int16_t defaultOf(const int16_t * field)
+{
+  size_t off = (const char *)field - (const char *)&carSettings;
+  return *(const int16_t *)((const char *)&carDefaults() + off);
+}
+
+static bool rowHasSetting(const CarRow & r)
+{
+  switch (r.type) {
+    case ROW_NUM: case ROW_CH: case ROW_SW: case ROW_ONOFF: case ROW_CHOICE:
+    case ROW_SENSOR: case ROW_BIT:
+      return r.field != nullptr;
+    case ROW_LIM_END: case ROW_LIM_SUB: case ROW_LIM_REV:
+      return true;
+    default:
+      return false;
+  }
+}
+
+static bool rowChanged(const CarRow & r)
+{
+  switch (r.type) {
+    case ROW_BIT:
+      return ((*r.field ^ defaultOf(r.field)) >> r.min) & 1;
+    case ROW_LIM_END: {
+      const LimitData * ld = limOf(limChannel(r));
+      return ld && (limIsSource(r.max < 0 ? ld->min : ld->max) || limEndPercent(ld, r.max) != 100);
+    }
+    case ROW_LIM_SUB: {
+      const LimitData * ld = limOf(limChannel(r));
+      return ld && (limIsSource(ld->offset) || LIMIT_OFS(ld) != 0);
+    }
+    case ROW_LIM_REV: {
+      const LimitData * ld = limOf(limChannel(r));
+      return ld && ld->revert;
+    }
+    default:
+      return rowHasSetting(r) && *r.field != defaultOf(r.field);
+  }
+}
+
+static void resetRows(const CarScreen & s)
+{
+  bool limits = false;
+  int16_t limCh = 0;
+  for (uint8_t i = 0; i < s.count; i++) {
+    const CarRow & r = s.rows[i];
+    if (!rowHasSetting(r)) continue;
+    if (r.type == ROW_BIT) {
+      int16_t d = defaultOf(r.field);
+      *r.field = (*r.field & ~(1 << r.min)) | (d & (1 << r.min));
+    } else if (r.type == ROW_LIM_END || r.type == ROW_LIM_SUB || r.type == ROW_LIM_REV) {
+      limits = true;
+      limCh = limChannel(r);
+    } else {
+      *r.field = defaultOf(r.field);
+    }
+  }
+  if (limits) limReset(limCh);
+  carSettingsChanged();
+  carShowPopup("RESET", s.title);
+}
+
 // value text of a row (right aligned at xr), and its editing
 static void drawRowValue(const CarRow & r, coord_t xr, coord_t y, LcdFlags font, LcdFlags attr,
-                         event_t event)
+                         event_t event, bool armed)
 {
   char buf[24];
   int v = r.field ? *r.field : 0;
@@ -968,54 +1158,71 @@ static void drawRowValue(const CarRow & r, coord_t xr, coord_t y, LcdFlags font,
       }
       break;
 
-    case ROW_ST_DR:
-    case ROW_ST_EXPO: {
-      ExpoData * ed = carActiveExpoLine(0, +1);
-      if (!ed) {
-        snprintf(buf, sizeof(buf), "no line");
-        break;
+    case ROW_LIM_END: {
+      LimitData * ld = limOf(limChannel(r));
+      if (!ld) { snprintf(buf, sizeof(buf), "---"); break; }
+      if (limIsSource(r.max < 0 ? ld->min : ld->max)) { snprintf(buf, sizeof(buf), "source"); break; }
+      int pv = limEndPercent(ld, r.max);
+      if (attr & INVERS) {
+        int before = pv;
+        CHECK_INCDEC_MODELVAR(event, pv, 0, g_model.extendedLimits ? LIMIT_EXT_PERCENT : LIMIT_STD_PERCENT);
+        if (pv != before) limSetEnd(ld, r.max, pv);
       }
-      if (r.type == ROW_ST_DR) {
-        SourceNumVal w;
-        w.rawValue = ed->weight;
-        if (w.isSource) {
-          // set by a knob/source in the input line: live value, marked *
-          snprintf(buf, sizeof(buf), "%d%%*", (int)(getSourceNumFieldValue(ed->weight, -100, 100) / 10));
-          break;
-        }
-        int dr = w.value;
-        if (attr & INVERS) {
-          CHECK_INCDEC_MODELVAR(event, dr, 0, 100);
-          if (dr != w.value) {
-            w.value = dr;
-            ed->weight = w.rawValue;
-          }
-        }
-        snprintf(buf, sizeof(buf), "%d%%", dr);
-      } else {
-        SourceNumVal e;
-        e.rawValue = ed->curve.value;
-        if (ed->curve.type != CURVE_REF_EXPO && ed->curve.value != 0) {
-          snprintf(buf, sizeof(buf), "curve");
-          break;
-        }
-        if (e.isSource) {
-          snprintf(buf, sizeof(buf), "%+d%%*", (int)(getSourceNumFieldValue(ed->curve.value, -100, 100) / 10));
-          break;
-        }
-        int ex = e.value;
-        if (attr & INVERS) {
-          CHECK_INCDEC_MODELVAR(event, ex, -100, 100);
-          if (ex != e.value) {
-            e.value = ex;
-            ed->curve.type = CURVE_REF_EXPO;
-            ed->curve.value = e.rawValue;
-          }
-        }
-        snprintf(buf, sizeof(buf), "%+d%%", ex);
-      }
+      snprintf(buf, sizeof(buf), "%d%%", pv);
       break;
     }
+
+    case ROW_LIM_SUB: {
+      LimitData * ld = limOf(limChannel(r));
+      if (!ld) { snprintf(buf, sizeof(buf), "---"); break; }
+      if (limIsSource(ld->offset)) { snprintf(buf, sizeof(buf), "source"); break; }
+      int ofs = LIMIT_OFS(ld);   // 0.1 %
+      if (attr & INVERS) {
+        int before = ofs;
+        CHECK_INCDEC_MODELVAR(event, ofs, -1000, 1000);
+        if (ofs != before) ld->offset = makeLimitNumVal(ofs);
+      }
+      snprintf(buf, sizeof(buf), "%s%d.%d%%", ofs < 0 ? "-" : (ofs > 0 ? "+" : ""), abs(ofs) / 10, abs(ofs) % 10);
+      break;
+    }
+
+    case ROW_LIM_REV: {
+      LimitData * ld = limOf(limChannel(r));
+      if (!ld) { snprintf(buf, sizeof(buf), "---"); break; }
+      int rv = ld->revert;
+      if (attr & INVERS) {
+        CHECK_INCDEC_MODELVAR(event, rv, 0, 1);
+        ld->revert = rv;
+      }
+      snprintf(buf, sizeof(buf), "%s", rv ? "Reversed" : "Normal");
+      break;
+    }
+
+    case ROW_TEST:
+      if (!carServoTestAllowed(servoCh)) {
+        snprintf(buf, sizeof(buf), "not a motor");
+      } else if (servoTestOn) {
+        snprintf(buf, sizeof(buf), "SWEEPING");
+        attr |= INVERS | BLINK;
+      } else {
+        snprintf(buf, sizeof(buf), "ENTER");
+      }
+      break;
+
+    case ROW_BIT: {
+      int bit = (v >> r.min) & 1;
+      if (attr & INVERS) {
+        CHECK_INCDEC_MODELVAR(event, bit, 0, 1);
+        v = bit ? (v | (1 << r.min)) : (v & ~(1 << r.min));
+      }
+      snprintf(buf, sizeof(buf), "%s", bit ? "locked" : "free");
+      break;
+    }
+
+    case ROW_RESET:
+      snprintf(buf, sizeof(buf), "%s", armed ? "SURE? ENTER" : "ENTER");
+      if (attr && armed) attr |= BLINK;
+      break;
 
     case ROW_LIVE:
       snprintf(buf, sizeof(buf), "%s", r.live ? r.live() : "");
@@ -1036,8 +1243,8 @@ static void drawRowValue(const CarRow & r, coord_t xr, coord_t y, LcdFlags font,
       break;
 
     case ROW_ACTION:
-      snprintf(buf, sizeof(buf), "%s", actionArmed ? "SURE? ENTER" : "ENTER");
-      if (attr && actionArmed) attr |= BLINK;
+      snprintf(buf, sizeof(buf), "%s", armed ? "SURE? ENTER" : "ENTER");
+      if (attr && armed) attr |= BLINK;
       break;
 
     default:
@@ -1053,15 +1260,23 @@ static void drawRowValue(const CarRow & r, coord_t xr, coord_t y, LcdFlags font,
   }
 }
 
+static const CarRow resetRow = {ROW_RESET, "Reset screen"};
+
 static void runCarScreen(event_t event, const CarScreen & s)
 {
-  static uint8_t tab[HEADER_LINE + 16];
+  static uint8_t tab[HEADER_LINE + 20];
 
   if (curScreen != &s || event == EVT_ENTRY) {
     curScreen = &s;
-    actionArmed = false;
+    armedRow = -1;
+    servoTestOn = false;
   }
   collectRows(s);
+  // every screen with settings ends with "Reset screen"
+  bool resettable = false;
+  for (uint8_t i = 0; i < s.count; i++) resettable = resettable || rowHasSetting(s.rows[i]);
+  if (resettable && visibleCount < DIM(visibleRows)) visibleRows[visibleCount++] = &resetRow;
+
   for (uint8_t i = 0; i < DIM(tab); i++) tab[i] = 0;
   for (uint8_t i = 0; i < visibleCount; i++) {
     const CarRow & r = *visibleRows[i];
@@ -1084,6 +1299,7 @@ static void runCarScreen(event_t event, const CarScreen & s)
   if (s.status) lcdDrawText(LCD_W - 1, 0, s.status(), INVERS | RIGHT);
 
   const int sub = menuVerticalPosition - HEADER_LINE;
+  if (armedRow != sub) armedRow = -1;   // moved away: disarm
   const coord_t rowH = s.compact ? 7 : FH;
   const LcdFlags font = s.compact ? SMLSIZE : 0;
   const coord_t valueX = s.compact ? PV_X - 4 : LCD_W - 1;
@@ -1096,7 +1312,14 @@ static void runCarScreen(event_t event, const CarScreen & s)
     LcdFlags blink = (s_editMode > 0 ? BLINK | INVERS : INVERS);
     LcdFlags attr = (sub == k ? blink : 0);
 
-    lcdDrawText(0, y, r.label, font);
+    // label (the end points of the throttle channel are brake / forward)
+    const char * label = r.label;
+    if (r.type == ROW_LIM_END && limChannel(r) == carSettings.thCh)
+      label = r.max < 0 ? "End brake" : "End fwd";
+    lcdDrawText(3, y, label, font);
+    // changed from the default: a mark left of the label
+    if (rowHasSetting(r) && rowChanged(r))
+      lcdDrawSolidVerticalLine(0, y + 1, s.compact ? 4 : 5);
     if (r.type == ROW_INFO) continue;
 
     // set by a knob (inverted S1..S4) or a trim switch (T1..T5)
@@ -1110,24 +1333,29 @@ static void runCarScreen(event_t event, const CarScreen & s)
     } else if (key >= 0) {
       snprintf(tag, sizeof(tag), "T%d", key + 1);
     }
-    if (tag[0]) lcdDrawText(s.compact ? 46 : 74, y + (s.compact ? 0 : 1), tag, tagAttr);
+    if (tag[0]) lcdDrawText(s.compact ? 49 : 74, y + (s.compact ? 0 : 1), tag, tagAttr);
 
-    if (r.type == ROW_ACTION) {
-      if (sub == k && event == EVT_KEY_BREAK(KEY_ENTER)) {
+    // ENTER twice: Apply / Reset screen; ENTER: servo test on/off
+    if (sub == k && event == EVT_KEY_BREAK(KEY_ENTER)) {
+      if (r.type == ROW_ACTION || r.type == ROW_RESET) {
         s_editMode = 0;
-        if (actionArmed) {
-          if (s.action) s.action();
-          actionArmed = false;
+        if (armedRow == k) {
+          if (r.type == ROW_ACTION && s.action) s.action();
+          if (r.type == ROW_RESET) resetRows(s);
+          armedRow = -1;
           AUDIO_KEY_PRESS();
         } else {
-          actionArmed = true;
+          armedRow = k;
         }
+      } else if (r.type == ROW_TEST) {
+        s_editMode = 0;
+        servoTestOn = !servoTestOn && carServoTestAllowed(servoCh);
       }
-      if (sub != k) actionArmed = false;
     }
-    drawRowValue(r, valueX, y, font, attr, event);
+    drawRowValue(r, valueX, y, font, attr, event, armedRow == k);
   }
 
+  if (servoTestOn) carServoTest(servoCh);
   if (s.preview) s.preview();
 }
 
@@ -1150,33 +1378,90 @@ SCREEN_MENU(menuCarLaps, scrLaps)
 SCREEN_MENU(menuCarSafety, scrSafety)
 SCREEN_MENU(menuCarChannels, scrChannels)
 SCREEN_MENU(menuCarTemplate, scrTemplate)
+SCREEN_MENU(menuCarServo, scrServo)
+SCREEN_MENU(menuCarRacing, scrRacing)
+
+// ---- Servos: list of output channels; ENTER opens one channel's screen
+static constexpr uint8_t SERVO_LIST_CHANNELS = 16;
+
+static void menuCarServos(event_t event)
+{
+  static uint8_t tab[HEADER_LINE + SERVO_LIST_CHANNELS];
+  const uint8_t rows = min<uint8_t>(SERVO_LIST_CHANNELS, MAX_OUTPUT_CHANNELS);
+  if (event == EVT_KEY_LONG(KEY_ENTER) && s_editMode <= 0) {
+    killEvents(event);
+    openHelp("SERVOS", "Each output channel's reverse, sub-trim and end points. ENTER opens "
+                       "a channel; there you see its output live and can sweep the servo "
+                       "slowly to check its travel.");
+    return;
+  }
+  check(event, 0, nullptr, 0, tab, HEADER_LINE + rows - 1, HEADER_LINE + rows);
+
+  lcdDrawSolidFilledRect(0, 0, LCD_W, FH - 1);
+  lcdDrawText(1, 0, "SERVOS", INVERS);
+  lcdDrawText(LCD_W - 1, 0, "L/R END", INVERS | RIGHT);
+
+  const int sub = menuVerticalPosition - HEADER_LINE;
+  for (uint8_t i = 0; i < NUM_BODY_LINES; i++) {
+    int k = i + menuVerticalOffset;
+    if (k >= rows) break;
+    coord_t y = MENU_HEADER_HEIGHT + 1 + i * FH;
+    char buf[24];
+    channelName(buf, sizeof(buf), k + 1);
+    LcdFlags attr = (sub == k) ? INVERS : 0;
+    lcdDrawText(0, y, buf, attr);
+
+    // right side: reversed, sub-trim, end points
+    const LimitData * ld = limitAddress(k);
+    char right[24];
+    int ofs = limIsSource(ld->offset) ? 0 : LIMIT_OFS(ld);
+    int l = limIsSource(ld->min) ? -1 : limEndPercent(ld, -1);
+    int r = limIsSource(ld->max) ? -1 : limEndPercent(ld, +1);
+    char ofsText[10] = "";
+    if (ofs) snprintf(ofsText, sizeof(ofsText), "%+d.%d ", ofs / 10, abs(ofs) % 10);
+    snprintf(right, sizeof(right), "%s%s%d/%d", ld->revert ? "REV " : "", ofsText, l, r);
+    lcdDrawText(LCD_W - 1, y + 1, right, SMLSIZE | RIGHT);
+
+    if (sub == k && event == EVT_KEY_BREAK(KEY_ENTER)) {
+      s_editMode = 0;
+      servoCh = k + 1;
+      pushMenu(menuCarServo);
+    }
+  }
+}
 
 // ================================================================ hub summaries
 //
 // Each line of the hub says, in a few words, what the function does now.
 // "standard" = nothing changed from the defaults.
 
-static int steerDualRate()
-{
-  ExpoData * ed = carActiveExpoLine(0, +1);
-  return ed ? abs(getSourceNumFieldValue(ed->weight, -100, 100)) / 10 : 100;
-}
-
-static int steerExpo()
-{
-  ExpoData * ed = carActiveExpoLine(0, +1);
-  if (ed && ed->curve.type == CURVE_REF_EXPO) return getSourceNumFieldValue(ed->curve.value, -100, 100) / 10;
-  return 0;
-}
-
 static void sumSteering(char * b, size_t n)
 {
   const CarSettings & c = carSettings;
-  int dr = steerDualRate(), ex = steerExpo();
-  if (dr != 100 || ex) snprintf(b, n, "DR%d Exp%+d", dr, ex);
-  else if (c.stLeft != 100 || c.stRight != 100) snprintf(b, n, "Ends %d/%d", c.stLeft, c.stRight);
+  if (c.stDr != 100 || c.stExpo) snprintf(b, n, "DR%d Exp%+d", c.stDr, c.stExpo);
   else if (c.stTurnSpd || c.stRetSpd) snprintf(b, n, "Slow servo");
   else snprintf(b, n, "standard");
+}
+
+static void sumServos(char * b, size_t n)
+{
+  // channels with something set: reversed, sub-trim or end points
+  int set = 0;
+  for (uint8_t k = 0; k < SERVO_LIST_CHANNELS && k < MAX_OUTPUT_CHANNELS; k++) {
+    const LimitData * ld = limitAddress(k);
+    if (ld->revert || ld->offset || ld->min || ld->max) set++;
+  }
+  if (set) snprintf(b, n, "%d set", set);
+  else snprintf(b, n, "standard");
+}
+
+static void sumRacing(char * b, size_t n)
+{
+  if (carSettings.raceSw == SWSRC_NONE) { snprintf(b, n, "no switch"); return; }
+  int locks = 0;
+  for (int i = 0; i < 5; i++) locks += (carSettings.raceLockT >> i) & 1;
+  for (int i = 0; i < 4; i++) locks += (carKnobUsable(i) && ((carSettings.raceLockS >> i) & 1));
+  snprintf(b, n, "%s +%d lock", swText(carSettings.raceSw), locks);
 }
 
 static void sumThrottle(char * b, size_t n)
@@ -1306,12 +1591,13 @@ struct HubItem {
   const char * label;
   void (*summary)(char *, size_t);
   void (*menu)(event_t);
-  const CarScreen * screen;
+  const CarScreen * screen;   // its help on long ENTER
 };
 
 enum HubId {
   H_TYPE, H_STEER, H_THR, H_ENGINE, H_LAUNCH, H_ABS, H_TC, H_4WS, H_ESC, H_GYRO,
-  H_BMIX, H_KEYS, H_KNOBS, H_LAPS, H_SAFETY, H_CH, H_TEMPLATE, H_COUNT
+  H_BMIX, H_KEYS, H_KNOBS, H_LAPS, H_SAFETY, H_CH, H_TEMPLATE, H_SERVOS, H_RACING,
+  H_COUNT
 };
 
 static const HubItem hubItems[H_COUNT] = {
@@ -1332,6 +1618,8 @@ static const HubItem hubItems[H_COUNT] = {
   {"Safety", sumSafety, menuCarSafety, &scrSafety},
   {"Channels", sumChannels, menuCarChannels, &scrChannels},
   {"Template", sumTemplate, menuCarTemplate, &scrTemplate},
+  {"Servos", sumServos, menuCarServos, &scrServo},
+  {"Racing mode", sumRacing, menuCarRacing, &scrRacing},
 };
 
 #define HUB_ROWS ((int)H_COUNT)
@@ -1339,17 +1627,17 @@ static const HubItem hubItems[H_COUNT] = {
 // order of the hub for each car type: what that kind of car uses most first
 static const uint8_t hubOrder[CAR_TYPE_COUNT][H_COUNT] = {
   // race
-  {H_TYPE, H_STEER, H_THR, H_LAPS, H_ABS, H_TC, H_LAUNCH, H_ENGINE, H_KEYS, H_KNOBS,
-   H_4WS, H_ESC, H_GYRO, H_BMIX, H_SAFETY, H_CH, H_TEMPLATE},
+  {H_TYPE, H_SERVOS, H_STEER, H_THR, H_LAPS, H_RACING, H_ABS, H_TC, H_LAUNCH, H_ENGINE,
+   H_KEYS, H_KNOBS, H_4WS, H_ESC, H_GYRO, H_BMIX, H_SAFETY, H_CH, H_TEMPLATE},
   // bash
-  {H_TYPE, H_STEER, H_THR, H_ENGINE, H_TC, H_ABS, H_LAUNCH, H_KEYS, H_KNOBS, H_SAFETY,
-   H_4WS, H_ESC, H_BMIX, H_GYRO, H_LAPS, H_CH, H_TEMPLATE},
+  {H_TYPE, H_SERVOS, H_STEER, H_THR, H_ENGINE, H_TC, H_ABS, H_LAUNCH, H_KEYS, H_KNOBS,
+   H_SAFETY, H_4WS, H_ESC, H_BMIX, H_GYRO, H_LAPS, H_RACING, H_CH, H_TEMPLATE},
   // crawler
-  {H_TYPE, H_STEER, H_4WS, H_THR, H_ENGINE, H_ESC, H_KEYS, H_KNOBS, H_SAFETY, H_TC,
-   H_BMIX, H_GYRO, H_ABS, H_LAUNCH, H_LAPS, H_CH, H_TEMPLATE},
+  {H_TYPE, H_SERVOS, H_STEER, H_4WS, H_THR, H_ENGINE, H_ESC, H_KEYS, H_KNOBS, H_SAFETY,
+   H_TC, H_BMIX, H_GYRO, H_ABS, H_LAUNCH, H_LAPS, H_RACING, H_CH, H_TEMPLATE},
   // drift
-  {H_TYPE, H_GYRO, H_STEER, H_THR, H_KEYS, H_KNOBS, H_ENGINE, H_TC, H_LAUNCH, H_ABS,
-   H_4WS, H_ESC, H_BMIX, H_LAPS, H_SAFETY, H_CH, H_TEMPLATE},
+  {H_TYPE, H_SERVOS, H_GYRO, H_STEER, H_THR, H_KEYS, H_KNOBS, H_ENGINE, H_TC, H_LAUNCH,
+   H_ABS, H_4WS, H_ESC, H_BMIX, H_LAPS, H_RACING, H_SAFETY, H_CH, H_TEMPLATE},
 };
 
 static const char * const carTypeHelp =

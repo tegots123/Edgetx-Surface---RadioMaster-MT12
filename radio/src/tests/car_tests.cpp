@@ -211,13 +211,13 @@ TEST_F(CarTest, TractionPulses)
   EXPECT_EQ(out(1), 300);
 }
 
-TEST_F(CarTest, SteeringEndsAndSpeed)
+TEST_F(CarTest, SteeringDualRateAndSpeed)
 {
-  carSettings.stLeft = 80;
+  carSettings.stDr = 80;
   run(1000, -1024, 0);
   EXPECT_EQ(out(0), -819);
 
-  carSettings.stLeft = 100;
+  carSettings.stDr = 100;
   carSettings.stTurnSpd = 100;  // 1 s for a full sweep (2048)
   carResetState();
   run(1000, 0, 0);
@@ -537,13 +537,97 @@ TEST_F(CarTest, ChannelNotFollowingTheTriggerIsLeftAlone)
   EXPECT_EQ(out(1), -600);
 }
 
-TEST_F(CarTest, SteeringTrimKeptWithEndPoints)
+TEST_F(CarTest, SteeringTrimKeptWithDualRate)
 {
-  carSettings.stRight = 50;
+  carSettings.stDr = 50;
   run(1000, 0, 0, 40, 0);
   EXPECT_EQ(out(0), 40);           // centre stays where the trim put it
   run(1010, 1024, 0, 40, 0);
-  EXPECT_EQ(out(0), 40 + 512);     // end point scales the movement only
+  EXPECT_EQ(out(0), 40 + 512);     // dual rate scales the movement only
+}
+
+TEST_F(CarTest, SteeringExpoSoftensCentre)
+{
+  carSettings.stExpo = 50;
+  run(1000, 512, 0);
+  EXPECT_LT(out(0), 512);
+  EXPECT_GT(out(0), 0);
+  run(1010, -1024, 0);
+  EXPECT_EQ(out(0), -1024);        // ends stay
+}
+
+TEST_F(CarTest, KnobSetsSteeringDualRate)
+{
+  carSettings.kn1Fn = CAR_KNOB_ST_DR;
+  carSettings.kn1Min = 60;
+  carSettings.kn1Max = 60;         // the knob's whole travel gives 60 %
+  run(1000, 1024, 0);
+  EXPECT_EQ(carEffectiveSettings().stDr, 60);
+  EXPECT_EQ(out(0), 614);
+  EXPECT_EQ(carKnobFor(&carSettings.stDr), 0);
+}
+
+TEST_F(CarTest, TrackKeyStepsSteeringDualRate)
+{
+  carSettings.key3 = CAR_KEY_ST_DR;
+  EXPECT_TRUE(carTrackKey(2, false, true));
+  EXPECT_EQ(carSettings.stDr, 99);
+}
+
+// ---- racing mode locks
+
+TEST_F(CarTest, RacingModeLocksChosenTrims)
+{
+  carSettings.raceLockT = (1 << 2);           // T3
+  EXPECT_FALSE(carTrimLocked(2));             // racing mode off
+  carSettings.raceSw = SWSRC_ON;
+  EXPECT_TRUE(carTrimLocked(2));
+  EXPECT_FALSE(carTrimLocked(1));             // T2 stays free
+}
+
+TEST_F(CarTest, RacingModeHoldsChosenKnobs)
+{
+  carSettings.raceSw = SWSRC_ON;
+  carSettings.raceLockS = (1 << 0);           // S1 locked, S2 free
+  int16_t pots[2] = {300, 500};
+  carFreezeKnobs(pots, 2);
+  EXPECT_EQ(pots[0], 300);
+  pots[0] = -700;                             // knob turned while racing
+  pots[1] = -200;
+  carFreezeKnobs(pots, 2);
+  EXPECT_EQ(pots[0], 300);                    // held
+  EXPECT_EQ(pots[1], -200);                   // free
+  carSettings.raceSw = SWSRC_NONE;            // racing mode off: live again
+  pots[0] = -700;
+  carFreezeKnobs(pots, 2);
+  EXPECT_EQ(pots[0], -700);
+}
+
+// ---- servo test
+
+TEST_F(CarTest, ServoTestSweepsOnlyServos)
+{
+  EXPECT_FALSE(carServoTestAllowed(2));       // the throttle channel
+  EXPECT_TRUE(carServoTestAllowed(1));
+  carServoTest(3);
+  uint32_t now = time_get_ms() + 50;          // within the 200 ms the screen keeps it on
+  for (auto & v : q) v = 0;
+  carApplyFunctionsAt(q, NCH, now, 0, 0);
+  uint32_t phase = now % 4000;
+  int32_t expected = phase < 2000 ? -1024 + (int32_t)(2048 * phase / 2000)
+                                  : 1024 - (int32_t)(2048 * (phase - 2000) / 2000);
+  EXPECT_EQ(out(2), expected);
+  carServoTest(2);                            // throttle: refused, nothing moves
+  for (auto & v : q) v = 0;
+  carApplyFunctionsAt(q, NCH, now + 10, 0, 0);
+  EXPECT_EQ(out(1), 0);
+}
+
+TEST_F(CarTest, DefaultsTable)
+{
+  EXPECT_EQ(carDefaults().stDr, 100);
+  EXPECT_EQ(carDefaults().thBrkFull, 100);
+  EXPECT_EQ(carDefaults().raceLockT, 0);
 }
 
 TEST_F(CarTest, AuxChannelsFollowTheMovementNotTheTrim)

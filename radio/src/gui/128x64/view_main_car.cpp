@@ -73,6 +73,26 @@ static int lineWeight(ExpoData * ed)
   return abs(getSourceNumFieldValue(ed->weight, -100, 100)) / 10;
 }
 
+// Steering dual rate the car gets now: CAR SETUP's D/R (knobs applied)
+// times the steering input line's weight (100 % unless changed in Inputs).
+static int carSteerDr()
+{
+  int line = lineWeight(activeExpoLine(CAR_INPUT_ST, +1));
+  if (line < 0) line = 100;
+  return carEffectiveSettings().stDr * line / 100;
+}
+
+// Steering expo the car gets now: CAR SETUP's expo, or else the input line's.
+static int carSteerExpo()
+{
+  int e = carEffectiveSettings().stExpo;
+  if (e) return e;
+  ExpoData * st = activeExpoLine(CAR_INPUT_ST, +1);
+  if (st && st->curve.type == CURVE_REF_EXPO && st->curve.value)
+    return getSourceNumFieldValue(st->curve.value, -100, 100) / 10;
+  return 0;
+}
+
 // Trim index driving a given surface control (ST or TH).
 static uint8_t trimIndexFor(uint8_t control)
 {
@@ -280,29 +300,19 @@ static void drawCarRacePage()
   drawCarTrim(50, "TH", ADC_MAIN_TH);
   lcdDrawHorizontalLine(0, 56, LCD_W, DOTTED);
 
-  // rates strip: steering dual rate, steering expo, brake
-  ExpoData * st = activeExpoLine(CAR_INPUT_ST, +1);
+  // rates strip: steering dual rate, steering expo, brake (what the car gets)
   ExpoData * br = activeExpoLine(CAR_INPUT_TH, -1);
 
   lcdDrawText(1, 58, "D/R", SMLSIZE);
-  int dr = lineWeight(st);
-  if (dr >= 0) {
-    lcdDrawNumber(lcdNextPos + 3, 58, dr, SMLSIZE);
-    lcdDrawChar(lcdNextPos, 58, '%', SMLSIZE);
-  } else {
-    lcdDrawText(lcdNextPos + 3, 58, "--", SMLSIZE);
-  }
+  lcdDrawNumber(lcdNextPos + 3, 58, carSteerDr(), SMLSIZE);
+  lcdDrawChar(lcdNextPos, 58, '%', SMLSIZE);
 
   lcdDrawText(46, 58, "EXP", SMLSIZE);
-  if (st && st->curve.type == CURVE_REF_EXPO && st->curve.value) {
-    int ex = getSourceNumFieldValue(st->curve.value, -100, 100) / 10;
+  {
+    int ex = carSteerExpo();
     if (ex > 0) lcdDrawChar(lcdNextPos + 3, 58, '+', SMLSIZE);
     lcdDrawNumber(lcdNextPos + (ex > 0 ? 0 : 3), 58, ex, SMLSIZE);
     lcdDrawChar(lcdNextPos, 58, '%', SMLSIZE);
-  } else if (st && st->curve.value) {
-    lcdDrawText(lcdNextPos + 3, 58, "CRV", SMLSIZE);  // a curve, not expo
-  } else {
-    lcdDrawText(lcdNextPos + 3, 58, "0%", SMLSIZE);
   }
 
   int brk = lineWeight(br);
@@ -459,14 +469,10 @@ static void drawCarCrawlerPage()
 
   // strip: steering D/R, 4WS mode, brake
   lcdDrawHorizontalLine(0, 55, LCD_W, DOTTED);
-  ExpoData * st = activeExpoLine(CAR_INPUT_ST, +1);
   ExpoData * br = activeExpoLine(CAR_INPUT_TH, -1);
   lcdDrawText(1, 58, "D/R", SMLSIZE);
-  int dr = lineWeight(st);
-  if (dr >= 0) {
-    lcdDrawNumber(lcdNextPos + 3, 58, dr, SMLSIZE);
-    lcdDrawChar(lcdNextPos, 58, '%', SMLSIZE);
-  }
+  lcdDrawNumber(lcdNextPos + 3, 58, carSteerDr(), SMLSIZE);
+  lcdDrawChar(lcdNextPos, 58, '%', SMLSIZE);
 
   const char * mode = "2WS";
   if (carChannelValid(carSettings.ws4Ch)) {
@@ -547,12 +553,11 @@ static void drawCarDriftPage()
 
   // steering expo, big
   lcdDrawText(71, 12, "ST EXP", SMLSIZE);
-  ExpoData * st = activeExpoLine(CAR_INPUT_ST, +1);
-  if (st && st->curve.type == CURVE_REF_EXPO && st->curve.value) {
-    snprintf(buf, sizeof(buf), "%+d", (int)(getSourceNumFieldValue(st->curve.value, -100, 100) / 10));
+  {
+    int ex = carSteerExpo();
+    if (ex) snprintf(buf, sizeof(buf), "%+d", ex);
+    else snprintf(buf, sizeof(buf), "0");
     lcdDrawText(71, 19, buf, DBLSIZE);
-  } else {
-    lcdDrawText(71, 19, "0", DBLSIZE);
   }
   lcdDrawHorizontalLine(0, 38, LCD_W, DOTTED);
 
@@ -565,9 +570,7 @@ static void drawCarDriftPage()
   int thOut = carChannelValid(c.thCh) ? channelPercent(c.thCh - 1) : 0;
   snprintf(buf, sizeof(buf), "ST %+d%%", stOut);
   lcdDrawText(1, 55, buf, SMLSIZE);
-  int dr = lineWeight(st);
-  if (dr >= 0) snprintf(buf, sizeof(buf), "D/R %d%%", dr);
-  else strcpy(buf, "D/R --");
+  snprintf(buf, sizeof(buf), "D/R %d%%", carSteerDr());
   lcdDrawText(46, 55, buf, SMLSIZE);
   snprintf(buf, sizeof(buf), "TH %d%%", thOut);
   lcdDrawText(LCD_W - 2, 55, buf, RIGHT | SMLSIZE);
