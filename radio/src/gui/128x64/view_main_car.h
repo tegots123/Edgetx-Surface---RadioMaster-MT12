@@ -28,3 +28,9 @@ enum CarType {
 extern const char * const carTypeNames[CAR_TYPE_COUNT];
 
 void drawCarMainView(uint8_t page);
+
+// tyre seen from above, rotated by deg (positive = right), shared with Car Setup
+void carDrawTyre(int cx, int cy, int deg);
+
+// full lap list (Laps page menu); include after edgetx.h
+void menuCarAllLaps(event_t event);

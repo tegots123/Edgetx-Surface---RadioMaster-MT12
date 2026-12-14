@@ -31,6 +31,22 @@
 #include "car/car.h"
 // Car driving page shown on the main screen (not saved: always opens on Drive)
 static uint8_t carMainPage = CAR_VIEW_DRIVE;
+
+static const char CAR_MENU_MUTE[] = "Mute lap voice";
+static const char CAR_MENU_UNMUTE[] = "Unmute lap voice";
+static const char CAR_MENU_ALL_LAPS[] = "All laps";
+static const char CAR_MENU_CLEAR[] = "Clear run";
+
+static void onCarLapsMenu(const char * result)
+{
+  if (result == CAR_MENU_MUTE || result == CAR_MENU_UNMUTE) {
+    carLapsToggleMute();
+  } else if (result == CAR_MENU_ALL_LAPS) {
+    pushMenu(menuCarAllLaps);
+  } else if (result == CAR_MENU_CLEAR) {
+    carLapsClear();
+  }
+}
 #endif
 
 #define BIGSIZE       DBLSIZE
@@ -384,21 +400,19 @@ void menuMainView(event_t event)
     return;
   }
   if (carRacingMode()) {
-    // racing mode: menus and page keys locked, Drive page only
+    // racing mode: menus and page keys locked, Drive page only; say so
     carMainPage = CAR_VIEW_DRIVE;
-    if (event != EVT_ENTRY) event = 0;
-  } else if (carMainPage == CAR_VIEW_LAPS) {
-    // Laps page: ENTER mutes/unmutes lap voice and beeps, long ENTER clears the run
-    if (event == EVT_KEY_BREAK(KEY_ENTER)) {
-      carLapsToggleMute();
-      AUDIO_KEY_PRESS();
-      event = 0;
-    } else if (event == EVT_KEY_LONG(KEY_ENTER)) {
-      killEvents(KEY_ENTER);
-      carLapsClear();
-      AUDIO_KEY_PRESS();
-      event = 0;
+    if (event && event != EVT_ENTRY && IS_KEY_FIRST(event)) {
+      carShowPopup("RACING MODE", "LOCKED");
     }
+    if (event != EVT_ENTRY) event = 0;
+  } else if (carMainPage == CAR_VIEW_LAPS && event == EVT_KEY_BREAK(KEY_ENTER)) {
+    // Laps page: ENTER opens the run menu
+    POPUP_MENU_ADD_ITEM(carLapsMuted() ? CAR_MENU_UNMUTE : CAR_MENU_MUTE);
+    POPUP_MENU_ADD_ITEM(CAR_MENU_ALL_LAPS);
+    POPUP_MENU_ADD_ITEM(CAR_MENU_CLEAR);
+    POPUP_MENU_START(onCarLapsMenu);
+    event = 0;
   }
 #endif
 

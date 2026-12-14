@@ -8,6 +8,9 @@ on:
       - 'car/**'
   workflow_dispatch:
 
+permissions:
+  contents: write   # the test job publishes screen captures to the shots branch
+
 jobs:
   test:
     name: Run MT12 tests
@@ -30,7 +33,30 @@ jobs:
         env:
           FLAVOR: mt12
           CMAKE_BUILD_PARALLEL_LEVEL: 4
-        run: ./tools/commit-tests.sh
+        run: |
+          # the car screen test writes PNGs of every car screen here
+          export CAR_SHOTS="$GITHUB_WORKSPACE/car-shots"
+          mkdir -p "$CAR_SHOTS"
+          ./tools/commit-tests.sh
+
+      # Screen captures go to the shots/<branch> branch (one commit, replaced
+      # each run) so they can be looked at without downloading artifacts.
+      - name: Publish screen captures
+        if: always() && github.event_name == 'push'
+        env:
+          BRANCH: ${{ github.ref_name }}
+          SHA: ${{ github.sha }}
+          REPO: ${{ github.repository }}
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cd "$GITHUB_WORKSPACE/car-shots"
+          ls *.png >/dev/null 2>&1 || { echo "no captures"; exit 0; }
+          git init -q .
+          git config user.name "edgetx-car ci"
+          git config user.email "ci@users.noreply.github.com"
+          git add *.png
+          git commit -q -m "screens for ${BRANCH} ${SHA}"
+          git push -q -f "https://x-access-token:${TOKEN}@github.com/${REPO}.git" HEAD:refs/heads/shots/${BRANCH#car/}
 
   build:
     name: Build MT12 firmware

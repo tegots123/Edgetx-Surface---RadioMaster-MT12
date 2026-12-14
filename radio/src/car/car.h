@@ -49,8 +49,13 @@
   X(thIdleSw,   "tis", -512, 512, 0)            \
   X(thCutPos,   "tcp", -100, 0, -100)           \
   X(thCutSw,    "tcs", -512, 512, 0)            \
+  X(thFwdFull,  "tff", 50, 100, 100)            \
+  X(thBrkFull,  "tbf", 50, 100, 100)            \
+  /* launch control */                          \
   X(thLaunch,   "tla", 0, 100, 0)               \
   X(thLaunchSw, "tls", -512, 512, 0)            \
+  X(lcHold,     "lch", 0, 300, 50)              \
+  X(lcRamp,     "lcr", 0, 300, 30)              \
   /* ABS */                                     \
   X(absOn,      "abo", 0, 1, 0)                 \
   X(absSw,      "abs", -512, 512, 0)            \
@@ -87,7 +92,21 @@
   X(key3,       "k3", 0, 12, 0)                 \
   X(key4,       "k4", 0, 12, 0)                 \
   X(key5,       "k5", 0, 12, 0)                 \
+  /* knobs S1..S4: function, value at knob min and max */ \
+  X(kn1Fn,      "n1f", 0, 9, 0)                 \
+  X(kn1Min,     "n1a", -100, 100, 0)            \
+  X(kn1Max,     "n1b", -100, 100, 100)          \
+  X(kn2Fn,      "n2f", 0, 9, 0)                 \
+  X(kn2Min,     "n2a", -100, 100, 0)            \
+  X(kn2Max,     "n2b", -100, 100, 100)          \
+  X(kn3Fn,      "n3f", 0, 9, 0)                 \
+  X(kn3Min,     "n3a", -100, 100, 0)            \
+  X(kn3Max,     "n3b", -100, 100, 100)          \
+  X(kn4Fn,      "n4f", 0, 9, 0)                 \
+  X(kn4Min,     "n4a", -100, 100, 0)            \
+  X(kn4Max,     "n4b", -100, 100, 100)          \
   /* laps, racing mode, alarms */               \
+  X(bigTimer,   "btm", 0, 2, 0)                 \
   X(lapTarget,  "lpt", 0, 9999, 0)              \
   X(lapVoice,   "lpv", 0, 1, 1)                 \
   X(lapBeep,    "lpb", 0, 1, 1)                 \
@@ -119,6 +138,34 @@ enum CarKeyFunction {
   CAR_KEY_COUNT
 };
 extern const char * const carKeyNames[CAR_KEY_COUNT];
+
+// knob functions: the knob sets the value live (between the knob's min and
+// max); the stored setting is used again when the knob is unassigned
+enum CarKnobFunction {
+  CAR_KNOB_NONE,
+  CAR_KNOB_FWD_RATE,
+  CAR_KNOB_BRK_RATE,
+  CAR_KNOB_PUNCH,
+  CAR_KNOB_NEUT_BRAKE,
+  CAR_KNOB_GYRO,
+  CAR_KNOB_4WS_RATE,
+  CAR_KNOB_ESC_RATE,
+  CAR_KNOB_ABS_RELEASE,
+  CAR_KNOB_TC_CUT,
+  CAR_KNOB_COUNT
+};
+extern const char * const carKnobNames[CAR_KNOB_COUNT];
+extern const char * const carBigTimerNames[3];
+
+// launch control state, for the main screen
+enum CarLaunchState { CAR_LAUNCH_OFF, CAR_LAUNCH_READY, CAR_LAUNCH_ACTIVE };
+CarLaunchState carLaunchState();
+
+// settings as the mixer uses them right now (knob overrides applied)
+const CarSettings & carEffectiveSettings();
+// knob value for knob i (0..3) as -100..100, for the knob screens
+int carKnobPercent(uint8_t i);
+
 extern const char * const car4wsModeNames[4];
 extern const char * const carEscModeNames[3];
 
@@ -129,6 +176,14 @@ void carSettingsChanged();    // after an edit: saved by carPeriodic()
 
 // mixer: q[] = channel values before limits, RESX*256 scale
 void carApplyFunctions(int32_t * q, uint8_t count);
+// same with an explicit clock (unit tests)
+void carApplyFunctionsAt(int32_t * q, uint8_t count, uint32_t nowMs);
+void carResetState();
+
+// the pure shaping functions (used by the mixer layer and the preview graphs)
+// x = -1024..1024; nowMs/startMs only matter for ABS / traction pulses
+int32_t carShapeThrottleStatic(const CarSettings & c, int32_t x);
+int32_t carShapeSteeringStatic(const CarSettings & c, int32_t x);
 
 // trims: returns true when the trim press was used by a track key
 bool carTrackKey(uint8_t trimIdx, bool up, bool first);
@@ -137,6 +192,7 @@ bool carTrackKey(uint8_t trimIdx, bool up, bool first);
 void carPeriodic();
 
 // popup shown on the main screen after a track key change
+void carShowPopup(const char * label, const char * value);
 bool carPopupActive();
 const char * carPopupLabel();
 const char * carPopupValue();

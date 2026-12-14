@@ -194,6 +194,47 @@ static void drawCarTrim(coord_t y, const char * label, uint8_t control)
   lcdDrawNumber(LCD_W - 2, y - 2, val, RIGHT | SMLSIZE);
 }
 
+// big timer: Timer 1, the lap running now, or the run since the first crossing
+static void drawBigTimer(coord_t x, coord_t y)
+{
+  switch (carSettings.bigTimer) {
+    case 1:  // lap
+    case 2:  // run
+      if (carLaps.lastCrossMs) {
+        uint32_t now = time_get_ms();
+        uint32_t ms = now - carLaps.lastCrossMs;
+        if (carSettings.bigTimer == 2) ms += carLaps.sumMs;
+        char buf[12];
+        // mm:ss up to 10 min, then mmm:ss
+        snprintf(buf, sizeof(buf), "%u:%02u", (unsigned)(ms / 60000), (unsigned)(ms / 1000 % 60));
+        lcdDrawText(x, y, buf, DBLSIZE);
+        snprintf(buf, sizeof(buf), ".%u", (unsigned)(ms / 100 % 10));
+        lcdDrawText(lcdNextPos, y + 7, buf, MIDSIZE);
+      } else {
+        lcdDrawText(x, y, "-:--", DBLSIZE);
+      }
+      break;
+    default:
+      drawTimer(x, y, timersStates[0].val, DBLSIZE);
+      break;
+  }
+}
+
+// launch control state tag; returns true when drawn
+static bool drawLaunchTag(coord_t x, coord_t y)
+{
+  switch (carLaunchState()) {
+    case CAR_LAUNCH_READY:
+      lcdDrawText(x, y, "LAUNCH", SMLSIZE | INVERS);
+      return true;
+    case CAR_LAUNCH_ACTIVE:
+      lcdDrawText(x, y, "LAUNCH", SMLSIZE | INVERS | BLINK);
+      return true;
+    default:
+      return false;
+  }
+}
+
 static void drawLapLine(coord_t y, const char * label, const char * value)
 {
   lcdDrawText(80, y, label, SMLSIZE);
@@ -202,11 +243,11 @@ static void drawLapLine(coord_t y, const char * label, const char * value)
 
 static void drawCarRacePage()
 {
-  // race timer (Timer 1)
-  drawTimer(2, 12, timersStates[0].val, DBLSIZE);
+  drawBigTimer(2, 12);
 
-  // drive mode name under the timer, only when the model uses drive modes
-  if (modelUsesDriveModes()) {
+  // under the timer: launch state first, else the drive mode name
+  if (drawLaunchTag(3, 30)) {
+  } else if (modelUsesDriveModes()) {
     const FlightModeData & fm = g_model.flightModeData[mixerCurrentFlightMode];
     if (fm.name[0]) {
       lcdDrawSizedText(3, 30, fm.name, sizeof(fm.name), SMLSIZE | INVERS);
@@ -271,7 +312,7 @@ static void drawCarRacePage()
   }
 
   int brk = lineWeight(br);
-  if (brk >= 0) brk = brk * carSettings.thBrkRate / 100;
+  if (brk >= 0) brk = brk * carEffectiveSettings().thBrkRate / 100;
   lcdDrawText(LCD_W - 2, 58, "%", RIGHT | SMLSIZE);
   if (brk >= 0)
     lcdDrawNumber(lcdLastLeftPos, 58, brk, RIGHT | SMLSIZE);
@@ -302,8 +343,9 @@ static void drawCarVoltageBig(coord_t x, coord_t y)
 
 static void drawCarBashPage()
 {
-  lcdDrawText(2, 12, "TIMER", SMLSIZE);
-  drawTimer(2, 19, timersStates[0].val, DBLSIZE);
+  lcdDrawText(2, 12, carBigTimerNames[carSettings.bigTimer], SMLSIZE);
+  drawBigTimer(2, 19);
+  drawLaunchTag(40, 12);
   lcdDrawSolidVerticalLine(66, 11, 26);
   lcdDrawText(71, 12, "CAR", SMLSIZE);
   drawCarVoltageBig(71, 19);
@@ -329,7 +371,7 @@ static void sinCos1024(int deg, int32_t & sn, int32_t & cs)
 }
 
 // Filled tyre seen from above, rotated by 'deg' (positive = towards the right)
-static void drawTyre(coord_t cx, coord_t cy, int deg)
+void carDrawTyre(int cx, int cy, int deg)
 {
   const int halfW = 2, halfH = 6;  // 5 x 13 pixels
   int32_t sn, cs;
@@ -387,10 +429,10 @@ static void drawCarCrawlerPage()
   lcdDrawSolidHorizontalLine(cx + 9, fy, 9);
   lcdDrawSolidHorizontalLine(cx - 17, ry, 9);
   lcdDrawSolidHorizontalLine(cx + 9, ry, 9);
-  drawTyre(cx - 19, fy, front * 30 / 100);
-  drawTyre(cx + 19, fy, front * 30 / 100);
-  drawTyre(cx - 19, ry, rearPct * 30 / 100);
-  drawTyre(cx + 19, ry, rearPct * 30 / 100);
+  carDrawTyre(cx - 19, fy, front * 30 / 100);
+  carDrawTyre(cx + 19, fy, front * 30 / 100);
+  carDrawTyre(cx - 19, ry, rearPct * 30 / 100);
+  carDrawTyre(cx + 19, ry, rearPct * 30 / 100);
   lcdDrawText(1, 12, "F", SMLSIZE);
   lcdDrawText(1, 46, "R", SMLSIZE);
   lcdDrawText(cx - 5, 29, rear >= 0 ? "4WS" : "2WS", SMLSIZE);
@@ -440,7 +482,7 @@ static void drawCarCrawlerPage()
   lcdDrawText(46, 58, mode, SMLSIZE);
 
   int brk = lineWeight(br);
-  if (brk >= 0) brk = brk * carSettings.thBrkRate / 100;
+  if (brk >= 0) brk = brk * carEffectiveSettings().thBrkRate / 100;
   lcdDrawText(LCD_W - 2, 58, "%", RIGHT | SMLSIZE);
   if (brk >= 0)
     lcdDrawNumber(lcdLastLeftPos, 58, brk, RIGHT | SMLSIZE);
@@ -575,7 +617,58 @@ static void drawCarLapsPage()
     snprintf(buf, sizeof(buf), "T %d.%02d", carSettings.lapTarget / 100, carSettings.lapTarget % 100);
     lcdDrawText(79, 43, buf, SMLSIZE);
   }
-  lcdDrawText(79, 52, carLapsMuted() ? "MUTE" : "VOICE", SMLSIZE | (carLapsMuted() ? INVERS : 0));
+  lcdDrawText(79, 50, carLapsMuted() ? "MUTED" : "VOICE ON", SMLSIZE | (carLapsMuted() ? INVERS : 0));
+  lcdDrawText(79, 57, "ENTER:menu", SMLSIZE);
+}
+
+// ---------------------------------------------------------------- all laps
+
+void menuCarAllLaps(event_t event)
+{
+  const CarLapState & L = carLaps;
+  static uint8_t tab[HEADER_LINE + CAR_MAX_LAPS + 1];
+  const uint8_t rows = L.count ? L.count : 1;
+  check(event, 0, nullptr, 0, tab, HEADER_LINE + rows - 1, HEADER_LINE + rows);
+
+  char buf[24];
+  lcdDrawSolidFilledRect(0, 0, LCD_W, FH - 1);
+  snprintf(buf, sizeof(buf), "LAPS %u", (unsigned)L.total);
+  lcdDrawText(1, 0, buf, INVERS);
+  if (L.bestMs) {
+    carFormatLap(buf, L.bestMs);
+    lcdDrawText(LCD_W - 1, 0, buf, INVERS | RIGHT);
+  }
+  if (!L.count) {
+    lcdDrawText(LCD_W / 2, 28, "No laps yet", CENTERED);
+    return;
+  }
+
+  // newest first; columns: lap, time, vs best, vs target
+  lcdDrawText(1, 9, "LAP", SMLSIZE);
+  lcdDrawText(52, 9, "TIME", SMLSIZE | RIGHT);
+  lcdDrawText(88, 9, "+BEST", SMLSIZE | RIGHT);
+  if (carSettings.lapTarget) lcdDrawText(LCD_W - 1, 9, "+TGT", SMLSIZE | RIGHT);
+  const int sub = menuVerticalPosition - HEADER_LINE;
+  for (uint8_t i = 0; i < 6; i++) {
+    int k = i + menuVerticalOffset;
+    if (k >= L.count) break;
+    const CarLap & lap = L.laps[L.count - 1 - k];
+    coord_t y = 17 + i * 8;
+    LcdFlags attr = (sub == k) ? INVERS : 0;
+    snprintf(buf, sizeof(buf), "%u", (unsigned)lap.number);
+    lcdDrawText(1, y, buf, SMLSIZE | attr);
+    carFormatLap(buf, lap.ms);
+    bool best = lap.ms == L.bestMs;
+    lcdDrawText(52, y, buf, SMLSIZE | RIGHT | (best ? INVERS : 0));
+    int32_t d = (int32_t)(lap.ms - L.bestMs) / 10;
+    snprintf(buf, sizeof(buf), best ? "best" : "+%d.%02d", (int)(d / 100), (int)(d % 100));
+    lcdDrawText(88, y, buf, SMLSIZE | RIGHT);
+    if (carSettings.lapTarget) {
+      int32_t t = (int32_t)(lap.ms / 10) - carSettings.lapTarget;
+      snprintf(buf, sizeof(buf), "%c%d.%02d", t < 0 ? '-' : '+', (int)(abs(t) / 100), (int)(abs(t) % 100));
+      lcdDrawText(LCD_W - 1, y, buf, SMLSIZE | RIGHT);
+    }
+  }
 }
 
 // ---------------------------------------------------------------- popup

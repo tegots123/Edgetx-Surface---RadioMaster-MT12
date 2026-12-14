@@ -59,6 +59,7 @@ void carSettingsLoad()
 {
   carSettingsDefaults();
   carLapsClear();
+  carResetState();
 
   UserData * ud = g_model.getUserData("car");
   if (!ud) return;
@@ -84,6 +85,7 @@ void carSettingsLoad()
     while (*p && *p != ';') p++;
     if (*p == ';') p++;
   }
+  carResetState();
 }
 
 void carSettingsChanged()
@@ -151,11 +153,133 @@ ExpoData * carActiveExpoLine(uint8_t chn, int8_t side)
 
 static constexpr int32_t NEUTRAL_BAND = 20;  // about 2 % of travel
 
+static void showPopup(const char * label, const char * value);
+static void showPopupNum(const char * label, int v, const char * unit);
+
 static uint32_t mixLastMs = 0;
 static int32_t stPos = 0;          // steering output after speed, -1024..1024
 static int32_t thRamp = 0;         // forward throttle after ramp (traction ramp)
 static uint32_t absStartMs = 0;    // brake passed the ABS point
 static uint32_t tcStartMs = 0;     // throttle passed the traction point
+static CarLaunchState launchState = CAR_LAUNCH_OFF;
+static uint32_t launchStartMs = 0;
+static CarSettings effective;      // carSettings with knob overrides
+static int16_t knobLast[4];
+static bool knobPrimed = false;
+
+const char * const carKnobNames[CAR_KNOB_COUNT] = {
+  "---", "Fwd rate", "Brake rate", "Punch", "Neut brk", "Gyro gain",
+  "4WS rate", "ESC rate", "ABS release", "TC cut",
+};
+const char * const carBigTimerNames[3] = {"Timer 1", "Lap", "Run"};
+
+void carResetState()
+{
+  mixLastMs = 0;
+  stPos = 0;
+  thRamp = 0;
+  absStartMs = tcStartMs = 0;
+  launchState = CAR_LAUNCH_OFF;
+  launchStartMs = 0;
+  effective = carSettings;
+  knobPrimed = false;
+}
+
+CarLaunchState carLaunchState() { return launchState; }
+const CarSettings & carEffectiveSettings() { return effective; }
+
+int carKnobPercent(uint8_t i)
+{
+  if (i >= MAX_POTS) return 0;
+  return limit<int>(-100, getValue(MIXSRC_FIRST_POT + i) * 100 / RESX, 100);
+}
+
+// ---- knobs: live values between the knob's min and max
+static int16_t * knobTarget(CarSettings & e, int16_t fn, int & mn, int & mx)
+{
+  mn = 0;
+  mx = 100;
+  switch (fn) {
+    case CAR_KNOB_FWD_RATE: return &e.thFwdRate;
+    case CAR_KNOB_BRK_RATE: return &e.thBrkRate;
+    case CAR_KNOB_PUNCH: mx = 30; return &e.thPunch;
+    case CAR_KNOB_NEUT_BRAKE: mx = 50; return &e.thNeutBrk;
+    case CAR_KNOB_GYRO:
+      return (e.gyroSw != SWSRC_NONE && getSwitch(e.gyroSw)) ? &e.gyroGain2 : &e.gyroGain1;
+    case CAR_KNOB_4WS_RATE: return &e.ws4Rate;
+    case CAR_KNOB_ESC_RATE: return &e.escRate;
+    case CAR_KNOB_ABS_RELEASE: return &e.absRelease;
+    case CAR_KNOB_TC_CUT: return &e.tcCut;
+    default: return nullptr;
+  }
+}
+
+static void applyKnobs(CarSettings & e)
+{
+  const int16_t fn[4] = {e.kn1Fn, e.kn2Fn, e.kn3Fn, e.kn4Fn};
+  const int16_t lo[4] = {e.kn1Min, e.kn2Min, e.kn3Min, e.kn4Min};
+  const int16_t hi[4] = {e.kn1Max, e.kn2Max, e.kn3Max, e.kn4Max};
+  for (uint8_t i = 0; i < 4; i++) {
+    int mn, mx;
+    int16_t * target = knobTarget(e, fn[i], mn, mx);
+    if (!target) continue;
+    int v = carKnobPercent(i);
+    int val = lo[i] + (hi[i] - lo[i]) * (v + 100) / 200;
+    val = limit<int>(mn, val, mx);
+    *target = (int16_t)val;
+    if (!knobPrimed) {
+      knobLast[i] = v;
+    } else if (abs(v - knobLast[i]) >= 3) {
+      knobLast[i] = v;
+      showPopupNum(carKnobNames[fn[i]], val, "%");
+    }
+  }
+  knobPrimed = true;
+}
+
+// ---- throttle shaping shared by the car and the preview graphs
+static int32_t fwdShape(const CarSettings & c, int32_t x)
+{
+  x = min<int32_t>(RESX, x * 100 / c.thFwdFull);           // full throttle at
+  if (c.thFwdExpo) x = expo(x, c.thFwdExpo);
+  if (c.thPunch) x = pct(RESX, c.thPunch) + pct(x, 100 - c.thPunch);
+  return x;
+}
+
+static int32_t brkShape(const CarSettings & c, int32_t x)
+{
+  x = max<int32_t>(-RESX, x * 100 / c.thBrkFull);          // full brake at
+  if (c.thBrkExpo) x = expo(x, c.thBrkExpo);
+  return x;
+}
+
+static int32_t fwdFinal(const CarSettings & c, int32_t x, bool idle)
+{
+  x = pct(x, c.thFwdRate);
+  if (idle) x = pct(RESX, c.thIdleUp) + pct(x, 100 - c.thIdleUp);
+  return x;
+}
+
+static int32_t neutralOut(const CarSettings & c, int32_t x, bool idle)
+{
+  if (idle) return pct(RESX, c.thIdleUp);
+  if (c.thNeutBrk > 0 && swAllows(c.thNeutSw)) return -pct(RESX, c.thNeutBrk);
+  return x;
+}
+
+int32_t carShapeThrottleStatic(const CarSettings & c, int32_t x)
+{
+  if (swOn(c.thCutSw)) return pct(RESX, c.thCutPos);
+  bool idle = c.thIdleUp > 0 && swOn(c.thIdleSw);
+  if (x > NEUTRAL_BAND) return fwdFinal(c, fwdShape(c, x), idle);
+  if (x < -NEUTRAL_BAND) return pct(brkShape(c, x), c.thBrkRate);
+  return neutralOut(c, x, idle);
+}
+
+int32_t carShapeSteeringStatic(const CarSettings & c, int32_t x)
+{
+  return x > 0 ? pct(x, c.stRight) : pct(x, c.stLeft);
+}
 
 static int32_t pulse(uint32_t now, uint32_t startMs, int16_t rateHz, int16_t duty)
 {
@@ -165,9 +289,8 @@ static int32_t pulse(uint32_t now, uint32_t startMs, int16_t rateHz, int16_t dut
   return phase < period * duty / 100 ? 1 : 0;
 }
 
-static int32_t carSteering(int32_t target, uint32_t dt)
+static int32_t carSteering(const CarSettings & c, int32_t target, uint32_t dt)
 {
-  const CarSettings & c = carSettings;
   if (c.stTurnSpd == 0 && c.stRetSpd == 0) {
     stPos = target;
   } else {
@@ -183,50 +306,79 @@ static int32_t carSteering(int32_t target, uint32_t dt)
       else stPos = max<int32_t>(target, stPos - step);
     }
   }
-  int32_t out = stPos;
-  out = out > 0 ? pct(out, c.stRight) : pct(out, c.stLeft);
-  return out;
+  return carShapeSteeringStatic(c, stPos);
 }
 
-static int32_t carThrottle(int32_t x, uint32_t now, uint32_t dt)
+static void updateLaunch(const CarSettings & c, int32_t x, uint32_t now)
 {
-  const CarSettings & c = carSettings;
+  bool armed = c.thLaunch > 0 && swOn(c.thLaunchSw);
+  if (!armed) {
+    launchState = CAR_LAUNCH_OFF;
+    return;
+  }
+  bool neutral = abs(x) <= NEUTRAL_BAND;
+  switch (launchState) {
+    case CAR_LAUNCH_OFF:
+      // arming with the trigger pulled waits for neutral first
+      if (neutral) launchState = CAR_LAUNCH_READY;
+      break;
+    case CAR_LAUNCH_READY:
+      if (x > NEUTRAL_BAND) {
+        launchState = CAR_LAUNCH_ACTIVE;
+        launchStartMs = now;
+      }
+      break;
+    case CAR_LAUNCH_ACTIVE:
+      if (neutral) launchState = CAR_LAUNCH_READY;
+      break;
+  }
+}
 
+static int32_t carThrottle(const CarSettings & c, int32_t x, uint32_t now, uint32_t dt)
+{
   // engine cut overrides everything
   if (swOn(c.thCutSw)) {
     thRamp = 0;
     absStartMs = tcStartMs = 0;
+    launchState = CAR_LAUNCH_OFF;
     return pct(RESX, c.thCutPos);
   }
 
   bool idle = c.thIdleUp > 0 && swOn(c.thIdleSw);
+  updateLaunch(c, x, now);
 
   if (x > NEUTRAL_BAND) {
     absStartMs = 0;
-    // forward
-    if (c.thFwdExpo) x = expo(x, c.thFwdExpo);
-    if (c.thPunch) x = pct(RESX, c.thPunch) + pct(x, 100 - c.thPunch);
+    int32_t y = fwdShape(c, x);
 
     if (c.tcOn && swAllows(c.tcSw)) {
       if (c.tcMode == 1) {
         // ramp: limit how fast forward throttle can rise
         int32_t step = (int32_t)(RESX * dt / (c.tcRise * 10));
         if (step < 1) step = 1;
-        if (x > thRamp + step) x = thRamp + step;
-      } else if (x > pct(RESX, c.tcPoint)) {
+        if (y > thRamp + step) y = thRamp + step;
+      } else if (y > pct(RESX, c.tcPoint)) {
         if (!tcStartMs) tcStartMs = now;
         if (!pulse(now, tcStartMs, c.tcRate, c.tcDuty))
-          x = pct(x, 100 - c.tcCut);
+          y = pct(y, 100 - c.tcCut);
       } else {
         tcStartMs = 0;
       }
     }
-    thRamp = x;
+    thRamp = y;
 
-    if (c.thLaunch > 0 && swOn(c.thLaunchSw)) x = min<int32_t>(x, pct(RESX, c.thLaunch));
-    x = pct(x, c.thFwdRate);
-    if (idle) x = pct(RESX, c.thIdleUp) + pct(x, 100 - c.thIdleUp);
-    return x;
+    if (launchState == CAR_LAUNCH_ACTIVE) {
+      // launch: hold at the launch throttle, then ramp up to the trigger
+      uint32_t t = now - launchStartMs;
+      uint32_t hold = (uint32_t)c.lcHold * 10, ramp = (uint32_t)c.lcRamp * 10;
+      int32_t l = pct(RESX, c.thLaunch);
+      if (t < hold) {
+        y = min<int32_t>(y, l);
+      } else if (t < hold + ramp) {
+        y = min<int32_t>(y, l + (RESX - l) * (int32_t)(t - hold) / (int32_t)ramp);
+      }
+    }
+    return fwdFinal(c, y, idle);
   }
 
   thRamp = 0;
@@ -234,32 +386,31 @@ static int32_t carThrottle(int32_t x, uint32_t now, uint32_t dt)
 
   if (x < -NEUTRAL_BAND) {
     // brake / reverse
-    if (c.thBrkExpo) x = expo(x, c.thBrkExpo);
-    if (c.absOn && swAllows(c.absSw) && -x > pct(RESX, c.absPoint)) {
+    int32_t y = brkShape(c, x);
+    if (c.absOn && swAllows(c.absSw) && -y > pct(RESX, c.absPoint)) {
       if (!absStartMs) absStartMs = now;
       uint32_t delay = (uint32_t)c.absDelay * 10;
       if (now - absStartMs >= delay &&
           !pulse(now, absStartMs + delay, c.absRate, c.absDuty))
-        x = pct(x, 100 - c.absRelease);
+        y = pct(y, 100 - c.absRelease);
     } else {
       absStartMs = 0;
     }
-    x = pct(x, c.thBrkRate);
-    return x;
+    return pct(y, c.thBrkRate);
   }
 
-  // neutral
   absStartMs = 0;
-  if (idle) return pct(RESX, c.thIdleUp);
-  if (c.thNeutBrk > 0 && swAllows(c.thNeutSw)) return -pct(RESX, c.thNeutBrk);
-  return x;
+  return neutralOut(c, x, idle);
 }
 
-void carApplyFunctions(int32_t * q, uint8_t count)
+void carApplyFunctionsAt(int32_t * q, uint8_t count, uint32_t now)
 {
-  const CarSettings & c = carSettings;
-  uint32_t now = time_get_ms();
-  uint32_t dt = now - mixLastMs;
+  CarSettings e = carSettings;
+  applyKnobs(e);
+  effective = e;
+  const CarSettings & c = e;
+
+  uint32_t dt = mixLastMs ? now - mixLastMs : 0;
   if (dt > 100) dt = 100;
   mixLastMs = now;
 
@@ -269,13 +420,17 @@ void carApplyFunctions(int32_t * q, uint8_t count)
 
   int32_t steer = 0, thr = 0;
 
+  // outputs are written back only when a function changed them, so the
+  // mixer's full resolution is kept when nothing applies
   if (stOk) {
-    steer = carSteering(limit<int32_t>(-RESX, q[st] / 256, RESX), dt);
-    q[st] = steer * 256;
+    int32_t in = limit<int32_t>(-RESX, q[st] / 256, RESX);
+    steer = carSteering(c, in, dt);
+    if (steer != in) q[st] = steer * 256;
   }
   if (thOk) {
-    thr = carThrottle(limit<int32_t>(-RESX, q[th] / 256, RESX), now, dt);
-    q[th] = thr * 256;
+    int32_t in = limit<int32_t>(-RESX, q[th] / 256, RESX);
+    thr = carThrottle(c, in, now, dt);
+    if (thr != in) q[th] = thr * 256;
   }
 
   // 4WS: rear steering from the steering output
@@ -310,6 +465,11 @@ void carApplyFunctions(int32_t * q, uint8_t count)
   }
 }
 
+void carApplyFunctions(int32_t * q, uint8_t count)
+{
+  carApplyFunctionsAt(q, count, time_get_ms());
+}
+
 // ================================================================ popup
 
 static char popupLabel[16];
@@ -332,6 +492,7 @@ static void showPopupNum(const char * label, int v, const char * unit)
   showPopup(label, buf);
 }
 
+void carShowPopup(const char * label, const char * value) { showPopup(label, value); }
 bool carPopupActive() { return popupUntil && (int32_t)(popupUntil - time_get_ms()) > 0; }
 const char * carPopupLabel() { return popupLabel; }
 const char * carPopupValue() { return popupValue; }
@@ -478,6 +639,7 @@ struct CarLapEvent {
   bool slower;
   uint16_t number;
   uint32_t ms;
+  int32_t cv;   // car battery at the crossing, 0.01 V (-1 unknown)
 };
 
 static CarLapEvent lapEvents[4];
@@ -542,7 +704,7 @@ void carLapText(uint8_t module, const char * text)
     carLapsClear();
     carLaps.seen = true;
     carLaps.lastCrossMs = time_get_ms();
-    CarLapEvent e = {LAP_EVT_START, false, false, 0, 0};
+    CarLapEvent e = {LAP_EVT_START, false, false, 0, 0, -1};
     pushLapEvent(e);
     return;
   }
@@ -564,7 +726,7 @@ void carLapText(uint8_t module, const char * text)
   uint32_t ms = (uint32_t)sec * 1000 + (uint32_t)frac;
   if (ms == 0) return;
 
-  CarLapEvent e = {LAP_EVT_LAP, false, false, (uint16_t)n, ms};
+  CarLapEvent e = {LAP_EVT_LAP, false, false, (uint16_t)n, ms, -1};
   e.best = carLaps.bestMs == 0 || ms < carLaps.bestMs;
   e.slower = carLaps.bestMs != 0 && !e.best;
 
@@ -585,6 +747,21 @@ void carLapText(uint8_t module, const char * text)
   pushLapEvent(e);
 }
 
+// car battery (RxBt sensor) in 0.01 V, or -1 when there is no fresh value
+static int32_t carBatteryCentivolts()
+{
+  for (int i = 0; i < MAX_TELEMETRY_SENSORS; i++) {
+    const TelemetrySensor & s = g_model.telemetrySensors[i];
+    if (!s.isAvailable() || strncmp(s.label, STR_SENSOR_BATT, TELEM_LABEL_LEN) != 0) continue;
+    if (!telemetryItems[i].isAvailable() || telemetryItems[i].isOld()) return -1;
+    int32_t v = telemetryItems[i].value;
+    if (s.prec == 1) v *= 10;
+    else if (s.prec == 0) v *= 100;
+    return v;
+  }
+  return -1;
+}
+
 static void logLap(const CarLapEvent & e)
 {
   FIL file;
@@ -598,16 +775,19 @@ static void logLap(const CarLapEvent & e)
   name[LEN_MODEL_NAME] = '\0';
   for (char * c = name; *c; c++)
     if (*c == ',') *c = ' ';
-  char line[96];
+  // date time,model,lap,ms,car volts (5th column empty without telemetry)
+  char volts[12] = "";
+  if (e.cv >= 0) snprintf(volts, sizeof(volts), "%d.%02d", (int)(e.cv / 100), (int)(e.cv % 100));
+  char line[112];
 #if defined(RTCLOCK)
   struct gtm t;
   gettime(&t);
-  snprintf(line, sizeof(line), "%04d-%02d-%02d %02d:%02d:%02d,%s,%u,%lu\n",
+  snprintf(line, sizeof(line), "%04d-%02d-%02d %02d:%02d:%02d,%s,%u,%lu,%s\n",
            t.tm_year + 1900, t.tm_mon + 1, t.tm_mday, t.tm_hour, t.tm_min,
-           t.tm_sec, name, (unsigned)e.number, (unsigned long)e.ms);
+           t.tm_sec, name, (unsigned)e.number, (unsigned long)e.ms, volts);
 #else
-  snprintf(line, sizeof(line), "0000-00-00 00:00:00,%s,%u,%lu\n", name,
-           (unsigned)e.number, (unsigned long)e.ms);
+  snprintf(line, sizeof(line), "0000-00-00 00:00:00,%s,%u,%lu,%s\n", name,
+           (unsigned)e.number, (unsigned long)e.ms, volts);
 #endif
   f_puts(line, &file);
   f_close(&file);
@@ -651,32 +831,18 @@ static void checkVoltageAlarm(uint32_t now)
 {
   const CarSettings & c = carSettings;
   if (!c.voltAlarm) return;
-
-  int idx = -1;
-  for (int i = 0; i < MAX_TELEMETRY_SENSORS; i++) {
-    const TelemetrySensor & s = g_model.telemetrySensors[i];
-    if (s.isAvailable() && strncmp(s.label, STR_SENSOR_BATT, TELEM_LABEL_LEN) == 0) {
-      idx = i;
-      break;
-    }
-  }
-  if (idx < 0 || !telemetryItems[idx].isAvailable() || telemetryItems[idx].isOld()) {
+  int32_t cv = carBatteryCentivolts();
+  if (cv < 0) {
     voltLowSince = 0;
     return;
   }
-
-  // sensor value to 0.1 V
-  const TelemetrySensor & s = g_model.telemetrySensors[idx];
-  int32_t v = telemetryItems[idx].value;
-  if (s.prec == 2) v /= 10;
-  else if (s.prec == 0) v *= 10;
-
+  int32_t v = cv / 10;  // 0.1 V
   if (v > 0 && v < c.voltAlarm) {
     if (!voltLowSince) voltLowSince = now;
     if (now - voltLowSince > 2000 && (int32_t)(now - voltAlarmNext) >= 0) {
       AUDIO_WARNING1();
       haptic.play(30, 10, PLAY_NOW);
-      char buf[24];
+      char buf[16];
       snprintf(buf, sizeof(buf), "%d.%dV", (int)(v / 10), (int)(v % 10));
       showPopup("CAR BATT LOW", buf);
       voltAlarmNext = now + 15000;
@@ -699,7 +865,10 @@ void carPeriodic()
     CarLapEvent e = lapEvents[lapEvtTail];
     lapEvtTail = (lapEvtTail + 1) % 4;
     announceLap(e);
-    if (e.type == LAP_EVT_LAP) logLap(e);
+    if (e.type == LAP_EVT_LAP) {
+      e.cv = carBatteryCentivolts();
+      logLap(e);
+    }
   }
 
   checkVoltageAlarm(now);
