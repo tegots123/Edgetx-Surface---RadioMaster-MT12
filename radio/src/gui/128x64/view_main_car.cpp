@@ -239,8 +239,8 @@ static bool drawLaunchTag(coord_t x, coord_t y)
 
 static void drawLapLine(coord_t y, const char * label, const char * value)
 {
-  lcdDrawText(80, y, label, SMLSIZE);
-  lcdDrawText(LCD_W - 2, y, value, RIGHT | SMLSIZE);
+  lcdDrawText(73, y, label, SMLSIZE);
+  lcdDrawText(LCD_W - 1, y, value, RIGHT | SMLSIZE);
 }
 
 static void drawCarRacePage()
@@ -260,7 +260,7 @@ static void drawCarRacePage()
   }
 
   // lap block: EasyLap laps
-  lcdDrawSolidVerticalLine(76, 11, 25);
+  lcdDrawSolidVerticalLine(70, 11, 25);
   char buf[16];
   if (carLaps.count) {
     carFormatLap(buf, carLaps.laps[carLaps.count - 1].ms);
@@ -345,9 +345,9 @@ static void drawCarVoltageBig(coord_t x, coord_t y)
 
 static void drawCarBashPage()
 {
-  lcdDrawText(2, 12, carBigTimerNames[carSettings.bigTimer], SMLSIZE);
+  // launch tag replaces the timer name while launch is armed
+  if (!drawLaunchTag(2, 12)) lcdDrawText(2, 12, carBigTimerNames[carSettings.bigTimer], SMLSIZE);
   drawBigTimer(4, 19);
-  drawLaunchTag(40, 12);
   lcdDrawSolidVerticalLine(66, 11, 26);
   lcdDrawText(71, 12, "CAR", SMLSIZE);
   drawCarVoltageBig(71, 19);
