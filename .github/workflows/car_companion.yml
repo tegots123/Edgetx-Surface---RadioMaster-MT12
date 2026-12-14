@@ -84,6 +84,30 @@ jobs:
             companion/targets/windows/companion.nsi.in
           grep -n "Companion @VERSION_FAMILY@ Car" companion/targets/windows/companion.nsi.in | head -3
 
+      - name: Provide unzip
+        # the Windows runner's Git bash has no unzip (used by the SDL setup);
+        # this small stand-in calls 7-Zip, which the runner has
+        run: |
+          if ! command -v unzip >/dev/null 2>&1; then
+            mkdir -p "$HOME/unzip-shim"
+            cat > "$HOME/unzip-shim/unzip" <<'SHIM'
+          #!/usr/bin/env bash
+          # unzip [-q] ARCHIVE [-d DEST]  ->  7z x
+          dest="."; files=()
+          while [ $# -gt 0 ]; do
+            case "$1" in
+              -q) shift ;;
+              -d) dest="$2"; shift 2 ;;
+              *) files+=("$1"); shift ;;
+            esac
+          done
+          7z x -y -o"$dest" "${files[@]}" > /dev/null
+          SHIM
+            sed -i 's/^          //' "$HOME/unzip-shim/unzip"
+            chmod +x "$HOME/unzip-shim/unzip"
+            cygpath -w "$HOME/unzip-shim" >> "$GITHUB_PATH"
+          fi
+
       - name: Setup and Build
         uses: ./.github/actions/build_companion
         with:
