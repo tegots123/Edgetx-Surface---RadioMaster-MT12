@@ -45,30 +45,80 @@ How the rates strip is read: **D/R** and **EXP** come from the input line of Inp
 that is active right now (switch and drive mode respected); **BRK** is the weight of the active
 Input 2 (throttle) line that covers the brake side (`x<0` or both sides).
 
-## Roadmap
+## User guide
 
-Each step gets its own `car/...` branch and CI build. Every function below writes normal
-EdgeTX mixes, curves and logical switches, so model files stay standard EdgeTX.
+### Installing
+1. Download the latest *edgetx-car MT12 firmware* artifact from the Actions tab and flash the `.bin`
+   with EdgeTX Buddy (or copy it to `/FIRMWARE` and flash from the bootloader).
+2. Copy `sdcard/SCRIPTS/TOOLS/CarSetup.lua` to `/SCRIPTS/TOOLS/` on the SD card.
+3. Optional: put chassis setup sheets in `/CARSETUP/<model name>.yml` (the file name must match the
+   model name, e.g. model `MRXME` -> `/CARSETUP/MRXME.yml`).
+
+### Main screen
+- Roller or PAGE keys switch between **Drive**, **Laps** and **Channels**.
+- **Drive** depends on *Model Setup > Car type*: Race (timer, laps, trims, D/R / EXP / BRK),
+  Bash (timer and car battery big, trims), Crawler (wheel angles, channels, 4WS mode),
+  Drift (gyro gain and steering expo big, steering output).
+- **Laps**: newest lap first, best inverted, best / average, lap-navigate deltas.
+  ENTER = mute/unmute lap voice and beeps, long ENTER = clear the run.
+- Model name shown **inverted** = racing mode is on (menus locked).
+- Hold **ENTER while switching the radio on** to go straight to the model list.
+
+### Car Setup (MDL > CAR SETUP, page 3)
+All car functions of the model, grouped. With default values nothing is changed in the outputs.
+
+| Group | Settings |
+|---|---|
+| Steering | steering channel, dual rate and expo (edit the active input line), left/right end, turn and return speed |
+| Throttle | throttle channel, forward/brake rate and expo, punch, neutral brake (+ switch), idle up (+ switch), engine cut switch and position, launch limit (+ switch) |
+| ABS | on/off, switch, trigger point, release, pulse rate, duty, start delay |
+| Traction | on/off, switch, mode Pulse (trigger point, cut, pulse rate, duty) or Ramp (rise time) |
+| 4WS | rear steering channel, mode (front / counter / crab / rear), rear rate |
+| Dual ESC | front ESC channel, mode (4WD / front / rear), front rate |
+| Gyro | gain channel, gain 1, gain 2, gain 2 switch |
+| Brake mix | brake channel, rate |
+| Track keys | T1..T5: Trim (normal) or ST D/R, ST expo, TH fwd, Brake, Punch, Neut brk, ABS, Traction, Gyro, 4WS mode, ESC mode, Lap tgt |
+| Laps | lap target (lap navigate), lap voice, lap beeps |
+| Racing / alarms | racing mode switch, car battery low voltage |
+| Template | names the channels and sets presets for the car type (ENTER twice) |
+
+Settings are stored in the model file as User Data `car` (only values that differ from the default).
+4WS / dual ESC / gyro / brake mix **replace** the output of the channel you pick, so use a free channel.
+
+### EasyLap
+The firmware reads the trackside text (`EZ WAIT`, `L0 START`, `L12 23.456`) from the CRSF flight-mode
+sensor. Laps show on the Drive and Laps pages, are spoken (or, with a lap target, the difference to
+the target is spoken), and are logged to `/LOGS/ezlap.csv`. With ELRS on both modules, telemetry
+sensors from the external (trackside) module are ignored, so voltage and link come from the car.
+`ezlap.lua` is no longer needed.
+
+### Car Setup tool (SYS > TOOLS > Car Setup)
+Current setup values (ENTER edits; front then rear), setups (ENTER = make current, long ENTER =
+copy, best EasyLap lap per setup), history (every change; ENTER = lap average before/after),
+gearing (FDR and rollout from `Spur`, `Pinion`, `Internal`, `Tire dia`), pinion table, lap graph
+of the last run, params (side, step, min, max). Names, option lists and track notes (`note:`) are
+edited on the PC.
+
+## Roadmap
 
 | # | Step | Status |
 |---|---|---|
-| 1 | **Base:** `CAR_FORK` build flag, MT12 CI, throttle warning always on (incl. held brake), car wording | Done (`car/phase1-base`) |
-| 2 | **Driving screens and menus:** Drive and Channels pages, car-first model menu, per-model **Car type** (Race / Bash / Crawler / Drift) picking the main screen | Done (`car/model-menus`) |
-| 3 | **Track keys:** map trim switches, knob and buttons to named functions (ST trim, ST D/R, throttle ATL, brake %, steering expo, ABS on/off, gyro gain, drive mode); the value pops up large for ~2 s when changed | Planned |
-| 4 | **EasyLap in the firmware:** read the trackside FM text (`L<n> <time>`); fill the Drive lap block; lap voice and best/slower beeps; **lap list** page (up to 80 laps); **lap navigate** (target lap time, ahead/behind on screen and voice); **racing mode** (locks menus, only Drive page and track keys work); lap log tagged with the current chassis setup; car voltage taken only from the internal module's receiver | Planned |
-| 5 | **Car Setup: Steering tab:** left/right end points, dual rate, expo, separate turn and return speed, subtrim, reverse | Planned |
-| 6 | **Car Setup: Throttle tab:** forward/brake split (50:50 ... 100:0), forward and brake end points and expo, punch, neutral (drag) brake, idle up, engine cut, start/launch | Planned |
-| 7 | **ABS:** trigger point, release %, pulse rate, duty, start delay, live brake-pulse preview, switch and track-key control | Planned |
-| 8 | **Traction control:** mode **Pulse** (trigger point, cut %, pulse rate, duty) or **Ramp** (forward rise time); switch and track-key control | Planned |
-| 9 | **Mixing presets:** 4WS (front / counter / crab / rear), dual ESC (front / rear / 4WD), gyro gain (knob, two gains per group, per drive mode), brake mixing to a second channel | Planned |
-| 10 | **Model tools:** setup wizard by car type (inputs, mixes, channel names, main screen, voice and alarm defaults), quick model picker by holding a key at power-on, model list sorted by car type, simple telemetry limit alarms | Planned |
-| 11 | **Chassis setup sheets:** per-model parameter list and setups on the SD card (`/CARSETUP/<model>.yml`), current setup, change history with EasyLap before/after times | Planned |
-| 12 | **Setup tools:** gearing (FDR) and rollout from spur, pinion, internal ratio and tire diameter; pinion comparison table; tire wear tracking; track notes per setup; run log graph (car voltage, lap times) | Planned |
-| 13 | **Drift screen:** gyro gain and steering expo large, counter-steer on the strip | Planned |
-| 14 | **Polish:** simulator/Companion support, manual, releases tracking upstream EdgeTX | Planned |
+| 1 | Base: `CAR_FORK` flag, MT12 CI, throttle warning always on (incl. held brake), wording | Done (`car/phase1-base`) |
+| 2 | Driving screens, car-first model menu, per-model car type | Done (`car/model-menus`) |
+| 3 | Track keys with value popup | Done (`car/functions`) |
+| 4 | EasyLap in the firmware: lap block, Laps page (80 laps), voice/beeps, lap navigate, racing mode, CSV log, car telemetry from the internal module | Done (`car/functions`) |
+| 5 | Car Setup: steering | Done (`car/functions`) |
+| 6 | Car Setup: throttle | Done (`car/functions`); the 70:30 forward/brake trigger split is not included (it is a mechanical trigger setting); start/launch is a launch limit on a switch |
+| 7 | ABS | Done (`car/functions`); no live preview graph yet |
+| 8 | Traction control (pulse / ramp) | Done (`car/functions`) |
+| 9 | Mixing presets: 4WS, dual ESC, gyro, brake mix | Done (`car/functions`) |
+| 10 | Model tools: car-type template, ENTER at power-on for the model list, car battery alarm | Done (`car/functions`); model list sorted by car type not included |
+| 11 | Chassis setup sheets with history (Lua tool) | Done (`car/setup-tools`) |
+| 12 | Setup tools: gearing, rollout, pinion table, lap graph, track notes | Done (`car/setup-tools`); lap graph has lap times only (no voltage) |
+| 13 | Drift screen | Done (`car/functions`) |
+| 14 | Polish: simulator/Companion support, translated strings, releases | Open |
 
-Not planned: touch-screen features (MT12 screen is monochrome), motion steering (no motion
-sensor known in the MT12), brand-specific servo/ESC programming (only later as Lua scripts).
+Not planned: touch-screen features, motion steering, brand-specific servo/ESC programming.
 
 ## Staying in sync with upstream
 
