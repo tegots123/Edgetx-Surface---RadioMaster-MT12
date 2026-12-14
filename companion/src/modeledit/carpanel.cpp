@@ -9,6 +9,7 @@
  */
 
 #include "carpanel.h"
+#include "eeprominterface.h"
 
 #include <QComboBox>
 #include <QDoubleSpinBox>
