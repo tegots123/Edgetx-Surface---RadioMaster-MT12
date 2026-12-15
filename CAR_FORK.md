@@ -1,8 +1,9 @@
 # edgetx-car: developer notes
 
 A fork of [EdgeTX](https://github.com/EdgeTX/edgetx) for the **RadioMaster MT12**, aimed at RC cars:
-on-road, off-road, crawling, drifting, drag racing and scale. What it does, with pictures, and the
-user guide are in the [README](README.md). This file is about how the fork is built and kept up.
+on-road, off-road, crawling, drifting, drag racing and scale. What it does, with a picture of
+every screen, is in the [README](README.md); how every function works is in the
+[user guide](USER_GUIDE.md). This file is about how the fork is built and kept up.
 
 > **Safety:** this is experimental firmware for a radio that controls a real vehicle.
 > Test every build in the simulator and on the bench (wheels off the ground) before driving.

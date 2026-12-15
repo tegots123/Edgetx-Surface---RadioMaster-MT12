@@ -31,34 +31,65 @@ def pic(src, out):
     frame.save(os.path.join(DST, out + ".png"))
 
 MAP = {
-  # main screen
+  # main screen: Drive pages per car type, Laps, Telemetry, Channels
   "drive-race": "main_Race_0", "drive-bash": "main_Bash_0", "drive-crawler": "main_Crawler_0",
   "drive-drift": "main_Drift_0", "laps": "main_Race_1", "all-laps": "all_laps",
-  "channels": "main_Race_3", "track-key-popup": "main_Race_popup", "launch-armed": "main_Race_launch",
-  "telemetry-page": "main_telemetry", "drive-race-timer": "main_Race_race", "time-up": "main_Race_timeup",
-  "run-summary": "run_summary", "laps-lapkey": "main_Race_1_lapkey", "laps-after-race": "main_Race_1_after",
-  "laps-long": "main_Race_1_long", "drive-profile": "main_Race_profile", "quick-adjust": "quick_Race",
-  "quick-adjust-crawler": "quick_Crawler",
+  "telemetry-page": "main_telemetry", "channels": "main_Race_3",
+  # on the main screen
+  "quick-adjust": "quick_Race", "quick-adjust-bash": "quick_Bash",
+  "quick-adjust-crawler": "quick_Crawler", "quick-adjust-drift": "quick_Drift",
+  "track-key-popup": "main_Race_popup", "launch-armed": "main_Race_launch",
+  "drive-profile": "main_Race_profile",
+  # laps, race timer, run summary
+  "race-ready": "main_Race_ready", "drive-race-timer": "main_Race_race",
+  "drive-bash-race": "main_Bash_race", "time-up": "main_Race_timeup", "last-lap": "main_Race_lastlap",
+  "race-finish": "main_Race_finish", "run-summary": "run_summary", "laps-lapkey": "main_Race_1_lapkey",
+  "laps-after-race": "main_Race_1_after", "laps-long": "main_Race_1_long",
   # car setup hub
-  "setup-race": "hub_type_Race", "setup-crawler": "hub_type_Crawler",
-  "setup-drift": "hub_type_Drift",
+  "setup-race": "hub_type_Race", "setup-bash": "hub_type_Bash", "setup-crawler": "hub_type_Crawler",
+  "setup-drift": "hub_type_Drift", "setup-hub-end": "hub_27",
   # car setup screens
-  "steering": "setup_*_Steering.png", "throttle": "setup_*_Throttle.png",
-  "neutral-idle": "setup_*_Neutral_idle.png",
-  "abs": "setup_*_ABS.png", "traction": "setup_*_Traction.png",
-  "4ws": "setup_*_4WS.png", "dual-esc": "setup_*_Dual_ESC.png", "gyro": "setup_*_Gyro.png",
+  "steering": "setup_*_Steering.png", "steering-curve": "setup_steering_points",
+  "steering-2nd-servo": "setup_steering_points_2", "steering-p2": "setup_steering_p2",
+  "throttle": "setup_*_Throttle.png", "throttle-curve": "setup_throttle_points",
+  "throttle-brake": "setup_throttle_points_2", "neutral-idle": "setup_*_Neutral_idle.png",
+  "launch": "setup_*_Launch.png", "launch-profile": "setup_launch_profile",
+  "trans-brake": "setup_launch_trans", "abs": "setup_*_ABS.png", "traction": "setup_*_Traction.png",
+  "traction-ramp": "setup_traction_ramp", "4ws": "setup_7_4WS.png", "dual-esc": "setup_*_Dual_ESC.png",
+  "gyro": "setup_*_Gyro.png", "brake-mix-one": "setup_*_Brake_mix.png",
   "brake-mix": "setup_brakemix_two", "track-keys": "setup_*_Track_keys.png",
-  "knobs": "setup_*_Knobs.png", "laps-race": "setup_laps_manual", "safety": "setup_*_Safety.png", "template": "setup_*_Template.png",
+  "knobs": "setup_*_Knobs.png", "laps-race": "setup_laps_manual", "safety": "setup_*_Safety.png",
+  "setup-channels": "setup_*_Channels.png", "template": "setup_*_Template.png",
   "servos": "setup_*_Servos.png", "servo": "servo_ch1", "racing-mode": "setup_*_Racing_mode.png",
-  "quick-adjust-setup": "setup_*_Quick_adjust.png",
+  "quick-adjust-setup": "setup_*_Quick_adjust.png", "copy-model": "setup_*_Copy_from_model.png",
   "race-timer": "setup_race_timer_on", "tank": "setup_tank_on", "aux-list": "aux_list",
-  "aux-channel": "aux_1", "aux-momentary": "aux_2", "lights": "setup_lights_on", "lights-2": "setup_lights_2",
-  "profiles": "setup_profiles", "steering-p2": "setup_steering_p2", "telemetry-setup": "setup_telemetry",
-  "steering-curve": "setup_steering_points", "throttle-curve": "setup_throttle_points",
-  "launch-profile": "setup_launch_profile", "trans-brake": "setup_launch_trans",
-  "knob-trim-tags": "setup_throttle_editing", "help": "help_Launch",
-  "wizard-1": "wizard_1", "wizard-3": "wizard_3", "wizard-4": "wizard_4",
+  "aux-channel": "aux_1", "aux-momentary": "aux_2", "lights": "setup_lights_on",
+  "lights-2": "setup_lights_2", "lights-3": "setup_lights_3", "profiles": "setup_profiles",
+  "telemetry-setup": "setup_telemetry", "telemetry-setup-2": "setup_telemetry_3",
+  "knob-trim-tags": "setup_throttle_editing", "help": "help_Launch", "help-car-type": "help_Car_type",
+  "help-safety": "help_Safety",
+  # setup wizard
+  "wizard-1": "wizard_1", "wizard-2": "wizard_2", "wizard-3": "wizard_3", "wizard-4": "wizard_4",
+  "wizard-5": "wizard_5", "wizard-6": "wizard_6", "wizard-7": "wizard_7", "wizard-8": "wizard_8",
+  "wizard-9": "wizard_9",
 }
 for out, src in MAP.items():
     pic(src, out)
-print(len(MAP), "pictures")
+
+# hero picture for the top of the README: the four Drive pages, 2 x 2
+from PIL import ImageDraw, ImageFont
+tiles = [("Race", "drive-race"), ("Bash", "drive-bash"), ("Crawler", "drive-crawler"), ("Drift", "drive-drift")]
+W, H, GAP, LABEL = 400, 208, 24, 34
+hero = Image.new("RGB", (2 * W + 3 * GAP, 2 * (H + LABEL) + 3 * GAP - LABEL // 2), (24, 26, 27))
+draw = ImageDraw.Draw(hero)
+try:
+    font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 22)
+except Exception:
+    font = None
+for i, (label, name) in enumerate(tiles):
+    x = GAP + (i % 2) * (W + GAP)
+    y = GAP + (i // 2) * (H + LABEL + GAP // 2)
+    draw.text((x + 2, y), label, fill=(230, 232, 228), font=font)
+    hero.paste(Image.open(os.path.join(DST, name + ".png")), (x, y + LABEL))
+hero.save(os.path.join(DST, "hero.png"))
+print(len(MAP), "pictures + hero")

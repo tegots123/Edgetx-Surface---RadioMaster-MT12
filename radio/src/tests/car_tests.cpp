@@ -1674,9 +1674,23 @@ TEST_F(CarTest, Screenshots)
   const uint32_t laps[] = {17412, 17069, 16988, 17230, 17105, 16950, 17320, 17001};
   for (uint16_t i = 0; i < DIM(laps); i++) addLap(i + 1, laps[i]);
 
-  // one mixer pass: the screens read the settings the mixer uses
+  // a car battery reading (2S, 7.84 V) and Timer 1 running, as at the track
+  g_model.telemetrySensors[7].init("RxBt", UNIT_VOLTS, 2);
+  telemetryItems[7].value = 784;
+  telemetryItems[7].timeout = 100;
+  timersStates[0].val = 157;
+
+  // one mixer pass: the screens read the settings the mixer uses (launch
+  // not armed for the plain Drive pages)
   carResetState();
+  carSettings.thLaunchSw = SWSRC_NONE;
   run(5000, 0, 0);
+  carTestClockMs = 5000;
+  carPeriodic();                   // cells counted from the reading (after 1 s)
+  carTestClockMs = 7000;
+  carPeriodic();
+  carTestClockMs = 0;
+  carPopupHide();
 
   // main screen, each car type and page
   for (uint8_t type = 0; type < CAR_TYPE_COUNT; type++) {
@@ -1690,6 +1704,7 @@ TEST_F(CarTest, Screenshots)
   g_model.carType = 0;
 
   // launch armed (READY) on the race page, and a track key popup
+  carSettings.thLaunchSw = SWSRC_ON;
   run(5020, 0, 0);
   lcdClear();
   drawCarMainView(CAR_VIEW_DRIVE);
@@ -2085,6 +2100,22 @@ TEST_F(CarTest, Screenshots)
     shot(dir, "main_telemetry");
     setupShot("Telemetry", 0, "setup_telemetry");
     setupShot("Telemetry", 7, "setup_telemetry_2");
+    {
+      // the edgetx-car SD card: all voice messages there
+      namespace fs = std::filesystem;
+      std::error_code ec;
+      fs::path voice = fs::temp_directory_path() / "car_sd_voice_shot";
+      fs::remove_all(voice, ec);
+      fs::create_directories(voice / "SOUNDS" / "en" / "car", ec);
+      for (int i = 0; i < CAR_SAY_COUNT; i++)
+        std::ofstream(voice / "SOUNDS" / "en" / "car" / (std::string(carPromptNames[i]) + ".wav")) << "RIFF";
+      simuFatfsSetPaths(voice.string().c_str(), nullptr);
+      carPromptsRescan();
+      setupShot("Telemetry", 12, "setup_telemetry_3");
+      simuFatfsSetPaths(TESTS_PATH, nullptr);
+      carPromptsRescan();
+      fs::remove_all(voice, ec);
+    }
     for (auto & it : telemetryItems) it.clear();
     memset(&g_model.telemetrySensors[0], 0, 5 * sizeof(TelemetrySensor));
     carTestClockMs = 0;

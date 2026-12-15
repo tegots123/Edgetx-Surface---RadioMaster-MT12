@@ -2019,7 +2019,7 @@ static void wizBar(coord_t y, int16_t ch)
 static void wizYesNo(coord_t y, const char * yes, const char * no)
 {
   lcdDrawText(8, y, yes, wizChoice == 0 ? INVERS : 0);
-  lcdDrawText(70, y, no, wizChoice == 1 ? INVERS : 0);
+  lcdDrawText(60, y, no, wizChoice == 1 ? INVERS : 0);
 }
 
 void menuCarWizard(event_t event)
@@ -2095,16 +2095,16 @@ void menuCarWizard(event_t event)
         limSetEnd(stLim, side, pv);
         storageDirty(EE_MODEL);
       }
-      wizBar(32, st);
+      wizBar(35, st);   // under the three lines of text
       snprintf(buf, sizeof(buf), "End %s %d%%", side < 0 ? "left" : "right", pv);
-      lcdDrawText(LCD_W / 2, 42, buf, CENTERED);
+      lcdDrawText(LCD_W / 2, 44, buf, CENTERED);
       lcdDrawText(1, 56, "ENTER: next", SMLSIZE);
       if (next) wizStep++;
       break;
     }
 
     case WZ_TH_DIR:
-      wizText(10, "Pull the trigger a little. Do the wheels turn forward?");
+      wizText(10, "Pull the trigger: wheels go forward?");
       wizBar(30, th);
       if (dir) wizChoice = dir > 0 ? 1 : 0;
       wizYesNo(46, "Yes", "No, reverse");
