@@ -346,6 +346,9 @@ local function writeSheet()
     for i = 1, #sheet.history do out = out .. "  - " .. q(sheet.history[i]) .. "\n" end
   end
 
+  -- a fresh EdgeTX SD card has no /CARSETUP folder: make it (mkdir is in
+  -- EdgeTX 2.11 and later; an existing folder is fine)
+  if mkdir then mkdir(string.sub(DIR, 1, -2)) end
   local f = io.open(path, "w")
   if not f then msg = "SD write error"; return false end
   io.write(f, out)
