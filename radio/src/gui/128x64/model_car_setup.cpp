@@ -614,6 +614,17 @@ static void profileCopyFromP1() { carProfileCopy(0, carProfile()); }
 
 static const char * const sayNames[] = {"OFF", "ON"};
 
+static const char * livePrompts()
+{
+  static char buf[20];
+  uint32_t on = carPromptsOnCard();
+  int n = 0;
+  for (uint8_t i = 0; i < CAR_SAY_COUNT; i++) n += (on >> i) & 1;
+  if (!n) return "no files";
+  snprintf(buf, sizeof(buf), "%d/%d files", n, (int)CAR_SAY_COUNT);
+  return buf;
+}
+
 static const char * liveSpeed()
 {
   static char buf[20];
@@ -637,6 +648,8 @@ static const CarRow rowsTelemetry[] = {
   {ROW_BIT,  "Say temp", C(speakWhat), 2, 0, 0, nullptr, nullptr, sayNames},
   {ROW_BIT,  "Say speed", C(speakWhat), 3, 0, 0, nullptr, nullptr, sayNames},
   {ROW_BIT,  "Say lap", C(speakWhat), 4, 0, 0, nullptr, nullptr, sayNames},
+  {ROW_ONOFF, "Voice msgs", C(sayOn), 0, 1},
+  {ROW_LIVE, " On SD card", nullptr, 0, 0, 0, nullptr, nullptr, nullptr, livePrompts},
 };
 
 // ---- tank / skid steer
@@ -1020,7 +1033,9 @@ SCREEN(scrTelemetry, "TELEMETRY", rowsTelemetry, false, nullptr, nullptr, nullpt
        "capacity. Temp alarm: warns when a temperature passes it. Speed without a speed "
        "sensor: from the motor rpm with the final drive ratio and the tyre diameter (Motor "
        "poles: for a sensor that sends eRPM). Speak: the switch (or a trim set to Speak) says "
-       "the items that are ON.");
+       "the items that are ON. Voice msgs: spoken messages (ABS on, race start, last lap, best "
+       "lap, profile 2, battery low...) from /SOUNDS/<language>/car/ on the SD card (the "
+       "edgetx-car SD card has them in English); without them the radio beeps.");
 SCREEN(scrTank, "TANK MIX", rowsTank, true, previewTank, nullptr, nullptr, nullptr,
        "Tracked and skid-steer vehicles: the throttle channel drives the left side and the right "
        "track channel the right side. Turning the wheel slows one side and speeds the other; "

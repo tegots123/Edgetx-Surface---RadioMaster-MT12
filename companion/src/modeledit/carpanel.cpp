@@ -144,7 +144,9 @@ static const char * const sectionHelp[S_COUNT] = {
   "and capacity. Temperature alarm: warns when a temperature passes it. Speed without a "
   "speed sensor: from the motor rpm with the final drive ratio and the tyre diameter "
   "(motor poles: for a sensor that sends eRPM). Speak: the switch (or a trim set to Speak) "
-  "says the chosen items.",
+  "says the chosen items. Spoken car messages (ABS on, race start, last lap, best lap, "
+  "profile 2, battery low...) come from /SOUNDS/<language>/car/ on the SD card (the "
+  "edgetx-car SD card has them in English); without them the radio beeps.",
   "Laps come from EasyLap telemetry. Without EasyLap, a lap switch (or a trim set to "
   "Lap in Track keys) marks each lap: the first press starts the run, presses closer "
   "than the shortest lap are ignored. The big timer on the Drive page shows Timer 1, "
@@ -372,6 +374,7 @@ static const QList<CarPanel::Field> & fields()
     BITD(S_TELEMETRY, "Say the temperature", "spk", 2, 5),
     BITD(S_TELEMETRY, "Say the speed", "spk", 3, 5),
     BITD(S_TELEMETRY, "Say the last lap", "spk", 4, 5),
+    ONOFF(S_TELEMETRY, "Spoken car messages (SD card files)", "svo", 1),
 
     CHOICE(S_QUICK, "Item 1", "q1", 0, quickNames),
     CHOICE(S_QUICK, "Item 2", "q2", 0, quickNames),

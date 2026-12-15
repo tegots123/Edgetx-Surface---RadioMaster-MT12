@@ -230,7 +230,9 @@
   /* speak on a switch (or a trim set to Speak): bits battery, cell, */ \
   /* temperature, speed, last lap */ \
   X(speakSw,    "spw", -512, 512, 0)            \
-  X(speakWhat,  "spk", 0, 31, 5)
+  X(speakWhat,  "spk", 0, 31, 5)                \
+  /* spoken car messages (wav files in SOUNDS/<lang>/car) on or off */ \
+  X(sayOn,      "svo", 0, 1, 1)
 
 struct CarSettings {
 #define CAR_FIELD(f, k, mn, mx, d) int16_t f;
@@ -356,6 +358,25 @@ const CarTelemetry & carTelemetry();
 // speed from motor rpm with the gearing (0.1 km/h), -1 when not set up
 int32_t carSpeedFromRpm(int32_t rpm);
 void carSpeak();                               // says the chosen telemetry
+
+// ---- spoken car messages: /SOUNDS/<lang>/car/<name>.wav. The edgetx-car SD
+// card has them (English); without a file the radio beeps as before.
+enum CarPrompt : uint8_t {
+  CAR_SAY_ABS_ON, CAR_SAY_ABS_OFF, CAR_SAY_TC_ON, CAR_SAY_TC_OFF,
+  CAR_SAY_RACE_START, CAR_SAY_LAST_LAP, CAR_SAY_RACE_OVER, CAR_SAY_BEST_LAP,
+  CAR_SAY_LAUNCH_READY, CAR_SAY_PROFILE_1, CAR_SAY_PROFILE_2, CAR_SAY_PROFILE_3,
+  CAR_SAY_RACING_ON, CAR_SAY_RACING_OFF, CAR_SAY_BATT_LOW, CAR_SAY_RX_LOW,
+  CAR_SAY_TEMP_HIGH, CAR_SAY_COUNT
+};
+extern const char * const carPromptNames[CAR_SAY_COUNT];   // file names, no .wav
+// plays the message now if its file is on the SD card (and messages are on)
+bool carSay(uint8_t prompt);
+// queues it for the UI task (from the mixer or telemetry), with its beeps
+// when the file is missing
+void carSayLater(uint8_t prompt);
+// the SD card was checked for the message files (UI task, once per language)
+uint32_t carPromptsOnCard();
+void carPromptsRescan();
 
 // ---- aux channels A1..A4
 // source: a switch (its position), a knob (proportional), or trim keys set

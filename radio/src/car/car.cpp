@@ -644,7 +644,10 @@ static void updateLaunch(const CarSettings & c, int32_t trig, uint32_t now)
   switch (launchState) {
     case CAR_LAUNCH_OFF:
       // arming with the trigger pulled waits for neutral first
-      if (neutral) launchState = CAR_LAUNCH_READY;
+      if (neutral) {
+        launchState = CAR_LAUNCH_READY;
+        carSayLater(CAR_SAY_LAUNCH_READY);
+      }
       break;
     case CAR_LAUNCH_READY:
       if (trig > NEUTRAL_BAND) {
@@ -1163,15 +1166,91 @@ static void queueFeedback(uint8_t fn)
 }
 
 // "/SOUNDS/<lang>/car/<name>.wav" if it is on the SD card
-static bool playCarSound(const char * name)
+// ---- spoken car messages
+
+const char * const carPromptNames[CAR_SAY_COUNT] = {
+  "abs_on", "abs_off", "tc_on", "tc_off", "race_start", "last_lap", "race_over", "best_lap",
+  "launch_ready", "profile_1", "profile_2", "profile_3", "racing_on", "racing_off",
+  "batt_low", "rx_low", "temp_high",
+};
+static_assert(CAR_SAY_COUNT <= 32, "prompt bits");
+
+static uint32_t promptsOnCard = 0;     // bit per message whose file is on the card
+static char promptsLang[3] = "";       // voice language they were looked for in
+static volatile uint32_t sayPending = 0;
+
+static void promptPath(char * path, size_t len, uint8_t prompt)
 {
-  char path[AUDIO_FILENAME_MAXLEN + 1];
   char * str = getAudioPath(path);
-  snprintf(str, sizeof(path) - (str - path), "car/%s.wav", name);
-  FILINFO info;
-  if (f_stat(path, &info) != FR_OK) return false;
+  snprintf(str, len - (str - path), "car/%s.wav", carPromptNames[prompt]);
+}
+
+// UI task: which message files the card has, once per voice language
+static void scanPrompts()
+{
+  if (!sdMounted()) return;
+  if (promptsLang[0] && !strncmp(promptsLang, currentLanguagePack->id, 2)) return;
+  promptsLang[0] = currentLanguagePack->id[0];
+  promptsLang[1] = currentLanguagePack->id[1];
+  promptsLang[2] = '\0';
+  uint32_t found = 0;
+  char path[AUDIO_FILENAME_MAXLEN + 1];
+  for (uint8_t i = 0; i < CAR_SAY_COUNT; i++) {
+    promptPath(path, sizeof(path), i);
+    if (isFileAvailable(path, true)) found |= 1u << i;
+  }
+  promptsOnCard = found;
+}
+
+uint32_t carPromptsOnCard() { return promptsOnCard; }
+
+void carPromptsRescan()
+{
+  promptsLang[0] = '\0';
+  scanPrompts();
+}
+
+bool carSay(uint8_t prompt)
+{
+  if (prompt >= CAR_SAY_COUNT || !carSettings.sayOn || !(promptsOnCard & (1u << prompt)))
+    return false;
+  char path[AUDIO_FILENAME_MAXLEN + 1];
+  promptPath(path, sizeof(path), prompt);
   audioQueue.playFile(path);
   return true;
+}
+
+void carSayLater(uint8_t prompt)
+{
+  if (prompt < CAR_SAY_COUNT) __atomic_fetch_or(&sayPending, 1u << prompt, __ATOMIC_RELAXED);
+}
+
+// beeps for a message that has no file (or messages off)
+static void sayFallback(uint8_t prompt)
+{
+  switch (prompt) {
+    case CAR_SAY_RACE_START:
+      audioQueue.playTone(2000, 300, 0);
+      break;
+    case CAR_SAY_RACE_OVER:
+      audioQueue.playTone(1500, 150, 60);
+      audioQueue.playTone(1500, 150, 60);
+      audioQueue.playTone(1000, 400, 0);
+      break;
+    default:
+      break;
+  }
+}
+
+// UI task: the messages queued from other tasks
+static void sayPendingNow()
+{
+  uint32_t pend = __atomic_exchange_n(&sayPending, 0u, __ATOMIC_RELAXED);
+  for (uint8_t i = 0; pend && i < CAR_SAY_COUNT; i++) {
+    if (!(pend & (1u << i))) continue;
+    pend &= ~(1u << i);
+    if (!carSay(i)) sayFallback(i);
+  }
 }
 
 static void beepOnOff(bool on)
@@ -1191,10 +1270,10 @@ static void playKeyFeedback(uint8_t fn)
   const bool voice = c.keyVoice == 2;
   switch (fn) {
     case CAR_KEY_ABS:
-      if (!(voice && playCarSound(c.absOn ? "abs_on" : "abs_off"))) beepOnOff(c.absOn);
+      if (!(voice && carSay(c.absOn ? CAR_SAY_ABS_ON : CAR_SAY_ABS_OFF))) beepOnOff(c.absOn);
       return;
     case CAR_KEY_TC:
-      if (!(voice && playCarSound(c.tcOn ? "tc_on" : "tc_off"))) beepOnOff(c.tcOn);
+      if (!(voice && carSay(c.tcOn ? CAR_SAY_TC_ON : CAR_SAY_TC_OFF))) beepOnOff(c.tcOn);
       return;
     case CAR_KEY_4WS_MODE:
     case CAR_KEY_ESC_MODE: {
@@ -1338,12 +1417,9 @@ bool carTrackKey(uint8_t trimIdx, bool up, bool first)
         showPopup(name, "BY SWITCH");    // the switch decides the profile
         return true;
       }
+      // the UI task switches to it (and shows / says the profile)
       int sel = c.profSel + (up ? 1 : -1);
       c.profSel = sel < 0 ? 0 : (sel > 2 ? 2 : sel);
-      carProfileSelect(c.profSel);
-      char buf[8];
-      snprintf(buf, sizeof(buf), "P%d", c.profSel + 1);
-      showPopup(name, buf);
       carSettingsChanged();
       return true;
     }
@@ -1625,6 +1701,7 @@ static void recordLap(uint16_t n, uint32_t ms, uint32_t now)
     carRace.running = false;
     runStatsEnd(now);
     carRunSummaryPending = true;
+    carSayLater(CAR_SAY_RACE_OVER);
   }
 }
 
@@ -1661,7 +1738,7 @@ void carRaceStart()
   carRace.startMs = now;
   carRace.endMs = now + (uint32_t)carSettings.raceLen * 15000;
   if (!carRun.active) runStatsStart(now);
-  audioQueue.playTone(2000, 300, 0);
+  carSayLater(CAR_SAY_RACE_START);   // or its beep
   haptic.play(30, 10, PLAY_NOW);
 }
 
@@ -1842,6 +1919,7 @@ static void announceLap(const CarLapEvent & e)
     } else {
       playNumber(e.ms / 10, UNIT_SECONDS, PREC2, 0);
     }
+    if (e.best && carLaps.received > 1) carSay(CAR_SAY_BEST_LAP);
   }
   if (c.lapBeep) {
     if (e.best && carLaps.received > 1) {
@@ -1914,6 +1992,7 @@ static void checkVoltageAlarm(uint32_t now)
     if (!voltLowSince) voltLowSince = now;
     if (now - voltLowSince > 2000 && (int32_t)(now - voltAlarmNext) >= 0) {
       AUDIO_WARNING1();
+      carSay(CAR_SAY_BATT_LOW);
       haptic.play(30, 10, PLAY_NOW);
       char buf[16];
       snprintf(buf, sizeof(buf), "%d.%02dV/cell", (int)(cell / 100), (int)(cell % 100));
@@ -1940,6 +2019,7 @@ static void checkReceiverAlarm(uint32_t now)
   if (!rxLowSince) rxLowSince = now;
   if (now - rxLowSince > 1000 && (int32_t)(now - rxAlarmNext) >= 0) {
     AUDIO_WARNING2();
+    carSay(CAR_SAY_RX_LOW);
     haptic.play(30, 10, PLAY_NOW);
     char buf[16];
     snprintf(buf, sizeof(buf), "%d.%02dV", (int)(cv / 100), (int)(cv % 100));
@@ -2247,6 +2327,7 @@ static void checkTempAlarm(uint32_t now)
              g_model.telemetrySensors[telem.tempIdx[k]].label);
     snprintf(buf, sizeof(buf), "%dC", telem.temp10[k] / 10);
     showPopup(label, buf);
+    carSay(CAR_SAY_TEMP_HIGH);
     playNumber(telem.temp10[k] / 10, UNIT_CELSIUS, 0, 0);
     tempAlarmNext = now + 10000;
     return;
@@ -2294,8 +2375,10 @@ static void profileTick()
       char buf[8];
       snprintf(buf, sizeof(buf), "P%d", want + 1);
       showPopup("PROFILE", buf);
-      audioQueue.playTone(1500, 60, 40);
-      for (uint8_t i = 0; i < want; i++) audioQueue.playTone(1500, 60, 40);
+      if (!carSay(CAR_SAY_PROFILE_1 + want)) {
+        audioQueue.playTone(1500, 60, 40);
+        for (uint8_t i = 0; i < want; i++) audioQueue.playTone(1500, 60, 40);
+      }
     }
   }
   profPrimed = true;
@@ -2386,7 +2469,8 @@ static void raceTick(uint32_t now)
   // time up: finish the lap (or the race ends now without laps)
   if (!carRace.timeUp) {
     carRace.timeUp = true;
-    audioQueue.playTone(900, 600, 0);
+    if (!carSay(carLaps.received ? CAR_SAY_LAST_LAP : CAR_SAY_RACE_OVER))
+      audioQueue.playTone(900, 600, 0);
     haptic.play(60, 20, PLAY_NOW);
     showPopup("TIME UP", carLaps.received ? "LAST LAP" : "FINISH");
     if (!carLaps.received) {
@@ -2445,6 +2529,18 @@ void carPeriodic()
       e.cv = carBatteryCentivolts();
       logLap(e);
     }
+  }
+
+  scanPrompts();
+  sayPendingNow();
+
+  // racing switch: say when it goes on or off (not its position at load)
+  {
+    static bool racingPrev = false, racingPrimed = false;
+    bool racing = swOn(carSettings.raceSw);
+    if (racingPrimed && racing != racingPrev) carSay(racing ? CAR_SAY_RACING_ON : CAR_SAY_RACING_OFF);
+    racingPrev = racing;
+    racingPrimed = true;
   }
 
   checkVoltageAlarm(now);

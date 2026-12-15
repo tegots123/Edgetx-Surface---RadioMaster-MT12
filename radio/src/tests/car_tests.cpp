@@ -1527,6 +1527,40 @@ TEST_F(CarTimingTest, LapLogHasTheSetupAndRunsAreLogged)
   carLapsReset();
 }
 
+TEST_F(CarTest, PromptListMatchesTheSdCardList)
+{
+  // CI makes the voice files from sdcard/car_prompts.csv: same names, same order
+  std::ifstream csv(std::string(TESTS_PATH) + "/../../../sdcard/car_prompts.csv");
+  ASSERT_TRUE(csv.good());
+  std::string line;
+  std::getline(csv, line);                    // header
+  std::vector<std::string> names;
+  while (std::getline(csv, line))
+    if (!line.empty()) names.push_back(line.substr(0, line.find(',')));
+  ASSERT_EQ(names.size(), (size_t)CAR_SAY_COUNT);
+  for (int i = 0; i < CAR_SAY_COUNT; i++) EXPECT_EQ(names[i], carPromptNames[i]) << i;
+}
+
+TEST_F(CarTimingTest, MessagesPlayOnlyWithTheirFiles)
+{
+  namespace fs = std::filesystem;
+  std::error_code ec;
+  fs::path dir = fs::temp_directory_path() / "car_sd_voice";
+  fs::remove_all(dir, ec);
+  fs::create_directories(dir / "SOUNDS" / "en" / "car", ec);
+  std::ofstream(dir / "SOUNDS" / "en" / "car" / "race_start.wav") << "RIFF";
+  simuFatfsSetPaths(dir.string().c_str(), nullptr);
+  carPromptsRescan();
+  EXPECT_EQ(carPromptsOnCard(), 1u << CAR_SAY_RACE_START);
+  EXPECT_TRUE(carSay(CAR_SAY_RACE_START));
+  EXPECT_FALSE(carSay(CAR_SAY_BEST_LAP));     // no file: the caller beeps
+  carSettings.sayOn = 0;
+  EXPECT_FALSE(carSay(CAR_SAY_RACE_START));   // messages off
+  simuFatfsSetPaths(TESTS_PATH, nullptr);
+  carPromptsRescan();
+  fs::remove_all(dir, ec);
+}
+
 TEST_F(CarTimingTest, ChassisSetupNameFromTheSheet)
 {
   const char * sheet =

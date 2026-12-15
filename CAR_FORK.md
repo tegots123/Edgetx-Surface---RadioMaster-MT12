@@ -30,6 +30,8 @@ user guide are in the [README](README.md). This file is about how the fork is bu
 - Saved in the model file as User Data `car`: `key=value;` pairs, only values that differ from the
   default, switches by name (`SA2`, `!SB0`). Unknown keys are ignored on load (older/newer fork
   versions) and kept by Companion.
+- Spoken messages: `carPromptNames` in `car.cpp` and `sdcard/car_prompts.csv` list the same
+  files in the same order (a test checks it); CI makes the English voice files from the csv.
 - Track profiles: the settings in `CAR_PROFILED` have three values. `carSettings` holds the
   active profile; profile 1 is saved under the plain keys, profiles 2 and 3 as `2key` / `3key`,
   only where they differ from profile 1. P2/P3 follow P1 until they are changed.
@@ -62,7 +64,8 @@ user guide are in the [README](README.md). This file is about how the fork is bu
 | `car_fw.yml` | push to `car/**`, pull requests into `car/main`, on demand, from the release | MT12 tests (and screen pictures), firmware build |
 | `car_companion.yml` | push to `car/**`, on demand, from the release | MT12 simulator module, Windows Companion "Companion <version> Car" |
 | `car_upstream.yml` | Mondays, on demand | EdgeTX `main` → `car/main` pull request, test merge, MT12 tests on the merged code, result on the pull request |
-| `car_release.yml` | `car-v*` tag, on demand | firmware + Companion; a **draft** release (nothing public until published by hand); on demand it is a dry run unless *Only build* is off |
+| `car_sdcard.yml` | from the release, on demand | SD card zip: EdgeTX's latest `bw128x64` files and English voice pack, the car voice messages (Piper voice, from `sdcard/car_prompts.csv`), Chassis Setup tool, `CARSETUP` folder |
+| `car_release.yml` | `car-v*` tag, on demand | firmware + Companion + SD card; a **draft** release (nothing public until published by hand); on demand it is a dry run unless *Only build* is off, and *files branch* puts the files on `builds/test` |
 
 ## Staying in sync with upstream
 

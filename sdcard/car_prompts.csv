@@ -1,0 +1,18 @@
+file,text
+abs_on,ABS on
+abs_off,ABS off
+tc_on,Traction on
+tc_off,Traction off
+race_start,Race start
+last_lap,Last lap
+race_over,Race over
+best_lap,Best lap
+launch_ready,Launch ready
+profile_1,Profile one
+profile_2,Profile two
+profile_3,Profile three
+racing_on,Racing mode on
+racing_off,Racing mode off
+batt_low,Car battery low
+rx_low,Receiver battery low
+temp_high,Temperature high

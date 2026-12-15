@@ -1,8 +1,8 @@
 ---
 # edgetx-car release build. Pushing a tag car-v* (or "Run workflow" with
-# "Only build" off) builds the MT12 firmware and the Windows Companion and puts
-# them on a DRAFT release: nothing is public until the draft is published by
-# hand on GitHub (Releases > the draft > Publish release).
+# "Only build" off) builds the MT12 firmware, the Windows Companion and the SD
+# card zip and puts them on a DRAFT release: nothing is public until the draft
+# is published by hand on GitHub (Releases > the draft > Publish release).
 # "Run workflow" with "Only build" on (the default) is a dry run: the files are
 # kept as the run's artifacts and no release is made.
 name: edgetx-car release
@@ -20,6 +20,10 @@ on:
         description: 'Tag for the draft release (car-v...); empty = car-dev-<run number>'
         type: string
         default: ''
+      files_branch:
+        description: 'Also put the files on the builds/test branch (fetch them with git)'
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -33,9 +37,13 @@ jobs:
     name: Windows Companion
     uses: ./.github/workflows/car_companion.yml
 
+  sdcard:
+    name: SD card
+    uses: ./.github/workflows/car_sdcard.yml
+
   draft:
     name: Draft release
-    needs: [firmware, companion]
+    needs: [firmware, companion, sdcard]
     if: github.event_name == 'push' || !inputs.dry_run
     runs-on: ubuntu-latest
     steps:
@@ -68,6 +76,8 @@ jobs:
           cp dist/edgetx-car-mt12-*/fw.json files/ 2>/dev/null || true
           # Companion: the installer
           find dist -path '*edgetx-cpn-win64*' -name '*.exe' ! -path '*-logs*' -exec cp {} files/ \;
+          # SD card (English)
+          cp dist/edgetx-car-sdcard-en/edgetx-car-sdcard-en.zip files/
           ls -l files
           cat > notes.md <<NOTES
           edgetx-car $TAG: EdgeTX for the RadioMaster MT12, made for RC cars.
@@ -76,6 +86,9 @@ jobs:
             firmware (bootloader, or EdgeTX Buddy / Companion with the file).
           - **companion-car-windows-*.exe**: Companion with the car simulator, installs
             as "Companion ... Car" next to a regular Companion.
+          - **edgetx-car-sdcard-en.zip**: the SD card (EdgeTX's files for the MT12, the
+            English voice pack with the car messages, the Chassis Setup tool). Unzip it
+            onto the SD card (FAT32).
 
           What is in it: see CAR_FORK.md and the README. Built from $SHA.
           Back up your models before flashing.
@@ -84,3 +97,34 @@ jobs:
           gh release create "$TAG" files/* --draft --target "$SHA" \
             --title "edgetx-car $TAG" --notes-file notes.md
           echo "Draft release $TAG made: publish it on GitHub when it is checked."
+
+  files-branch:
+    name: Files branch
+    needs: [firmware, companion, sdcard]
+    if: inputs.files_branch
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download the builds
+        uses: actions/download-artifact@v8
+        with:
+          path: dist
+
+      - name: Push them to builds/test
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -e
+          mkdir files
+          cp dist/edgetx-car-mt12-*/*.bin dist/edgetx-car-mt12-*/fw.json files/
+          find dist -path '*edgetx-cpn-win64*' -name '*.exe' ! -path '*-logs*' -exec cp {} files/ \;
+          cp dist/edgetx-car-sdcard-en/edgetx-car-sdcard-en.zip files/
+          ls -l files
+          cd files
+          git init -q .
+          git config user.name "edgetx-car ci"
+          git config user.email "ci@users.noreply.github.com"
+          git add -A
+          git commit -q -m "test build ${SHA::7}"
+          git push -q -f "https://x-access-token:${TOKEN}@github.com/${REPO}.git" HEAD:refs/heads/builds/test

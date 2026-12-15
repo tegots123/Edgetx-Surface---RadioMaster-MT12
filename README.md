@@ -282,6 +282,11 @@ temperature and top speed, with the chassis setup. Every run is logged to `/LOGS
   says it, and repeats every 10 s.
 - **Speak**: a switch (or a trim set to Speak) says the items you choose: battery, cell voltage,
   temperature, speed, last lap.
+- **Spoken messages**: with the edgetx-car SD card the radio says "ABS on", "traction off",
+  "race start", "last lap", "race over", "best lap", "launch ready", "profile two", "racing
+  mode on", "car battery low", "receiver battery low" and "temperature high" (English, from
+  `/SOUNDS/en/car/`). Without those files it beeps as before; CAR SETUP > Telemetry turns them
+  off and shows how many are on the card.
 - **Battery sensor** (CAR SETUP > Safety): the sensor that reads the car battery, RxBt unless
   you pick another. Depending on the receiver, RxBt can be the main pack or the receiver's own
   supply (a steady 6 V or 7.4 V); then pick the sensor that reads the pack.
@@ -388,17 +393,21 @@ defaults* button per section, warnings for channel clashes, and the same preview
 
 ## Installing
 
-1. Take the firmware from a release (Releases, when there is one), or open the **Actions** tab,
-   open the newest green *edgetx-car MT12 firmware* run of `car/main` and download the firmware
-   artifact (`edgetx-car-mt12-run<N>-<commit>`).
-2. Flash the `.bin` with EdgeTX Buddy, or copy it to `/FIRMWARE` on the SD card and flash from
-   the bootloader.
-3. Copy `sdcard/SCRIPTS/TOOLS/ChassisSetup.lua` to `/SCRIPTS/TOOLS/` on the SD card.
-4. Optional: put your chassis setup sheets in `/CARSETUP/<model name>.yml`.
-5. For the simulator, install the Companion from the release, or download
-   `edgetx-cpn-win64-main` from the newest green *edgetx-car Windows Companion* run.
+Take the files from a release (Releases, when there is one), or from the newest green
+*edgetx-car release* run in the **Actions** tab (Run workflow makes a test build):
+`edgetx-car-mt12-<...>.bin` (firmware), `edgetx-car-sdcard-en.zip` (SD card) and
+`companion-car-windows-<version>.exe` (Companion with the simulator).
 
-Keep a backup of your SD card and models before flashing.
+1. Back up your SD card (models in `/MODELS`, radio settings in `/RADIO`).
+2. **SD card**: unzip `edgetx-car-sdcard-en.zip` onto the card (FAT32), over the old files. It
+   has EdgeTX's files for the MT12, the English voice pack with the car messages, the Chassis
+   Setup tool and the `/CARSETUP` folder. Remove an old `ezlap.lua` if you used it: the
+   firmware does EasyLap itself now.
+3. Optional: put your chassis setup sheets in `/CARSETUP/<model name>.yml`.
+4. **Firmware**: flash the `.bin` with EdgeTX Buddy, or copy it to `/FIRMWARE` on the SD card
+   and flash it from the bootloader.
+5. **Simulator**: install the Companion; it installs as "Companion <version> Car" next to a
+   regular Companion.
 
 ---
 
@@ -417,7 +426,9 @@ moving to the final 3.1 is a merge, not a port.
   `#if defined(CAR_FORK)`, which keeps merges easy.
 
 **Releases**: the *edgetx-car release* workflow (`.github/workflows/car_release.yml`) builds the
-firmware and the Windows Companion. Run from the Actions tab it is a dry run by default (the
+firmware, the Windows Companion and the SD card zip (`car_sdcard.yml`: EdgeTX's latest SD
+card files and English voice pack, plus the car messages made from `sdcard/car_prompts.csv`
+with the Piper voice). Run from the Actions tab it is a dry run by default (the
 files stay as the run's artifacts). A `car-v*` tag, or a run with *Only build* off, makes a
 **draft** release with the files: nothing is public until the draft is published by hand.
 
