@@ -21,6 +21,8 @@
 #include "stb/stb_image_write.h"
 #include "location.h"
 #include "mixes.h"
+#include <algorithm>
+#include <set>
 #include "hal/adc_driver.h"
 
 #include <stdlib.h>
@@ -1316,8 +1318,12 @@ TEST_F(CarTimingTest, TelemetryPageAndTemperatureAlarm)
   EXPECT_EQ(t.maxTemp10, 920);
   carPopupHide();
   carPeriodic();                              // 92 C over the 85 C alarm
-  EXPECT_TRUE(carPopupActive());
-  EXPECT_STREQ(carPopupLabel(), "EscT HOT");
+  ASSERT_NE(carWarningText(), nullptr);       // a warning, not a passing message
+  EXPECT_STREQ(carWarningText(), "EscT HOT 92C");
+  EXPECT_FALSE(carPopupActive());
+  carShowPopup("ST D/R", "85%");              // a knob or key meanwhile
+  EXPECT_STREQ(carWarningText(), "EscT HOT 92C");   // the warning stays up
+  carWarningsClear();
   carSettings.speakWhat = 31;
   carSpeak();                                 // queues the voice, no crash
   for (auto & it : telemetryItems) it.clear();
@@ -2048,7 +2054,11 @@ TEST_F(CarTest, DensestSetupSurvivesSaveAndLoad)
   CAR_SETTINGS(CAR_P3)
 #undef CAR_P3
   const CarSettings p3 = carSettings;
+  carBaselineSave();                              // a baseline in every profile
+  carProfileSelect(1);
+  carBaselineSave();
   carProfileSelect(0);
+  carBaselineSave();
   EXPECT_EQ(carProfileDiffers(1), carProfileDiffers(2));
 
   carSettingsChanged();
@@ -2066,7 +2076,429 @@ TEST_F(CarTest, DensestSetupSurvivesSaveAndLoad)
   carProfileSelect(2);
   EXPECT_EQ(memcmp(&p3, &carSettings, sizeof(p3)), 0);
   carProfileSelect(0);
+  for (uint8_t p = 0; p < 3; p++) {
+    EXPECT_TRUE(carBaselineSaved(p));
+    EXPECT_EQ(carBaselineChanges(p), 0) << "P" << p + 1;
+  }
   g_model.deleteUserData("car");
+}
+
+// ---- baselines: a known-good tuning per profile, one action back to it
+
+TEST_F(CarTest, BaselineBringsBackTheProfileTuningOnly)
+{
+  EXPECT_FALSE(carBaselineSaved(0));
+  EXPECT_FALSE(carBaselineRestore());             // nothing saved yet: no change
+  carSettings.stDr = 90;
+  carSettings.thBrkRate = 80;
+  carBaselineSave();                              // P1's known-good setup
+  EXPECT_TRUE(carBaselineSaved(0));
+  EXPECT_FALSE(carBaselineSaved(1));
+  EXPECT_EQ(carBaselineChanges(0), 0);
+
+  // experiments at the track, and the steering servo calibrated meanwhile
+  carSettings.stDr = 70;
+  carSettings.thBrkRate = 60;
+  carSettings.absOn = 1;
+  carSettings.cellAlarm = 340;                    // not tuning: not in the baseline
+  g_model.limitData[0].revert = 1;
+  g_model.limitData[0].offset = makeLimitNumVal(25);
+  g_model.limitData[0].max = makeLimitNumVal(-100);
+  EXPECT_EQ(carBaselineChanges(0), 3);
+
+  EXPECT_TRUE(carBaselineRestore());
+  EXPECT_EQ(carSettings.stDr, 90);
+  EXPECT_EQ(carSettings.thBrkRate, 80);
+  EXPECT_EQ(carSettings.absOn, 0);
+  EXPECT_EQ(carBaselineChanges(0), 0);
+  EXPECT_EQ(carSettings.cellAlarm, 340);
+  EXPECT_EQ(g_model.limitData[0].revert, 1);      // direction, centre and travel stay
+  EXPECT_EQ(LIMIT_OFS(&g_model.limitData[0]), 25);
+  EXPECT_EQ(g_model.limitData[0].max, makeLimitNumVal(-100));
+
+  // P2 has its own baseline; P2 following P1 follows P1's restore
+  carProfileSelect(1);
+  EXPECT_FALSE(carBaselineRestore());
+  carSettings.stDr = 50;
+  carBaselineSave();
+  carSettings.stDr = 45;
+  carProfileSelect(0);
+  carSettings.thBrkRate = 65;                     // P2 follows P1 (same value)
+  carProfileSelect(1);
+  EXPECT_EQ(carSettings.thBrkRate, 65);
+  carProfileSelect(0);
+  EXPECT_TRUE(carBaselineRestore());
+  EXPECT_EQ(carSettings.thBrkRate, 80);
+  carProfileSelect(1);
+  EXPECT_EQ(carSettings.thBrkRate, 80);           // followed P1 back
+  EXPECT_EQ(carSettings.stDr, 45);                // its own value, not P1's baseline
+  EXPECT_EQ(carBaselineChanges(1), 1);
+  EXPECT_TRUE(carBaselineRestore());
+  EXPECT_EQ(carSettings.stDr, 50);
+  carProfileSelect(0);
+  EXPECT_EQ(carSettings.stDr, 90);
+
+  // kept in the model: through save and load
+  carSettings.stDr = 75;
+  carSettingsChanged();
+  carPeriodic();
+  carSettingsDefaults();
+  carSettingsLoad();
+  EXPECT_TRUE(carBaselineSaved(0));
+  EXPECT_TRUE(carBaselineSaved(1));
+  EXPECT_FALSE(carBaselineSaved(2));
+  EXPECT_EQ(carSettings.stDr, 75);
+  EXPECT_EQ(carBaselineChanges(0), 1);
+  EXPECT_TRUE(carBaselineRestore());
+  EXPECT_EQ(carSettings.stDr, 90);
+  EXPECT_EQ(carSettings.thBrkRate, 80);
+
+  // the setup screens offer it in the profile in use
+  carProfileSelect(2);
+  bool restore = false, save = false;
+  for (int i = 0; carQuickLabel(i)[0]; i++) {
+    restore = restore || !strcmp(carQuickLabel(i), "Restore baseline");
+    save = save || !strcmp(carQuickLabel(i), "Save baseline");
+  }
+  EXPECT_FALSE(restore);                          // P3 has none
+  EXPECT_TRUE(save);
+  carProfileSelect(0);
+  restore = false;
+  for (int i = 0; carQuickLabel(i)[0]; i++)
+    restore = restore || !strcmp(carQuickLabel(i), "Restore baseline");
+  EXPECT_TRUE(restore);
+
+  memset(g_model.limitData, 0, sizeof(g_model.limitData));
+  g_model.deleteUserData("car");
+}
+
+// ---- knob pickup: the saved value stays until the knob reaches it
+
+TEST_F(CarTest, KnobPickupWaitsForTheKnob)
+{
+  ASSERT_TRUE(carKnobUsable(0));
+  int16_t & pot = calibratedAnalogs[adcGetInputOffset(ADC_INPUT_FLEX)];
+  carSettings.kn1Fn = CAR_KNOB_BRK_RATE;
+  carSettings.kn1Min = 0;
+  carSettings.kn1Max = 100;
+  carSettings.thBrkRate = 80;                     // saved
+  carSettings.knobPick = 1;
+
+  pot = -614;                                     // the knob at 20 %
+  run(1000, 0, 0);
+  EXPECT_EQ(carEffectiveSettings().thBrkRate, 80);
+  EXPECT_EQ(carKnobPickupDir(0), 1);              // turn it up
+  pot = 0;                                        // 50 %: not there yet
+  run(1010, 0, 0);
+  EXPECT_EQ(carEffectiveSettings().thBrkRate, 80);
+  EXPECT_EQ(carKnobPickupDir(0), 1);
+  EXPECT_STREQ(carPopupLabel(), carKnobNames[CAR_KNOB_BRK_RATE]);
+  EXPECT_STREQ(carPopupValue(), "80% " CHAR_RIGHT);
+  pot = 615;                                      // 80 %: picked up
+  run(1020, 0, 0);
+  EXPECT_EQ(carKnobPickupDir(0), 0);
+  EXPECT_EQ(carEffectiveSettings().thBrkRate, 80);
+  pot = 1024;                                     // the knob sets it now...
+  run(1030, 0, 0);
+  EXPECT_EQ(carEffectiveSettings().thBrkRate, 100);
+  EXPECT_EQ(carSettings.thBrkRate, 100);          // ...and the model keeps it
+
+  // passing the saved value in one jump also picks it up
+  carSettings.thBrkRate = 30;
+  carProfileSelect(1);                            // another profile: picked up again
+  carSettings.thBrkRate = 40;
+  run(1040, 0, 0);
+  EXPECT_EQ(carEffectiveSettings().thBrkRate, 40);
+  EXPECT_EQ(carKnobPickupDir(0), -1);             // turn it down
+  pot = -1024;                                    // 0 %: crossed 40
+  run(1050, 0, 0);
+  EXPECT_EQ(carKnobPickupDir(0), 0);
+  EXPECT_EQ(carEffectiveSettings().thBrkRate, 0);
+  carProfileSelect(0);
+
+  // a saved value out of the knob's range: picked up at the knob's end
+  carSettings.kn1Max = 20;
+  carSettings.thBrkRate = 80;
+  pot = 0;
+  run(1052, 0, 0);
+  EXPECT_EQ(carEffectiveSettings().thBrkRate, 80);
+  EXPECT_EQ(carKnobPickupDir(0), 1);
+  pot = 1024;                                     // the knob's top: 20 %
+  run(1054, 0, 0);
+  EXPECT_EQ(carKnobPickupDir(0), 0);
+  EXPECT_EQ(carEffectiveSettings().thBrkRate, 20);
+  carSettings.kn1Max = 100;
+
+  // pickup off: the knob decides at once, the saved value is left alone
+  carSettings.knobPick = 0;
+  carSettings.thBrkRate = 80;
+  pot = -614;
+  run(1060, 0, 0);
+  EXPECT_EQ(carEffectiveSettings().thBrkRate, 20);
+  EXPECT_EQ(carKnobPickupDir(0), 0);
+  EXPECT_EQ(carSettings.thBrkRate, 80);
+  pot = 0;
+}
+
+// ---- warnings stay up while knobs, keys and laps report
+
+TEST_F(CarTimingTest, WarningsStayWhileAdjustmentsReport)
+{
+  MODEL_RESET();
+  carSettingsDefaults();
+  carWarningsClear();
+  g_model.telemetrySensors[0].init("RxBt", UNIT_VOLTS, 2);
+  telemetryItems[0].value = 784;                  // 2S, charged
+  telemetryItems[0].timeout = 100;
+  carSettings.battSensor = 1;
+  carSettings.cellAlarm = 350;
+  carTestClockMs = 10000;
+  carPeriodic();
+  carTestClockMs = 11500;
+  carPeriodic();                                  // 2 cells counted
+  EXPECT_EQ(carWarningText(), nullptr);
+
+  telemetryItems[0].value = 680;                  // 3.40 V a cell
+  carTestClockMs = 12000;
+  carPeriodic();
+  EXPECT_EQ(carWarningText(), nullptr);           // not for a dip
+  carTestClockMs = 14100;
+  carPeriodic();
+  ASSERT_NE(carWarningText(), nullptr);
+  EXPECT_STREQ(carWarningText(), "BATT LOW 3.40V/cell");
+  carShowPopup("BRK RATE", "80%");                // a knob turned meanwhile
+  EXPECT_STREQ(carWarningText(), "BATT LOW 3.40V/cell");
+  EXPECT_TRUE(carPopupActive());                  // its value on the strip
+
+  // back up: the warning goes once nothing raises it for 3 s
+  telemetryItems[0].value = 784;
+  carTestClockMs = 15000;
+  carPeriodic();
+  EXPECT_NE(carWarningText(), nullptr);
+  carTestClockMs = 17200;
+  carPeriodic();
+  EXPECT_EQ(carWarningText(), nullptr);
+
+  // the receiver supply too; two warnings take turns
+  g_model.telemetrySensors[1].init("RxV", UNIT_VOLTS, 2);
+  telemetryItems[1].value = 450;                  // 4.50 V
+  telemetryItems[1].timeout = 100;
+  carSettings.rxSensor = 2;
+  carSettings.rxAlarm = 48;                       // 4.8 V
+  telemetryItems[0].value = 680;
+  for (uint32_t t = 18000; t <= 21000; t += 500) {
+    carTestClockMs = t;
+    carPeriodic();
+  }
+  std::set<std::string> seen;
+  for (uint32_t t = 21000; t < 25000; t += 500) {
+    carTestClockMs = t;
+    carPeriodic();
+    ASSERT_NE(carWarningText(), nullptr);
+    seen.insert(carWarningText());
+  }
+  EXPECT_EQ(seen.size(), 2u);
+  EXPECT_TRUE(seen.count("RX BATT LOW 4.50V"));
+
+  carWarningsClear();
+  carTestClockMs = 0;
+  for (auto & it : telemetryItems) it.clear();
+  MODEL_RESET();
+}
+
+// ---- CAR SETUP in groups; equipment the car doesn't have can be hidden
+
+extern int carSetupGroupCount();
+extern const char * carSetupGroupLabel(int g);
+extern const char * carSetupGroupItem(int g, int i);
+extern const char * carSetupTopLabel(int i);
+extern void carSetupRunGroup(int g, event_t event);
+extern void carSetupDrawGroupHelp(int g);
+
+static std::vector<std::string> groupList(int g)
+{
+  std::vector<std::string> v;
+  for (int i = 0; carSetupGroupItem(g, i)[0]; i++) v.push_back(carSetupGroupItem(g, i));
+  return v;
+}
+
+TEST_F(CarTest, SetupGroupsAndHiddenEquipment)
+{
+  g_model.carType = CAR_TYPE_RACE;
+  EXPECT_TRUE(carSetupHubOrdersComplete());
+  ASSERT_EQ(carSetupGroupCount(), 5);
+  const char * const top[] = {"Car type", "Steering & throttle", "Equipment", "Driver controls",
+                              "Race & runs", "Model tools", ""};
+  for (int i = 0; i < 7; i++) EXPECT_STREQ(carSetupTopLabel(i), top[i]);
+
+  EXPECT_EQ(groupList(0), (std::vector<std::string>{"Steering", "Throttle", "ABS", "Traction",
+                                                    "Launch", "Neutral/idle"}));
+  EXPECT_EQ(groupList(1), (std::vector<std::string>{"4WS", "Dual ESC", "Gyro", "Brake mix",
+                                                    "Lights", "Aux channels", "Tank mix",
+                                                    "Show/hide"}));
+  EXPECT_EQ(groupList(2), (std::vector<std::string>{"Profiles", "Quick adjust", "Racing mode",
+                                                    "Track keys", "Knobs", "Channels page"}));
+  EXPECT_EQ(groupList(3), (std::vector<std::string>{"Laps", "Race timer", "Telemetry", "Safety"}));
+  EXPECT_EQ(groupList(4), (std::vector<std::string>{"Servos", "Channels", "Template",
+                                                    "Setup wizard", "Copy from model"}));
+  g_model.carType = CAR_TYPE_DRIFT;                // what a drift car uses most first
+  EXPECT_EQ(groupList(1)[0], "Gyro");
+  g_model.carType = CAR_TYPE_CRAWLER;
+  EXPECT_EQ(groupList(1)[0], "4WS");
+  EXPECT_EQ(groupList(2)[0], "Channels page");
+
+  // hide what a crawler without lights or tank mix doesn't have
+  carSettings.eqHide = (1 << 4) | (1 << 5);        // tank mix, lights
+  auto equip = groupList(1);
+  EXPECT_EQ(std::count(equip.begin(), equip.end(), "Tank mix"), 0);
+  EXPECT_EQ(std::count(equip.begin(), equip.end(), "Lights"), 0);
+  EXPECT_EQ(equip.back(), "Show/hide");
+  // in use: shown again, hidden or not
+  carSettings.lBrCh = 6;
+  equip = groupList(1);
+  EXPECT_EQ(std::count(equip.begin(), equip.end(), "Lights"), 1);
+  EXPECT_EQ(std::count(equip.begin(), equip.end(), "Tank mix"), 0);
+
+  // Show/hide: "Hide unused" keeps what is in use
+  int eq = -1;
+  for (int k = 1; k < carSetupItemCount(); k++)
+    if (!strcmp(carSetupItemLabel(k), "Show/hide")) eq = k;
+  ASSERT_GE(eq, 0);
+  carSettings.eqHide = 0;
+  carSettings.ws4Ch = 3;
+  carSetupRunItem(eq, EVT_ENTRY);
+  EXPECT_EQ(menuVerticalPosition, HEADER_LINE + 1);  // 4WS is in use: the cursor skips it
+  menuVerticalPosition = HEADER_LINE + 7;             // "Hide unused"
+  carSetupRunItem(eq, 0);
+  carSetupRunItem(eq, EVT_KEY_BREAK(KEY_ENTER));
+  carSetupRunItem(eq, EVT_KEY_BREAK(KEY_ENTER));    // ENTER twice
+  EXPECT_EQ(groupList(1), (std::vector<std::string>{"4WS", "Lights", "Show/hide"}));
+  EXPECT_EQ(carSettings.eqHide & 1, 0);            // 4WS in use: never hidden
+  carSettings.ws4Ch = 0;                           // no longer used: still shown (not hidden)
+  EXPECT_EQ(groupList(1), (std::vector<std::string>{"4WS", "Lights", "Show/hide"}));
+  menuVerticalPosition = HEADER_LINE + 8;          // "Show all"
+  carSetupRunItem(eq, 0);
+  carSetupRunItem(eq, EVT_KEY_BREAK(KEY_ENTER));
+  carSetupRunItem(eq, EVT_KEY_BREAK(KEY_ENTER));
+  EXPECT_EQ(carSettings.eqHide, 0);
+  EXPECT_EQ(groupList(1).size(), 8u);
+
+  // the group list follows the cursor when a line goes away
+  carSettings.eqHide = 0;
+  carSetupRunGroup(1, EVT_ENTRY);
+  for (int i = 0; i < 7; i++) carSetupRunGroup(1, EVT_ROTARY_RIGHT);  // Show/hide
+  carSettings.eqHide = 0x7f;                       // everything hidden but the lights
+  carSetupRunGroup(1, 0);
+  EXPECT_EQ(menuVerticalPosition, HEADER_LINE + 1);
+  menuVerticalPosition = 0;
+  carSettings.eqHide = 0;
+  carSettings.lBrCh = 0;
+  g_model.carType = 0;
+}
+
+// ---- the setup wizard remembers its steps; the failsafe check comes back
+
+extern void carWizardPowerOn();
+extern const char * carWizardStateText(int step);
+extern int carWizardStep();
+
+TEST_F(CarTest, SetupWizardResumesAndComesBackForFailsafe)
+{
+  carSettings.stCh = 1;
+  carSettings.thCh = 2;
+  auto wiz = [](event_t e) { menuCarWizard(e); };
+  const event_t enter = EVT_KEY_BREAK(KEY_ENTER);
+
+  wiz(EVT_ENTRY);                                  // a new model: from the start
+  EXPECT_EQ(carWizardStep(), 0);
+  wiz(enter);                                      // steering direction
+  EXPECT_EQ(carWizardStep(), 1);
+  EXPECT_STREQ(carSetupTopLabel(1), "Continue setup");
+  wiz(EVT_ROTARY_RIGHT);                           // "No, reverse"
+  wiz(enter);
+  EXPECT_EQ(g_model.limitData[0].revert, 1);
+  EXPECT_STREQ(carWizardStateText(0), "configured");
+  EXPECT_EQ(carWizardStep(), 1);                   // check it again
+  wiz(enter);                                      // "Yes" now
+  EXPECT_STREQ(carWizardStateText(0), "verified");
+  EXPECT_EQ(carWizardStep(), 2);                   // centre
+  wiz(EVT_ROTARY_RIGHT);                           // a sub-trim click
+  EXPECT_STREQ(carWizardStateText(1), "configured");
+  // the driver leaves here
+
+  // back later: the steps with their state, the cursor on the first to do
+  wiz(EVT_ENTRY);
+  EXPECT_EQ(carWizardStep(), -1);
+  EXPECT_EQ(menuVerticalPosition, HEADER_LINE + 1);
+  EXPECT_STREQ(carWizardStateText(2), "pending");
+  wiz(enter);                                      // continue: the centre
+  EXPECT_EQ(carWizardStep(), 2);
+  wiz(enter);                                      // centred
+  wiz(enter);                                      // end left
+  wiz(enter);                                      // end right
+  EXPECT_EQ(carWizardStep(), 5);                   // throttle direction
+  wiz(enter);
+  EXPECT_EQ(carWizardStep(), 6);                   // ESC
+  wiz(EVT_ROTARY_RIGHT);
+  wiz(EVT_ROTARY_RIGHT);                           // "Later"
+  wiz(enter);
+  EXPECT_STREQ(carWizardStateText(5), "pending");
+  EXPECT_EQ(carWizardStep(), 7);                   // failsafe
+  wiz(enter);                                      // "Check now"
+  EXPECT_EQ(carSettings.wizFlags & 2, 2);
+  EXPECT_EQ(carWizardStep(), 7);                   // its question, for after the radio is on again
+
+  // the radio off and on: the model keeps the progress, the question comes back
+  carSettingsChanged();
+  carPeriodic();
+  carSettingsDefaults();
+  carSettingsLoad();
+  EXPECT_STREQ(carWizardStateText(0), "verified");
+  EXPECT_STREQ(carWizardStateText(5), "pending");
+  EXPECT_EQ(carSettings.wizFlags & 2, 2);
+  carWizardPowerOn();
+  ASSERT_EQ(menuLevel, 0);
+  carWizardResume();
+  ASSERT_EQ(menuLevel, 1);
+  EXPECT_EQ(menuHandlers[1], menuCarWizard);
+  popMenu();
+  carWizardResume();                               // once a power-on
+  EXPECT_EQ(menuLevel, 0);
+  wiz(EVT_ENTRY);
+  EXPECT_EQ(carWizardStep(), 7);
+  wiz(EVT_ROTARY_RIGHT);                           // "No": it did not stop
+  wiz(enter);
+  EXPECT_EQ(carWizardStep(), 7);
+  wiz(enter);                                      // set in the receiver: check again
+  EXPECT_STREQ(carWizardStateText(6), "configured");
+  wiz(enter);                                      // "Yes"
+  EXPECT_STREQ(carWizardStateText(6), "verified");
+  EXPECT_EQ(carSettings.wizFlags, 0);              // ESC still to do: listed at the end
+  EXPECT_EQ(carWizardStep(), 8);
+  EXPECT_STREQ(carSetupTopLabel(1), "Steering & throttle");   // no Continue setup now
+
+  // the setup wizard again: on the ESC, the one still pending
+  wiz(EVT_ENTRY);
+  EXPECT_EQ(carWizardStep(), -1);
+  EXPECT_EQ(menuVerticalPosition, HEADER_LINE + 5);
+  wiz(enter);
+  wiz(enter);                                      // "Done"
+  EXPECT_EQ(carWizardStep(), 8);
+  for (int s = 0; s < 7; s++) EXPECT_STREQ(carWizardStateText(s), "verified");
+
+  // start over: every step pending, the settings stay
+  wiz(EVT_ENTRY);
+  for (int i = 0; i < 7; i++) wiz(EVT_ROTARY_RIGHT);
+  wiz(0);
+  wiz(enter);
+  EXPECT_NE(carSettings.wizState, 0);              // ENTER again
+  wiz(enter);
+  EXPECT_EQ(carSettings.wizState, 0);
+  EXPECT_EQ(carWizardStep(), 0);
+  EXPECT_EQ(g_model.limitData[0].revert, 1);
+  memset(g_model.limitData, 0, sizeof(g_model.limitData));
+  g_model.deleteUserData("car");
+  menuVerticalPosition = 0;
 }
 
 static void shot(const std::string & dir, const std::string & name)
@@ -2233,6 +2665,32 @@ TEST_F(CarTest, Screenshots)
   lcdClear();
   drawCarMainView(CAR_VIEW_DRIVE);
   shot(dir, "main_Race_popup");
+  {
+    // the car battery low while a knob turns: the warning keeps the top line
+    carTestClockMs = 30000;
+    telemetryItems[7].value = 682;
+    carPeriodic();
+    carTestClockMs = 32100;
+    carPeriodic();
+    carShowPopup("BRK RATE", "80%");
+    lcdClear();
+    drawCarMainView(CAR_VIEW_DRIVE);
+    shot(dir, "main_Race_warning");
+    for (uint8_t type = 1; type < CAR_TYPE_COUNT; type++) {
+      g_model.carType = type;
+      lcdClear();
+      drawCarMainView(CAR_VIEW_DRIVE);
+      shot(dir, std::string("main_") + carTypeNames[type] + "_warning");
+    }
+    g_model.carType = 0;
+    carWarningsClear();
+    telemetryItems[7].value = 784;
+    carTestClockMs = 32200;
+    carPeriodic();
+    carTestClockMs = 0;
+    carWarningsClear();
+    carPopupHide();
+  }
 
   lcdClear();
   menuVerticalPosition = 0;
@@ -2240,14 +2698,43 @@ TEST_F(CarTest, Screenshots)
   menuCarAllLaps(EVT_ENTRY);
   shot(dir, "all_laps");
 
-  // setup hub, top and scrolled
-  for (int pos : {0, 3, 10, carSetupItemCount() - 1}) {
+  // setup hub: the car type and the five groups; each group (Race)
+  lcdClear();
+  menuVerticalPosition = 0;
+  menuVerticalOffset = 0;
+  s_editMode = 0;
+  carSetupRunItem(-1, 0);
+  shot(dir, "hub");
+  for (int g = 0; g < carSetupGroupCount(); g++) {
     lcdClear();
-    menuVerticalPosition = pos;
-    menuVerticalOffset = max(0, pos - (NUM_BODY_LINES - 1));
-    s_editMode = 0;
-    carSetupRunItem(-1, 0);
-    shot(dir, pos == carSetupItemCount() - 1 ? std::string("hub_end") : "hub_" + std::to_string(pos));
+    carSetupRunGroup(g, EVT_ENTRY);
+    lcdClear();
+    carSetupRunGroup(g, 0);
+    shot(dir, "group_" + fileName(carSetupGroupLabel(g)));
+  }
+  // equipment: a crawler without tank mix or gyro, the lights in use
+  {
+    const CarSettings before = carSettings;
+    g_model.carType = CAR_TYPE_CRAWLER;
+    carSettings.ws4Ch = 3;
+    carSettings.lFrCh = 7;
+    carSettings.eqHide = (1 << 2) | (1 << 4);       // gyro, tank mix
+    lcdClear();
+    carSetupRunGroup(1, EVT_ENTRY);
+    lcdClear();
+    carSetupRunGroup(1, 0);
+    shot(dir, "group_Equipment_hidden");
+    for (int k = 1; k < carSetupItemCount(); k++) {
+      if (strcmp(carSetupItemLabel(k), "Show/hide")) continue;
+      lcdClear();
+      carSetupRunItem(k, EVT_ENTRY);
+      lcdClear();
+      carSetupRunItem(k, 0);
+      shot(dir, "equip_showhide");
+    }
+    carSettings = before;
+    g_model.carType = 0;
+    menuVerticalPosition = 0;
   }
 
   // every setup screen, first row selected
@@ -2262,22 +2749,81 @@ TEST_F(CarTest, Screenshots)
     shot(dir, "setup_" + std::to_string(k) + "_" + fileName(carSetupItemLabel(k)));
   }
 
-  // hub order for each car type
+  // the order in the groups follows the car type
   for (uint8_t type = 0; type < CAR_TYPE_COUNT; type++) {
     g_model.carType = type;
-    lcdClear();
-    menuVerticalPosition = 0;
-    menuVerticalOffset = 0;
-    carSetupRunItem(-1, 0);
-    shot(dir, std::string("hub_type_") + carTypeNames[type]);
+    for (int g : {1, 2}) {
+      lcdClear();
+      carSetupRunGroup(g, EVT_ENTRY);
+      lcdClear();
+      carSetupRunGroup(g, 0);
+      shot(dir, "group_" + fileName(carSetupGroupLabel(g)) + "_" + carTypeNames[type]);
+    }
   }
   g_model.carType = 0;
+  menuVerticalPosition = 0;
 
   // help pages
   for (int k : {0, 4, 14}) {
     lcdClear();
     carSetupDrawHelp(k);
     shot(dir, "help_" + fileName(carSetupItemLabel(k)));
+  }
+  lcdClear();
+  carSetupDrawGroupHelp(1);
+  shot(dir, "help_group_Equipment");
+
+  // knob pickup: S1 waits for the knob (the arrow: turn it up)
+  {
+    int16_t & pot = calibratedAnalogs[adcGetInputOffset(ADC_INPUT_FLEX)];
+    carSettings.kn1Fn = CAR_KNOB_BRK_RATE;
+    carSettings.kn1Min = 0;
+    carSettings.kn1Max = 100;
+    carSettings.thBrkRate = 80;
+    carSettings.knobPick = 1;
+    pot = -614;
+    carResetState();
+    run(5006, 0, 0);
+    for (int k = 1; k < carSetupItemCount(); k++) {
+      if (strcmp(carSetupItemLabel(k), "Throttle")) continue;
+      lcdClear();
+      menuVerticalPosition = 0;
+      menuVerticalOffset = 0;
+      s_editMode = 0;
+      carSetupRunItem(k, EVT_ENTRY);
+      lcdClear();
+      carSetupRunItem(k, 0);
+      shot(dir, "setup_throttle_pickup");
+    }
+    pot = 0;
+    run(5007, 0, 0);
+    lcdClear();
+    drawCarMainView(CAR_VIEW_DRIVE);
+    shot(dir, "main_Race_pickup");
+    carPopupHide();
+    for (int k = 1; k < carSetupItemCount(); k++) {
+      if (strcmp(carSetupItemLabel(k), "Knobs")) continue;
+      pot = -614;
+      run(5007, 0, 0);
+      lcdClear();
+      menuVerticalPosition = 0;
+      menuVerticalOffset = 0;
+      s_editMode = 0;
+      carSetupRunItem(k, 0);
+      shot(dir, "setup_knobs_waiting");
+      lcdClear();
+      menuVerticalPosition = 12;
+      menuVerticalOffset = 12 - (NUM_BODY_LINES - 1);
+      carSetupRunItem(k, 0);
+      shot(dir, "setup_knobs_pickup");
+    }
+    carSettings.kn1Fn = 0;
+    carSettings.thBrkRate = 100;
+    carSettings.knobPick = 0;
+    carResetState();
+    run(5008, 0, 0);
+    menuVerticalPosition = 0;
+    menuVerticalOffset = 0;
   }
 
   // value being edited (blinks), a knob-set row (S1) and a trim-set row (T2)
@@ -2335,17 +2881,84 @@ TEST_F(CarTest, Screenshots)
     carSettings.gyroSw = sw;
   }
   g_model.carType = 0;
+  // the baseline at the end of quick adjust: saved, then a change since
+  {
+    carSettings.thBrkRate = 85;
+    carBaselineSave();
+    carSettings.thBrkRate = 70;
+    carSettings.stDr = 90;
+    lcdClear();
+    menuVerticalPosition = 0;
+    menuVerticalOffset = 0;
+    menuCarQuick(EVT_ENTRY);
+    for (int i = 0; i < 6; i++) menuCarQuick(EVT_ROTARY_RIGHT);
+    lcdClear();
+    menuCarQuick(0);
+    shot(dir, "quick_baseline");
+    menuCarQuick(EVT_KEY_BREAK(KEY_ENTER));
+    lcdClear();
+    menuCarQuick(0);
+    shot(dir, "quick_baseline_sure");
+    menuCarQuick(EVT_KEY_BREAK(KEY_ENTER));          // restored
+    EXPECT_EQ(carSettings.thBrkRate, 85);
+    lcdClear();
+    drawCarMainView(CAR_VIEW_DRIVE);
+    shot(dir, "main_Race_baseline");
+    carPopupHide();
+    carSettings.thBrkRate = 100;
+    carSettings.stDr = 100;
+    menuVerticalPosition = 0;
+  }
 
   // setup wizard pages (ENTER moves on; the last page is not left)
-  lcdClear();
-  menuCarWizard(EVT_ENTRY);
-  shot(dir, "wizard_1");
-  for (int step = 2; step <= 9; step++) {
+  {
+    auto wizShot = [&](event_t e, const std::string & name) {
+      lcdClear();
+      menuCarWizard(e);
+      lcdClear();
+      menuCarWizard(0);
+      shot(dir, name);
+    };
+    carSettings.wizState = 0;
+    carSettings.wizFlags = 0;
     lcdClear();
-    menuCarWizard(EVT_KEY_BREAK(KEY_ENTER));   // goes to the next page
+    menuCarWizard(EVT_ENTRY);
+    shot(dir, "wizard_1");
+    for (int step = 2; step <= 8; step++)
+      wizShot(EVT_KEY_BREAK(KEY_ENTER), "wizard_" + std::to_string(step));   // the next page
+    wizShot(EVT_KEY_BREAK(KEY_ENTER), "wizard_8_check");        // check now: the radio off
+    // switched on again: the question by itself
+    carWizardPowerOn();
+    menuLevel = 0;
+    carWizardResume();
+    menuLevel = 0;
+    wizShot(EVT_ENTRY, "wizard_8_back");
+    menuCarWizard(EVT_ROTARY_RIGHT);                               // "No"
+    wizShot(EVT_KEY_BREAK(KEY_ENTER), "wizard_8_fix");
+    wizShot(EVT_KEY_BREAK(KEY_ENTER), "wizard_8_again");          // set: check again
+    wizShot(EVT_KEY_BREAK(KEY_ENTER), "wizard_9");                // it stopped: all verified
+    // half done: the steps with their state, and Continue setup in the hub
+    carSettings.wizState = 2 | (2 << 2) | (1 << 4);                // dir, centre OK; left set
+    carSettings.wizFlags = 1;
+    wizShot(EVT_ENTRY, "wizard_overview");
     lcdClear();
+    menuVerticalPosition = 0;
+    menuVerticalOffset = 0;
+    carSetupRunItem(-1, 0);
+    shot(dir, "hub_continue");
+    // the end with steps left
+    carSettings.wizState = 0x2aaa & ~(3 << 10) & ~(3 << 12);         // ESC, failsafe to do
+    carSettings.wizFlags = 1;
+    menuCarWizard(EVT_ENTRY);
+    menuVerticalPosition = HEADER_LINE + 6;                          // failsafe
     menuCarWizard(0);
-    shot(dir, "wizard_" + std::to_string(step));
+    menuCarWizard(EVT_KEY_BREAK(KEY_ENTER));
+    menuCarWizard(EVT_ROTARY_RIGHT);                                 // "Later"
+    wizShot(EVT_KEY_BREAK(KEY_ENTER), "wizard_9_left");
+    carSettings.wizState = 0;
+    carSettings.wizFlags = 0;
+    memset(g_model.limitData, 0, sizeof(g_model.limitData));
+    menuVerticalPosition = 0;
   }
 
   // race timer: setup screen, Drive pages while it runs and after time up,
@@ -2604,6 +3217,9 @@ TEST_F(CarTest, Screenshots)
     carPopupHide();
     run(11000, 0, 0);
     setupShot("Profiles", 0, "setup_profiles");
+    carBaselineSave();                         // P2's baseline, then a change
+    carSettings.thPunch = 8;
+    setupShot("Profiles", 6, "setup_profiles_baseline");
     setupShot("Steering", 0, "setup_steering_p2");
     lcdClear();
     drawCarMainView(CAR_VIEW_DRIVE);

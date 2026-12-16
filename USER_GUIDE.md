@@ -38,16 +38,23 @@ Each model has a **car type**: Race, Bash, Crawler or Drift. The car type picks 
 | The car from above: the front wheels follow the steering channel, the rear wheels the 4WS channel (or a mix from the steering on another channel); then the channels picked for the Channels page, 4WS mode. | Gyro gain (and which gain is active) and steering expo in big digits, steering output. |
 
 Top line on every page: model name, clock, car battery, link bars, radio battery and page dots.
+A **warning** takes the top line while it lasts (car battery low, receiver supply low, a
+temperature over the alarm; two warnings take turns), so a knob turned or a lap meanwhile never
+hides it. Passing feedback (a trim key, a knob, a lap, a profile change, a baseline restored)
+shows on a **strip over the bottom line** for 2 seconds.
 
 | Laps | All laps | Telemetry |
 |---|---|---|
 | ![Laps page](docs/car/laps.png) | ![All laps](docs/car/all-laps.png) | ![Telemetry page](docs/car/telemetry-page.png) |
 | Newest lap first, best lap inverted, difference to the target, best, average and the chassis setup in use. **ENTER**: mute/unmute lap voice, All laps, Set target = best, Run summary, Start/Reset race, Clear run. | Every lap of the run with the difference to the best lap and to the target. | Two temperatures, motor rpm, speed (\* = from rpm and gearing), current and capacity, with the highest values. A temperature over the alarm blinks. |
 
-| Channels | Track key popup | Launch armed |
+| Channels | Feedback strip | Warning |
 |---|---|---|
-| ![Channels page](docs/car/channels.png) | ![Track key popup](docs/car/track-key-popup.png) | ![Launch armed](docs/car/launch-armed.png) |
-| The output channels you picked, with names, bars and %. | A trim switch, knob or alarm shows its new value in large text for 2 seconds. | **LAUNCH** shows under the timer when launch control is armed, and blinks while it runs. |
+| ![Channels page](docs/car/channels.png) | ![Feedback strip](docs/car/feedback-strip.png) | ![Warning](docs/car/warning.png) |
+| The output channels you picked, with names, bars and %. | A trim switch, knob or lap shows its value on the bottom strip for 2 seconds. | The car battery low on the top line, while a knob's value shows on the strip. |
+| **Launch armed** | **Warning on the crawler page** | |
+| ![Launch armed](docs/car/launch-armed.png) | ![Warning, crawler](docs/car/warning-crawler.png) | |
+| **LAUNCH** shows under the timer when launch control is armed, and blinks while it runs. | Every page keeps the warning on top. | |
 
 **Channels page.** It shows the channels picked in CAR SETUP > **Channels page**, any of the
 32 EdgeTX channels (CH1-6 to start with): up to 6 with room, 7 or 8 in closer rows, more in
@@ -76,14 +83,36 @@ More on the main screen:
 
 ## Car Setup
 
-MDL > **CAR SETUP** (page 3) is a list of the car functions, each with what it does now on the
-right (`standard` = unchanged, `ABS ON 12Hz`, `4WS CH3 Counter`). The list starts with what the
-car type uses most: a race car starts with Steering, Throttle, Profiles and Laps; a crawler
-with Steering, 4WS, Lights and Aux; a drift car with Gyro.
+MDL > **CAR SETUP** (page 3) starts with the **car type**, then five groups:
 
-| Race | Crawler | Drift |
+| Group | Functions |
+|---|---|
+| **Steering & throttle** | Steering, Throttle, Neutral/idle, Launch, ABS, Traction |
+| **Equipment** | 4WS, Dual ESC, Gyro, Brake mix, Tank mix, Lights, Aux channels, Show/hide |
+| **Driver controls** | Track keys, Knobs, Quick adjust, Profiles, Racing mode, Channels page |
+| **Race & runs** | Laps, Race timer, Telemetry, Safety |
+| **Model tools** | Servos, Channels, Template, Setup wizard, Copy from model |
+
+Each group line shows a summary (equipment in use, the profile you are editing, the lap target,
+the setup wizard's progress). In a group each function shows what it does now on the right
+(`standard` = unchanged, `ABS ON 12Hz`, `4WS CH3 Counter`), and the functions the car type
+uses most come first: a crawler's Equipment starts with 4WS, Dual ESC and Lights, a drift car's
+with Gyro; a race car's Driver controls start with Profiles and Quick adjust.
+
+| CAR SETUP | Equipment | Model tools |
 |---|---|---|
-| ![Car Setup, race](docs/car/setup-race.png) | ![Car Setup, crawler](docs/car/setup-crawler.png) | ![Car Setup, drift](docs/car/setup-drift.png) |
+| ![Car Setup](docs/car/setup-hub.png) | ![Equipment](docs/car/group-equipment.png) | ![Model tools](docs/car/group-model-tools.png) |
+
+**Equipment the car doesn't have** can leave the list: Equipment > **Show/hide** (last line)
+sets each one shown or hidden, **Hide unused** (ENTER twice) hides everything not in use and
+**Show all** brings the list back. Hidden equipment keeps its settings, and equipment in use
+always shows ("in use" in Show/hide), so a template or a channel you set can't hide a working
+function.
+
+| Equipment with two hidden | Show / hide | Continue setup |
+|---|---|---|
+| ![Equipment, hidden items](docs/car/group-equipment-hidden.png) | ![Show or hide](docs/car/equipment-show-hide.png) | ![Continue setup](docs/car/setup-continue.png) |
+| Tank mix and gyro hidden; the gyro still shows because it is in use. | Shown / hidden per item, "in use" can't be hidden. | The setup wizard left half way: **Continue setup** under the car type. |
 
 ENTER opens the function's own screen, EXIT goes back. **Long ENTER** on a line or screen shows
 its help. Screens that shape the outputs show a live preview on the right while you edit. A
@@ -129,10 +158,14 @@ the main screen's Channels page shows, see [Main screen](#main-screen)), **Setup
 
 **Knob and trim markers.** When a knob controls a setting, its row shows **S1..S4** (inverted)
 and the knob's live value; you can't edit that row while the knob is assigned, because the
-knob decides the value. When a trim switch adjusts a setting, its row shows **T1..T5**. On
-screens with per-profile settings, the title shows the profile you are editing (P1..P3).
+knob decides the value. With knob **pickup**, a knob still waiting for the saved value shows
+its tag in turn with the arrow (which way to turn). When a trim switch adjusts a setting, its
+row shows **T1..T5**. On screens with per-profile settings, the title shows the profile you are
+editing (P1..P3).
 
-![Knob and trim tags](docs/car/knob-trim-tags.png)
+| Knob and trim tags | A knob waiting (pickup) |
+|---|---|
+| ![Knob and trim tags](docs/car/knob-trim-tags.png) | ![A knob waiting](docs/car/knob-pickup-row.png) |
 
 All car settings are saved in the model file (User Data entry `car`). Only values that differ
 from the default are written, switches by name like the rest of the model file, and profiles 2
@@ -208,6 +241,14 @@ share a channel with each other, and the brightest wins.
   **5-PT ON** (steering or throttle expo while the 5-point curve is in use), **NO CH** (4WS or
   ESC mode, gyro gain without its channel), **CH BUSY**, **NO SWITCH** (gyro gain 2),
   **ABS OFF**, **TC OFF**, **RAMP ON** / **PULSE ON** (the other traction mode's values).
+- **Knob pickup** (CAR SETUP > Knobs > Pickup). Off: the knob decides the value at once, as
+  soon as it is assigned. On: after loading the model, changing the profile, restoring a
+  baseline or racing mode letting the knob go, the **saved value stays** until the knob
+  reaches it. Turning the knob shows the saved value and an arrow on the bottom strip
+  (`Brake rate 80% ->`: turn it up); once the knob gets there (or passes it) it takes over,
+  and the value you leave it at is saved with the model. A saved value the knob's Min..Max
+  can't reach is picked up at the knob's end. The Knobs screen shows the knob's position with
+  a mark where it picks up, and on the Pickup line which knobs still wait.
 - **Quick adjust**: ENTER on the Drive page opens a short list of the settings you change most
   at the track; EXIT goes back to driving. Pick six items in CAR SETUP > Quick adjust, or leave
   them empty and the list follows the car type. **Gyro G1/G2** (first on a drift car) edits the
@@ -216,15 +257,19 @@ share a channel with each other, and the brightest wins.
   switch). An item that does nothing as the car is set is left out until it does: steering expo while the 5-point curve is in use, 4WS or ESC mode
   without its channel, gyro gain without the gyro channel, ABS release with ABS off, traction
   values with traction off or in the other mode, launch throttle without a way to arm it.
+  The list ends with **Restore baseline** (with the number of settings changed since, when the
+  profile has a baseline) and **Save baseline** (see [Track profiles](#track-profiles)).
 - **Racing mode**: on its switch (or while the race timer runs, if set) the menus and pages
   lock. A menu, a popup menu or a Lua tool that is open when racing mode comes on closes, back
   to the Drive page (the run summary after a race stays). You choose which trims and knobs it
   locks too: a knob left free (for example S1 on steering D/R) keeps working while racing, a
   locked knob holds the value it had. A trim set as the Lap key is never locked.
 
-| Quick adjust | Quick adjust, crawler |
-|---|---|
-| ![Quick adjust](docs/car/quick-adjust.png) | ![Quick adjust, crawler](docs/car/quick-adjust-crawler.png) |
+| Quick adjust | Quick adjust, crawler | Knob pickup |
+|---|---|---|
+| ![Quick adjust](docs/car/quick-adjust.png) | ![Quick adjust, crawler](docs/car/quick-adjust-crawler.png) | ![Knob pickup](docs/car/knob-pickup-drive.png) |
+| **Knobs: a knob waiting** | **Knobs: pickup** | |
+| ![Knob waiting](docs/car/knobs-pickup.png) | ![Pickup per knob](docs/car/knobs-pickup-list.png) | |
 
 ---
 
@@ -240,10 +285,20 @@ ABS, traction, gyro gains and lap target. Everything else (channels, lights, aux
   profile back. The Profiles screen counts how many settings each one changes.
 - A **template** only changes what it sets (channels, 4WS, ESC, gyro, brake mix, neutral brake,
   lap voice): P2 and P3 keep every value they have of their own.
+- **Baseline**: each profile can keep a known-good tuning. **Save baseline** (CAR SETUP >
+  Profiles, or the end of quick adjust; ENTER twice) stores the profile's tuning now, with the
+  date and time; **Restore baseline** brings all of it back in one go after a day of
+  experiments, and shows how many settings changed since. The baseline line says which profile
+  it belongs to and when it was saved (`P2 16 Dec 14:32`). It holds the tuning only: servo
+  direction, centre (sub-trim) and travel (end points) are calibration and stay as they are, as
+  do channels and alarms. Restoring P1's baseline also brings back P2 and P3 where they
+  followed P1. The baselines are saved with the model.
 
 | Profiles | Steering in P2 | Drive page in P2 |
 |---|---|---|
 | ![Profiles](docs/car/profiles.png) | ![Steering, P2](docs/car/steering-p2.png) | ![Drive page, P2](docs/car/drive-profile.png) |
+| **Baseline of P2** | **Restore in quick adjust** | **Restored** |
+| ![Profile baseline](docs/car/profiles-baseline.png) | ![Restore, sure?](docs/car/baseline-sure.png) | ![Baseline restored](docs/car/baseline-restored.png) |
 
 ---
 
@@ -289,8 +344,8 @@ temperature and top speed, with the chassis setup. Every run is logged to `/LOGS
   current and capacity, with the highest values since the model was loaded. Without a speed
   sensor, speed comes from the motor rpm with the **final drive ratio** and **tyre diameter**
   (CAR SETUP > Telemetry; *motor poles* for a sensor that sends eRPM).
-- **Temperature alarm**: a temperature over the limit beeps, vibrates, shows "EscT HOT 92C",
-  says it, and repeats every 10 s.
+- **Temperature alarm**: a temperature over the limit beeps, vibrates, shows "EscT HOT 92C"
+  on the top line while it stays hot, says it, and repeats every 10 s.
 - **Speak**: a switch (or a trim set to Speak) says the items you choose: battery, cell voltage,
   temperature, speed, last lap.
 - **Spoken messages**: with the edgetx-car SD card the radio says "ABS on", "traction off",
@@ -304,8 +359,11 @@ temperature and top speed, with the chassis setup. Every run is logged to `/LOGS
 - **Cell count**: *Auto* counts Li cells (LiPo, LiHV, LiFe) when the battery is connected, only
   if the reading fits a pack (3.30–4.35 V per cell). Otherwise Safety shows **cells?** and there
   is no cell alarm until you set 1S..8S (also for NiMH).
-- **Cell alarm** in volts per cell ("CAR BATT LOW" after 2 seconds under it, every 15 seconds),
-  and a **receiver supply alarm** for the BEC ("RX BATT LOW").
+- **Cell alarm** in volts per cell ("BATT LOW 3.41V/cell" on the top line after 2 seconds
+  under it, with a beep and voice every 15 seconds), and a **receiver supply alarm** for the
+  BEC ("RX BATT LOW 4.50V"). Warnings stay on the top line while the reading is low (and 3
+  seconds after); feedback from trims, knobs and laps uses the bottom strip, so it never covers
+  a warning.
 
 ---
 
@@ -344,6 +402,16 @@ Aux 1..4), a **mode** and three positions:
   presets such as 4WS on CH3 for a crawler or a gyro on CH3 for a drift car), then starts the
   **setup wizard**: steering direction, centre and end points, throttle direction, ESC
   calibration and failsafe, one step per screen with the roller.
+- The wizard **remembers each step**: *pending*, *configured* (set here but not checked, such
+  as a channel just reversed: the step asks again) or *verified* (you saw it work). EXIT
+  ("later") keeps everything; CAR SETUP then shows **Continue setup** under the car type, and
+  CAR SETUP > Model tools > **Setup wizard** lists the steps with their state, the cursor on the
+  first one to do (ENTER does it, then the next ones still to do). **Start over** (ENTER twice)
+  makes every step pending again without touching the settings.
+- **Failsafe check**: *Check now*, switch the radio off and watch the motor. When the radio is
+  switched on again (on this model), the wizard comes back by itself and asks whether the
+  motor stopped. *No* explains where to set the failsafe (the receiver, ELRS Lua), then checks
+  again; *Later* leaves it pending.
 - **Copy from model** (CAR SETUP): copies another model's car type and car settings.
 - The **model list** shows each model's car type on the right (RACE / BASH / CRAWL / DRIFT).
   ENTER > **Sort by car type** groups the models and keeps their order within each type.
@@ -353,6 +421,8 @@ Aux 1..4), a **mode** and three positions:
 | Wizard start | Centre the steering | Left end |
 |---|---|---|
 | ![Wizard 1](docs/car/wizard-1.png) | ![Wizard 3](docs/car/wizard-3.png) | ![Wizard 4](docs/car/wizard-4.png) |
+| **Failsafe: radio off now** | **Back on** | **Coming back later** |
+| ![Wizard, failsafe check](docs/car/wizard-8-check.png) | ![Wizard, after switching on](docs/car/wizard-8-back.png) | ![Wizard, steps and states](docs/car/wizard-overview.png) |
 
 ---
 
@@ -382,11 +452,12 @@ The *edgetx-car Windows Companion* workflow builds `companion-car-windows-<versi
 installs as **"EdgeTX Companion <version> Car"**, next to a regular Companion, and includes the
 MT12 car simulator.
 
-The model editor has a **Car** tab: the car type and every car setting in the same sections as
-CAR SETUP on the radio, each with an explanation, switch and source pickers, a *Reset to
-defaults* button per section, warnings for channel clashes, and the same previews as the radio
-(steering and throttle curves, ABS, traction and launch over time). It edits profile 1; profiles
-2 and 3 are kept as they are.
+The model editor has a **Car** tab: the car type and every car setting in the same groups and
+sections as CAR SETUP on the radio (with Show / hide and knob pickup), each with an
+explanation, switch and source pickers, a *Reset to defaults* button per section, warnings for
+channel clashes, and the same previews as the radio (steering and throttle curves, ABS,
+traction and launch over time). It edits profile 1; profiles 2 and 3, the baselines and the
+setup wizard's progress are kept as they are.
 
 ---
 

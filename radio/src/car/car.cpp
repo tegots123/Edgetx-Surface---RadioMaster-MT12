@@ -67,6 +67,7 @@ static constexpr uint8_t PROF_COUNT = DIM(profOffsets);
 static int16_t profVals[3][PROF_COUNT];   // P1..P3 (the active one may be newer in carSettings)
 static uint8_t activeProfile = 0;
 static bool profPrimed = false;
+static void knobPickupRearm();   // knobs: pick up the (new) saved values again
 
 static int16_t & profField(CarSettings & c, uint8_t i)
 {
@@ -135,6 +136,7 @@ void carProfileSelect(uint8_t p)
   profCapture();                         // keep the edits of the profile we leave
   for (uint8_t i = 0; i < PROF_COUNT; i++) profField(carSettings, i) = profVals[p][i];
   activeProfile = p;
+  knobPickupRearm();                     // knobs leave the new profile's values alone
 }
 
 uint8_t carProfileDiffers(uint8_t p)
@@ -176,6 +178,58 @@ void carSetForProfiles(int16_t * field, int16_t value)
   *field = profVals[activeProfile][i];
 }
 
+// ---- baselines: each profile's tuning as it was saved
+static int16_t baseVals[3][PROF_COUNT];
+static uint8_t baseSaved = 0;      // bit per profile
+static uint32_t baseStamp[3];      // MMDDhhmm when saved, 0 = no clock
+
+bool carBaselineSaved(uint8_t p) { return p < 3 && (baseSaved & (1 << p)); }
+uint32_t carBaselineStamp(uint8_t p) { return p < 3 ? baseStamp[p] : 0; }
+
+uint8_t carBaselineChanges(uint8_t p)
+{
+  if (!carBaselineSaved(p)) return 0;
+  profCapture();
+  uint8_t n = 0;
+  for (uint8_t i = 0; i < PROF_COUNT; i++) n += profVals[p][i] != baseVals[p][i];
+  return n;
+}
+
+void carBaselineSave()
+{
+  const uint8_t p = activeProfile;
+  profCapture();
+  for (uint8_t i = 0; i < PROF_COUNT; i++) baseVals[p][i] = profVals[p][i];
+  baseSaved |= 1 << p;
+  baseStamp[p] = 0;
+#if defined(RTCLOCK)
+  if (rtcIsValid()) {
+    struct gtm t;
+    gettime(&t);
+    baseStamp[p] = (uint32_t)(t.tm_mon + 1) * 1000000 + t.tm_mday * 10000 + t.tm_hour * 100 + t.tm_min;
+  }
+#endif
+  carSettingsChanged();
+}
+
+bool carBaselineRestore()
+{
+  const uint8_t p = activeProfile;
+  if (!carBaselineSaved(p)) return false;
+  profCapture();
+  for (uint8_t i = 0; i < PROF_COUNT; i++) {
+    const int16_t was = profVals[p][i];
+    for (uint8_t q = 0; q < 3; q++) {
+      // P1 back to its baseline: P2 / P3 that followed P1 follow it back
+      if (q == p || (p == 0 && profVals[q][i] == was)) profVals[q][i] = baseVals[p][i];
+    }
+    profField(carSettings, i) = profVals[p][i];
+  }
+  knobPickupRearm();   // knobs leave the restored values alone
+  carSettingsChanged();
+  return true;
+}
+
 void carSettingsDefaults()
 {
 #define CAR_DEF(f, k, mn, mx, d) carSettings.f = d;
@@ -184,6 +238,8 @@ void carSettingsDefaults()
   activeProfile = 0;
   profPrimed = false;
   profAllFromSettings();
+  baseSaved = 0;
+  for (uint8_t p = 0; p < 3; p++) baseStamp[p] = 0;
 }
 
 static int16_t clampSetting(int v, int mn, int mx)
@@ -229,6 +285,7 @@ void carSettingsLoad(bool fromModelFile)
   carSettingsDefaults();
   carLapsReset();
   carResetState();
+  carWarningsClear();
 
   UserData * ud = g_model.getUserData("car");
   if (!ud) return;
@@ -236,7 +293,9 @@ void carSettingsLoad(bool fromModelFile)
   int oldLeft = -1, oldRight = -1;   // "stl" / "str" of the first version
 
   // "key=value;key=value;...": the plain keys, then "2key" / "3key" of
-  // profiles 2 and 3 (they start as profile 1)
+  // profiles 2 and 3 (they start as profile 1), then the baselines of
+  // P1-P3: "4@" / "5@" / "6@" (when saved) and "4key" ... (defaults otherwise)
+  const CarSettings & def = carDefaults();
   for (int pass = 0; pass < 2; pass++) {
   if (pass == 1) profAllFromSettings();
   const char * p = ud->value.c_str();
@@ -257,7 +316,22 @@ void carSettingsLoad(bool fromModelFile)
     if (isNum) v = strtol(val, nullptr, 10);
     else v = carSwitchParse(val, (uint8_t)min<size_t>(end - val, 32));
     const bool profKey = key[0] == '2' || key[0] == '3';
-    if (pass == 0 && !profKey) {
+    const bool baseKey = key[0] >= '4' && key[0] <= '6';
+    if (pass == 0 && baseKey && key[1] == '@') {
+      const uint8_t b = key[0] - '4';
+      baseSaved |= 1 << b;
+      baseStamp[b] = (uint32_t)(v < 0 ? 0 : v);
+      for (uint8_t i = 0; i < PROF_COUNT; i++)
+        baseVals[b][i] = profField(const_cast<CarSettings &>(def), i);
+    } else if (pass == 1 && baseKey) {
+      const uint8_t b = key[0] - '4';
+      for (uint8_t i = 0; i < PROF_COUNT; i++) {
+        const CarKeyInfo * k = infoAt(profOffsets[i]);
+        if (k && !strcmp(key + 1, k->key)) baseVals[b][i] = clampSetting(v, k->mn, k->mx);
+      }
+    } else if (baseKey) {
+      // the other pass
+    } else if (pass == 0 && !profKey) {
 #define CAR_PARSE(f, k, mn, mx, d) \
       if (!strcmp(key, k)) carSettings.f = clampSetting(v, mn, mx); else
       CAR_SETTINGS(CAR_PARSE)
@@ -347,10 +421,14 @@ static constexpr size_t plainTextMax()
   return n;
 }
 
-// P2 and P3: "2" / "3" in front of the key
-#define PROF_TEXT(f) +2 * (1 + entryLen((uint16_t)offsetof(CarSettings, f)))
-static constexpr size_t CAR_TEXT_MAX = plainTextMax() CAR_PROFILED(PROF_TEXT);
+// P2 and P3: "2" / "3" in front of the key; the baselines of P1-P3: "4" /
+// "5" / "6" in front of the key, and "4@=MMDDhhmm;" (when it was saved)
+#define PROF_TEXT(f) +(1 + entryLen((uint16_t)offsetof(CarSettings, f)))
+static constexpr size_t CAR_TEXT_ONE_PROFILE = 0 CAR_PROFILED(PROF_TEXT);
 #undef PROF_TEXT
+static constexpr size_t CAR_TEXT_STAMP = 14;   // "4@=4294967295;"
+static constexpr size_t CAR_TEXT_MAX =
+  plainTextMax() + 2 * CAR_TEXT_ONE_PROFILE + 3 * (CAR_TEXT_ONE_PROFILE + CAR_TEXT_STAMP);
 static_assert(CAR_TEXT_MAX < 8192, "car settings text");
 
 size_t carSettingsTextMax() { return CAR_TEXT_MAX; }
@@ -396,6 +474,18 @@ static void carSettingsSave()
       const CarKeyInfo * k = infoAt(profOffsets[i]);
       if (!k) continue;
       add(item, snprintf(item, sizeof(item), "%d%s=%d;", p + 1, k->key, (int)profVals[p][i]));
+    }
+  }
+  // baselines: when, then the values away from their default
+  const CarSettings & def = carDefaults();
+  for (uint8_t p = 0; p < 3; p++) {
+    if (!carBaselineSaved(p)) continue;
+    add(item, snprintf(item, sizeof(item), "%d@=%lu;", p + 4, (unsigned long)baseStamp[p]));
+    for (uint8_t i = 0; i < PROF_COUNT; i++) {
+      if (baseVals[p][i] == profField(const_cast<CarSettings &>(def), i)) continue;
+      const CarKeyInfo * k = infoAt(profOffsets[i]);
+      if (!k) continue;
+      add(item, snprintf(item, sizeof(item), "%d%s=%d;", p + 4, k->key, (int)baseVals[p][i]));
     }
   }
 
@@ -588,6 +678,20 @@ static CarSettings mixSettings;    // the mixer's copy (not on its small stack)
 static CarSettings effective;      // carSettings with knob overrides
 static int16_t knobLast[4];
 static bool knobPrimed = false;
+// knob pickup: knobs that set their value now (bit each); the side of the
+// saved value the knob was on; the knob setup they were picked up with
+static volatile uint8_t knobFollow = 0;
+static int8_t knobSide[4];
+static int16_t knobSetup[4][4];          // function, min, max, the setting it sets
+static volatile int8_t knobDir[4];       // which way to turn (for the screens)
+static volatile int16_t knobWait[4];     // the saved value a knob waits for
+static uint32_t knobSaveAt = 0;          // a knob changed the model: saved once it rests
+
+static void knobPickupRearm()
+{
+  knobFollow = 0;
+  for (uint8_t i = 0; i < 4; i++) knobSide[i] = 0;
+}
 
 const char * const carKnobNames[CAR_KNOB_COUNT] = {
   "---", "Fwd rate", "Brake rate", "Punch", "Neut brk", "Gyro gain",
@@ -617,7 +721,12 @@ void carResetState()
   lightsOn = 0;
   effective = carSettings;
   knobPrimed = false;
+  knobPickupRearm();
+  for (uint8_t i = 0; i < 4; i++) knobDir[i] = 0;
 }
+
+int8_t carKnobPickupDir(uint8_t knob) { return knob < 4 ? knobDir[knob] : 0; }
+int16_t carKnobPickupValue(uint8_t knob) { return knob < 4 ? knobWait[knob] : 0; }
 
 CarLaunchState carLaunchState() { return launchState; }
 const CarSettings & carEffectiveSettings() { return effective; }
@@ -668,21 +777,75 @@ static void applyKnobs(CarSettings & e)
     if (taken) continue;   // an earlier knob already sets this function
     int mn, mx;
     int16_t * target = knobTarget(e, fn[i], mn, mx);
-    if (!target) continue;
+    if (!target) {
+      knobDir[i] = 0;
+      continue;
+    }
     int v = carKnobPercent(i);
     int val = lo[i] + (hi[i] - lo[i]) * (v + 100) / 200;
     val = limit<int>(mn, val, mx);
-    *target = (int16_t)val;
-    if (!knobPrimed) {
-      knobLast[i] = v;
-    } else if (abs(v - knobLast[i]) >= 3) {
-      knobLast[i] = v;
+    const bool moved = knobPrimed && abs(v - knobLast[i]) >= 3;
+    if (!knobPrimed || moved) knobLast[i] = v;
+
+    if (e.knobPick) {
+      // pickup: the saved value stays until the knob reaches it
+      const uint8_t bit = 1 << i;
+      const int16_t off = (int16_t)((char *)target - (char *)&e);
+      if (knobSetup[i][0] != fn[i] || knobSetup[i][1] != lo[i] || knobSetup[i][2] != hi[i] ||
+          knobSetup[i][3] != off) {
+        // another function, range or setting (the gyro gain switch picks
+        // gain 1 or 2): pick up again
+        knobSetup[i][0] = fn[i];
+        knobSetup[i][1] = lo[i];
+        knobSetup[i][2] = hi[i];
+        knobSetup[i][3] = off;
+        knobFollow &= ~bit;
+        knobSide[i] = 0;
+      }
+      const int16_t saved = *target;
+      if (!(knobFollow & bit)) {
+        // a saved value the knob's range can't reach: picked up at its end
+        const int reach = limit<int>(max<int>(mn, min(lo[i], hi[i])), saved,
+                                     min<int>(mx, max(lo[i], hi[i])));
+        const int8_t side = val > reach ? 1 : (val < reach ? -1 : 0);
+        if (side == 0 || (knobSide[i] && side != knobSide[i])) {
+          knobFollow |= bit;       // reached (or crossed) the saved value
+        } else {
+          knobSide[i] = side;
+          knobWait[i] = saved;
+          // turn up to raise the value (down if the knob's range is reversed)
+          knobDir[i] = (side < 0) == (hi[i] >= lo[i]) ? 1 : -1;
+          if (moved) {
+            char buf[16];
+            snprintf(buf, sizeof(buf), "%d%% %s", saved, knobDir[i] > 0 ? CHAR_RIGHT : CHAR_LEFT);
+            showPopup(carKnobNames[fn[i]], buf);
+          }
+          continue;
+        }
+      }
+      knobDir[i] = 0;
+      *target = (int16_t)val;
+      if (val != saved) {
+        // the knob sets it now: the model keeps it (saved once the knob rests)
+        int16_t * stored = (int16_t *)((char *)&carSettings + ((char *)target - (char *)&e));
+        *stored = (int16_t)val;
+        knobSaveAt = carClockMs() | 1;
+      }
+    } else {
+      knobDir[i] = 0;
+      *target = (int16_t)val;
+    }
+    if (moved) {
       // a setting that does nothing as things are set now: why, not a value
       if (const char * why = carSettingUnused(e, target)) showPopup(carKnobNames[fn[i]], why);
       else showPopupNum(carKnobNames[fn[i]], val, "%");
     }
   }
   knobPrimed = true;
+  if (knobSaveAt && carClockMs() - knobSaveAt >= 500) {
+    knobSaveAt = 0;
+    carSettingsChanged();
+  }
 }
 
 // 5-point curve on 0..RESX: (0,0), (25 %, p1), (50 %, p2), (75 %, p3),
@@ -1321,6 +1484,35 @@ static void showPopupNum(const char * label, int v, const char * unit)
 
 void carShowPopup(const char * label, const char * value) { showPopup(label, value); }
 void carPopupHide() { popupUntil = 0; }
+
+// ---- warnings: they stay up while their alarm holds, whatever feedback
+// comes in meanwhile
+enum CarWarningId : uint8_t { CAR_WARN_BATT, CAR_WARN_RX, CAR_WARN_TEMP, CAR_WARN_COUNT };
+static char warnText[CAR_WARN_COUNT][24];
+static volatile uint32_t warnUntil[CAR_WARN_COUNT];
+
+// the alarm holds now: the warning shows (for 3 s more after the last call)
+static void raiseWarning(uint8_t id, const char * label, const char * value)
+{
+  snprintf(warnText[id], sizeof(warnText[id]), "%s %s", label, value);
+  warnUntil[id] = carClockMs() + 3000;
+  if (!warnUntil[id]) warnUntil[id] = 1;
+}
+
+const char * carWarningText()
+{
+  const uint32_t now = carClockMs();
+  uint8_t active[CAR_WARN_COUNT], n = 0;
+  for (uint8_t i = 0; i < CAR_WARN_COUNT; i++)
+    if (warnUntil[i] && (int32_t)(warnUntil[i] - now) > 0) active[n++] = i;
+  if (!n) return nullptr;
+  return warnText[active[(now / 2000) % n]];   // several: each for 2 s in turn
+}
+
+void carWarningsClear()
+{
+  for (uint8_t i = 0; i < CAR_WARN_COUNT; i++) warnUntil[i] = 0;
+}
 bool carPopupActive() { return popupUntil && (int32_t)(popupUntil - time_get_ms()) > 0; }
 const char * carPopupLabel() { return popupLabel; }
 const char * carPopupValue() { return popupValue; }
@@ -1746,7 +1938,11 @@ void carFreezeKnobs(int16_t * pots, uint8_t count)
   for (uint8_t i = 0; i < 4 && i < count; i++) {
     bool lock = racing && (carSettings.raceLockS & (1 << i));
     if (!lock) {
-      frozenMask &= ~(1 << i);
+      if (frozenMask & (1 << i)) {
+        frozenMask &= ~(1 << i);
+        knobFollow &= ~(1 << i);   // it may have moved while locked: pick up again
+        knobSide[i] = 0;
+      }
       continue;
     }
     if (!(frozenMask & (1 << i))) {
@@ -2231,14 +2427,16 @@ static void checkVoltageAlarm(uint32_t now)
   }
   if (cell > 0 && cell < c.cellAlarm) {
     if (!voltLowSince) voltLowSince = now;
-    if (now - voltLowSince > 2000 && (int32_t)(now - voltAlarmNext) >= 0) {
-      AUDIO_WARNING1();
-      carSay(CAR_SAY_BATT_LOW);
-      haptic.play(30, 10, PLAY_NOW);
+    if (now - voltLowSince > 2000) {
       char buf[16];
       snprintf(buf, sizeof(buf), "%d.%02dV/cell", (int)(cell / 100), (int)(cell % 100));
-      showPopup("CAR BATT LOW", buf);
-      voltAlarmNext = now + 15000;
+      raiseWarning(CAR_WARN_BATT, "BATT LOW", buf);
+      if ((int32_t)(now - voltAlarmNext) >= 0) {
+        AUDIO_WARNING1();
+        carSay(CAR_SAY_BATT_LOW);
+        haptic.play(30, 10, PLAY_NOW);
+        voltAlarmNext = now + 15000;
+      }
     }
   } else {
     voltLowSince = 0;
@@ -2258,14 +2456,16 @@ static void checkReceiverAlarm(uint32_t now)
     return;
   }
   if (!rxLowSince) rxLowSince = now;
-  if (now - rxLowSince > 1000 && (int32_t)(now - rxAlarmNext) >= 0) {
-    AUDIO_WARNING2();
-    carSay(CAR_SAY_RX_LOW);
-    haptic.play(30, 10, PLAY_NOW);
+  if (now - rxLowSince > 1000) {
     char buf[16];
     snprintf(buf, sizeof(buf), "%d.%02dV", (int)(cv / 100), (int)(cv % 100));
-    showPopup("RX BATT LOW", buf);
-    rxAlarmNext = now + 10000;
+    raiseWarning(CAR_WARN_RX, "RX BATT LOW", buf);
+    if ((int32_t)(now - rxAlarmNext) >= 0) {
+      AUDIO_WARNING2();
+      carSay(CAR_SAY_RX_LOW);
+      haptic.play(30, 10, PLAY_NOW);
+      rxAlarmNext = now + 10000;
+    }
   }
 }
 
@@ -2559,15 +2759,15 @@ static void checkTempAlarm(uint32_t now)
   if (!limit10) return;
   for (int k = 0; k < 2; k++) {
     if (telem.tempIdx[k] < 0 || telem.temp10[k] < limit10) continue;
-    if ((int32_t)(now - tempAlarmNext) < 0) return;
-    audioQueue.playTone(1800, 250, 80);
-    audioQueue.playTone(1800, 250, 0);
-    haptic.play(30, 10, PLAY_NOW);
     char label[16], buf[16];
     snprintf(label, sizeof(label), "%.*s HOT", TELEM_LABEL_LEN,
              g_model.telemetrySensors[telem.tempIdx[k]].label);
     snprintf(buf, sizeof(buf), "%dC", telem.temp10[k] / 10);
-    showPopup(label, buf);
+    raiseWarning(CAR_WARN_TEMP, label, buf);   // while it stays hot
+    if ((int32_t)(now - tempAlarmNext) < 0) return;
+    audioQueue.playTone(1800, 250, 80);
+    audioQueue.playTone(1800, 250, 0);
+    haptic.play(30, 10, PLAY_NOW);
     carSay(CAR_SAY_TEMP_HIGH);
     playNumber(telem.temp10[k] / 10, UNIT_CELSIUS, 0, 0);
     tempAlarmNext = now + 10000;

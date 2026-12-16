@@ -532,6 +532,8 @@ void guiMain(event_t evt)
 #if defined(CAR_FORK)
   // edgetx-car: racing mode came on: no menu stays open
   carRacingLockMenus();
+  // the setup wizard's failsafe check: its question after switching on
+  carWizardResume();
 #endif
 
   if (menuEvent) {

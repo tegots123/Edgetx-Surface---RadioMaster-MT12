@@ -38,9 +38,10 @@ telemetry and spoken messages are there for race day.
 - **Named functions, not mixer puzzles.** ABS, traction control, launch control, trans brake,
   4-wheel steering, dual ESC, gyro, brake mixing, tank mixing, aux channels and lights are
   settings with a name, not a stack of mixes and logical switches.
-- **Quick, clear setup.** One screen per function, a live preview while you edit, help on every
-  line (long ENTER), changed lines marked, a reset on every screen, and rows that don't apply
-  hidden. A wizard sets up a new car step by step.
+- **Quick, clear setup.** CAR SETUP in five groups, with the equipment a car doesn't have
+  hidden. One screen per function, a live preview while you edit, help on every line (long
+  ENTER), changed lines marked, a reset on every screen, and rows that don't apply hidden. A
+  wizard sets up a new car step by step and remembers how far it got.
 - **Safe by design.** A trim is never taken for a pulled trigger, the throttle warning is always
   on, each channel has one function, and at default values the car functions change nothing.
 - **Made for the track.** EasyLap built in (or a lap key), a race timer, run summaries, three
@@ -54,17 +55,17 @@ telemetry and spoken messages are there for race day.
 
 | Area | What you get |
 |---|---|
-| **Main screen** | A Drive page per car type, plus Laps, Telemetry and Channels pages. ENTER opens quick adjust; changes pop up in large text. The Channels page shows the channels you pick, any of the 32. |
+| **Main screen** | A Drive page per car type, plus Laps, Telemetry and Channels pages. ENTER opens quick adjust. A trim, knob or lap shows its value on a strip at the bottom; car battery, receiver and temperature warnings take the top line and stay there while they last. The Channels page shows the channels you pick, any of the 32. |
 | **Steering** | Dual rate, expo or a 5-point curve, end points, turn and return speed, a second steering servo with Ackermann. |
 | **Throttle and brake** | Rates, full-throttle and full-brake points, expo or 5-point curves, punch, brake speed, neutral brake, idle up, engine cut. |
 | **Launch and drag** | Launch control with a power profile, and a trans brake. |
 | **Grip** | ABS (optionally only with the wheel turned) and traction control (pulse or ramp). |
 | **Drivetrain** | 4-wheel steering (front, counter, crab, rear), dual ESC (4WD, front, rear), gyro gain, brake mix on two channels, tank/skid-steer mix. |
 | **Accessories** | Four aux channels (switch, knob or trims; position, toggle or momentary; speed) and lights: front and rear steady or blinking, brake, reverse, turn signals, hazard. |
-| **Driver controls** | Track keys on the trims, settings on the knobs, quick adjust (only settings that do something as the car is set), racing mode that closes and locks the menus and locks the trims and knobs you choose, three track profiles. |
+| **Driver controls** | Track keys on the trims, settings on the knobs (with optional pickup: a knob takes over once it reaches the saved value, an arrow shows which way to turn), quick adjust (only settings that do something as the car is set), racing mode that closes and locks the menus and locks the trims and knobs you choose, three track profiles, each with a baseline: save the known-good tuning, restore it in one go. |
 | **Laps and racing** | EasyLap built in, a lap key or lap switch, lap target and lap voice, a race timer with calls, a run summary, lap and run logs with the chassis setup in use. |
 | **Telemetry** | Car battery with cell count and alarm, receiver supply alarm, a telemetry page (temperatures, rpm, speed, current, capacity), temperature alarm, speak on a switch, spoken messages. |
-| **Setup tools** | Setup wizard, car-type templates, copy settings from another model, model list sorted by car type, chassis setup sheets with history and gearing (Lua tool). |
+| **Setup tools** | Setup wizard that remembers each step (pending, configured, verified) and comes back for the failsafe check after the radio is switched off and on, car-type templates, copy settings from another model, model list sorted by car type, chassis setup sheets with history and gearing (Lua tool). |
 | **On the PC** | Windows Companion with the MT12 car simulator and a Car tab for every setting; a ready SD card zip with English voice messages. |
 
 The [user guide](USER_GUIDE.md) explains how each function works.
@@ -98,12 +99,15 @@ Every picture below was drawn by the firmware itself in the automated tests (the
 |---|---|---|
 | ![Quick adjust, race](docs/car/quick-adjust.png) | ![Quick adjust, bash](docs/car/quick-adjust-bash.png) | ![Quick adjust, crawler](docs/car/quick-adjust-crawler.png) |
 | ENTER on the Drive page: the settings you change most, EXIT back to driving. | Each car type has its own list, or pick your six. | Steering, rates, neutral brake and 4WS mode for a crawler (ESC mode once a front ESC is set: settings that do nothing are left out). |
-| **Quick adjust (drift)** | **Value pop-up** | **Launch armed** |
-| ![Quick adjust, drift](docs/car/quick-adjust-drift.png) | ![Track key popup](docs/car/track-key-popup.png) | ![Launch armed](docs/car/launch-armed.png) |
-| The gyro gain in use first for a drift car (G1, or G2 while the gain switch is on). | A trim, knob or alarm shows its new value in large text. | LAUNCH under the timer while launch control is armed. |
-| **Track profile** | | |
-| ![Profile on the Drive page](docs/car/drive-profile.png) | | |
-| The profile in use (P1..P3) under the timer. | | |
+| **Quick adjust (drift)** | **Feedback strip** | **Warning** |
+| ![Quick adjust, drift](docs/car/quick-adjust-drift.png) | ![Feedback strip](docs/car/feedback-strip.png) | ![Warning on the top line](docs/car/warning.png) |
+| The gyro gain in use first for a drift car (G1, or G2 while the gain switch is on). | A trim, knob or lap shows its value on a strip over the bottom line for 2 s; the page stays readable. | Car battery, receiver supply and temperature warnings take the top line while they last; a knob turned meanwhile still shows on the strip. |
+| **Knob pickup** | **Baseline** | **Baseline restored** |
+| ![Knob pickup on the Drive page](docs/car/knob-pickup-drive.png) | ![Baseline in quick adjust](docs/car/quick-adjust-baseline.png) | ![Baseline restored](docs/car/baseline-restored.png) |
+| Pickup on: the saved 80 % stays until the knob gets there; the arrow says which way to turn. | Quick adjust ends with Restore baseline (with the number of changes since) and Save baseline. | ENTER twice: the profile's tuning is back, servo calibration untouched. |
+| **Launch armed** | **Track profile** | |
+| ![Launch armed](docs/car/launch-armed.png) | ![Profile on the Drive page](docs/car/drive-profile.png) | |
+| LAUNCH under the timer while launch control is armed. | The profile in use (P1..P3) under the timer. | |
 
 ### Laps, race timer and run summary
 
@@ -123,16 +127,24 @@ Every picture below was drawn by the firmware itself in the automated tests (the
 
 ### CAR SETUP
 
-MDL > **CAR SETUP**: a list of the car functions with what each does now on the right. The
-order follows the car type.
+MDL > **CAR SETUP**: the car type, then five groups. Each group lists its functions with what
+each does now on the right, in the order the car type uses them most.
 
-| Race | Bash | Crawler |
+| CAR SETUP | Steering & throttle | Equipment |
 |---|---|---|
-| ![Car Setup, race](docs/car/setup-race.png) | ![Car Setup, bash](docs/car/setup-bash.png) | ![Car Setup, crawler](docs/car/setup-crawler.png) |
-| **Drift** | **End of the list** | |
-| ![Car Setup, drift](docs/car/setup-drift.png) | ![End of the Car Setup list](docs/car/setup-hub-end.png) | |
+| ![Car Setup](docs/car/setup-hub.png) | ![Steering and throttle](docs/car/group-steering-throttle.png) | ![Equipment](docs/car/group-equipment.png) |
+| The car type and the five groups, each with a summary (equipment in use, the lap target, the channels). | Steering, throttle, neutral and idle, launch, ABS and traction. | 4WS, dual ESC, gyro, brake mix, lights, aux channels, tank mix, then Show/hide. |
+| **Driver controls** | **Race & runs** | **Model tools** |
+| ![Driver controls](docs/car/group-driver-controls.png) | ![Race and runs](docs/car/group-race-runs.png) | ![Model tools](docs/car/group-model-tools.png) |
+| Profiles, quick adjust, racing mode, track keys, knobs, Channels page. | Laps, race timer, telemetry, safety (battery and receiver alarms). | Servos (direction, centre, travel), channels, template, setup wizard, copy from model. |
+| **Equipment of a crawler** | **Equipment of a drift car** | **Unused equipment hidden** |
+| ![Equipment, crawler](docs/car/group-equipment-crawler.png) | ![Equipment, drift](docs/car/group-equipment-drift.png) | ![Equipment with hidden items](docs/car/group-equipment-hidden.png) |
+| 4WS, dual ESC and lights first. | The gyro first. | Gyro and tank mix hidden; the gyro still shows while it is in use. |
+| **Show / hide** | **Continue setup** | |
+| ![Show or hide equipment](docs/car/equipment-show-hide.png) | ![Continue setup](docs/car/setup-continue.png) | |
+| Hide what the car doesn't have; in use = always shown. Hide unused / Show all. | A setup wizard left half way: Continue setup, with the steps verified so far. | |
 
-#### Steering and throttle
+#### Steering & throttle
 
 | Steering | Steering curve | Second steering servo |
 |---|---|---|
@@ -142,7 +154,7 @@ order follows the car type.
 | ![Throttle](docs/car/throttle.png) | ![Throttle curve](docs/car/throttle-curve.png) | ![Brake curve and brake speed](docs/car/throttle-brake.png) |
 | Rates, full-throttle and full-brake points, expo, punch. | 5-point forward curve. | 5-point brake curve, punch and brake speed. |
 
-#### Neutral, launch, ABS and traction
+#### Steering & throttle: neutral, launch, ABS and traction
 
 | Neutral / engine | Launch | Launch power profile |
 |---|---|---|
@@ -155,7 +167,7 @@ order follows the car type.
 | ![Traction, ramp](docs/car/traction-ramp.png) | | |
 | The throttle can't rise faster than the rise time. | | |
 
-#### Drivetrain
+#### Equipment: drivetrain
 
 | 4WS | Dual ESC | Gyro |
 |---|---|---|
@@ -165,7 +177,7 @@ order follows the car type.
 | ![Brake mix](docs/car/brake-mix-one.png) | ![Brake mix with two channels](docs/car/brake-mix.png) | ![Tank mix](docs/car/tank.png) |
 | The brake side on a separate brake servo. | Each brake channel with rate, delay and ABS on or off. | Left and right tracks for tracked and skid-steer vehicles. |
 
-#### Aux channels and lights
+#### Equipment: aux channels and lights
 
 | Aux channels | Aux A1 on a switch | Aux A2, momentary |
 |---|---|---|
@@ -175,7 +187,7 @@ order follows the car type.
 | ![Lights](docs/car/lights.png) | ![Lights, more rows](docs/car/lights-2.png) | ![Lights, last rows](docs/car/lights-3.png) |
 | The car drawing shows what is on; front and rear steady or blinking. | Dim tail light with the brake light on one channel. | Turn signals, hazard, blink time, on and off values. |
 
-#### Driver controls and profiles
+#### Driver controls: keys, knobs, profiles and baselines
 
 | Track keys | Knobs | Quick adjust items |
 |---|---|---|
@@ -184,8 +196,14 @@ order follows the car type.
 | **Racing mode** | **Profiles** | **Editing profile 2** |
 | ![Racing mode](docs/car/racing-mode.png) | ![Profiles](docs/car/profiles.png) | ![Steering in profile 2](docs/car/steering-p2.png) |
 | Racing switch, and which trims and knobs it locks. | Profile switch, active profile, what P2 and P3 change. | The title shows the profile you are editing. |
+| **Baseline of a profile** | **Knob waiting (pickup)** | **Pickup** |
+| ![Profile baseline](docs/car/profiles-baseline.png) | ![Knob waiting for pickup](docs/car/knobs-pickup.png) | ![Pickup per knob](docs/car/knobs-pickup-list.png) |
+| Which profile the baseline belongs to and when it was saved; Save, and Restore with the changes since. | The knob's position, a mark where it picks up the saved value, and the arrow. | Pickup on or off; each knob waiting (turn which way) or set. |
+| **Channels page** | | |
+| ![Channels page](docs/car/channels-pick.png) | | |
+| Which of the 32 channels the Channels page shows (ENTER on a line), each with its output live; the title shows what the RF module sends. ENTER on the Channels page opens it. | | |
 
-#### Laps, race timer, telemetry and safety
+#### Race & runs: laps, race timer, telemetry and safety
 
 | Laps | Race timer | Safety |
 |---|---|---|
@@ -195,37 +213,47 @@ order follows the car type.
 | ![Telemetry setup](docs/car/telemetry-setup.png) | ![Speak and voice messages](docs/car/telemetry-setup-2.png) | |
 | Temperature alarm and gearing for speed from rpm. | What to speak, and the voice files found on the SD card. | |
 
-#### Servos and model tools
+#### Model tools: servos, channels, template, copy
 
 | Servos | Servo | Channels |
 |---|---|---|
 | ![Servos](docs/car/servos.png) | ![Servo](docs/car/servo.png) | ![Channels](docs/car/setup-channels.png) |
 | Every channel's (all 32) reverse, sub-trim and end points. | One servo with its live output and a slow test sweep (never on a motor channel). | The steering and throttle channels. |
-| **Channels page** | **Template** | **Copy from model** |
-| ![Channels page](docs/car/channels-pick.png) | ![Template](docs/car/template.png) | ![Copy from model](docs/car/copy-model.png) |
-| Which of the 32 channels the Channels page shows (ENTER on a line), each with its output live; the title shows what the RF module sends. ENTER on the Channels page opens it. | Channel names and presets for the car type. | Copies another model's car settings (here the test card has no other model). |
+| **Template** | **Copy from model** | **Setup wizard** |
+| ![Template](docs/car/template.png) | ![Copy from model](docs/car/copy-model.png) | ![Setup wizard, steps and states](docs/car/wizard-overview.png) |
+| Channel names and presets for the car type. | Copies another model's car settings (here the test card has no other model). | Each step pending, configured or verified (see below). |
 
 #### Setup wizard
 
-Starts after **Create model** (and from CAR SETUP): one step per screen, values with the roller.
+Starts after **Create model** (and from CAR SETUP > Model tools): one step per screen, values
+with the roller. Each step remembers its state: **pending**, **configured** (set here, not
+checked yet, for example a reversed channel) or **verified** (you saw it work). EXIT keeps what
+is done and CAR SETUP offers **Continue setup**.
 
 | 1. Start | 2. Steering direction | 3. Centre |
 |---|---|---|
 | ![Wizard, start](docs/car/wizard-1.png) | ![Wizard, steering direction](docs/car/wizard-2.png) | ![Wizard, centre](docs/car/wizard-3.png) |
 | **4. End left** | **5. End right** | **6. Throttle direction** |
 | ![Wizard, end left](docs/car/wizard-4.png) | ![Wizard, end right](docs/car/wizard-5.png) | ![Wizard, throttle direction](docs/car/wizard-6.png) |
-| **7. ESC calibration** | **8. Failsafe** | **9. Done** |
-| ![Wizard, ESC](docs/car/wizard-7.png) | ![Wizard, failsafe](docs/car/wizard-8.png) | ![Wizard, done](docs/car/wizard-9.png) |
+| **7. ESC calibration** | **8. Failsafe** | **8. Radio off now** |
+| ![Wizard, ESC](docs/car/wizard-7.png) | ![Wizard, failsafe](docs/car/wizard-8.png) | ![Wizard, failsafe check](docs/car/wizard-8-check.png) |
+| Done, not needed, or later. | Check now, or later. | Switch the radio off and watch the motor. |
+| **8. Back on** | **8. It didn't stop** | **9. Done** |
+| ![Wizard, after switching on](docs/car/wizard-8-back.png) | ![Wizard, set the failsafe](docs/car/wizard-8-fix.png) | ![Wizard, done](docs/car/wizard-9.png) |
+| After switching on, the question comes back by itself. | Set the receiver's failsafe, then check again. | Every step verified. |
+| **Coming back** | **Steps still to do** | |
+| ![Wizard, steps and states](docs/car/wizard-overview.png) | ![Wizard, steps left](docs/car/wizard-9-left.png) | |
+| Each step with its state, the cursor on the first one to do; Start over at the end. | The end lists what is still to do. | |
 
 #### Help and markers
 
-| Help: car type | Help: launch | Help: safety |
+| Help: car type | Help: launch | Help: a group |
 |---|---|---|
-| ![Help, car type](docs/car/help-car-type.png) | ![Help, launch](docs/car/help.png) | ![Help, safety](docs/car/help-safety.png) |
+| ![Help, car type](docs/car/help-car-type.png) | ![Help, launch](docs/car/help.png) | ![Help, Equipment](docs/car/help-group.png) |
 | Long ENTER on any line or screen explains it. | | |
-| **Knob and trim markers** | | |
-| ![Knob and trim markers](docs/car/knob-trim-tags.png) | | |
-| S1 / T3 on a row: a knob or trim controls that setting. | | |
+| **Knob and trim markers** | **A knob waiting** | **Help: safety** |
+| ![Knob and trim markers](docs/car/knob-trim-tags.png) | ![A knob waiting for pickup](docs/car/knob-pickup-row.png) | ![Help, safety](docs/car/help-safety.png) |
+| S1 / T3 on a row: a knob or trim controls that setting. | With pickup, the S1 tag takes turns with the arrow until the knob reaches the saved value. | |
 
 ### Also in the fork
 
@@ -254,7 +282,7 @@ Take the files from a release (Releases, when there is one), or from the newest 
    stay. Delete an old `ezlap.lua`: the firmware reads EasyLap itself.
 3. Flash the `.bin` with [EdgeTX Buddy](https://buddy.edgetx.org) or from the bootloader.
 4. Create a model: pick the car type and follow the setup wizard, with the wheels off the
-   ground.
+   ground. You can stop half way: CAR SETUP > Continue setup picks up where you left off.
 
 ---
 

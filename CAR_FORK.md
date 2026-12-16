@@ -16,8 +16,8 @@ every screen, is in the [README](README.md); how every function works is in the
 - Fork code lives in its own files: `radio/src/car/car.h` and `car.cpp` (settings, car functions
   in the mixer, laps, race timer, run statistics, profiles, telemetry, alarms),
   `radio/src/gui/128x64/view_main_car.cpp` (Drive, Laps, Telemetry, Channels pages, run summary),
-  `radio/src/gui/128x64/model_car_setup.cpp` (CAR SETUP hub, its screens, quick adjust, wizard,
-  copy from model), `companion/src/modeledit/carpanel.cpp` (Companion's Car tab) and
+  `radio/src/gui/128x64/model_car_setup.cpp` (CAR SETUP: the car type and five groups, their
+  screens, equipment show/hide, quick adjust, the resumable wizard, copy from model), `companion/src/modeledit/carpanel.cpp` (Companion's Car tab) and
   `sdcard/SCRIPTS/TOOLS/ChassisSetup.lua`.
 - Changes to EdgeTX files are small and guarded with `#if defined(CAR_FORK)`, so merges from
   upstream stay easy.
@@ -36,6 +36,14 @@ every screen, is in the [README](README.md); how every function works is in the
 - Track profiles: the settings in `CAR_PROFILED` have three values. `carSettings` holds the
   active profile; profile 1 is saved under the plain keys, profiles 2 and 3 as `2key` / `3key`,
   only where they differ from profile 1. P2/P3 follow P1 until they are changed.
+- Baselines: a snapshot of a profile's `CAR_PROFILED` values (the tuning; servo limits are
+  model data and never part of it). Saved as `4@=MMDDhhmm;` (P1; `5@` / `6@` for P2 / P3, 0
+  without a clock) and `4key=v;` where the snapshot differs from the defaults. The save
+  buffer (`CAR_TEXT_MAX`) counts three full baselines, and the densest-setup test fills them.
+- UI state that belongs to the model is also a setting: `eqh` (hidden equipment bits),
+  `kpu` (knob pickup), `wzs` (setup wizard: 2 bits a step, 0 pending / 1 configured /
+  2 verified) and `wzf` (1 = left half way, 2 = the failsafe check waits for a power cycle;
+  `carWizardResume()` in `guiMain` reopens the wizard once after switching on).
 - Ranges may use the enums (`CAR_KEY_COUNT - 1`, `CAR_KNOB_COUNT - 1`, `CAR_AUX_SRC_MAX`): the
   table is only expanded with ranges after the header.
 
@@ -48,6 +56,13 @@ every screen, is in the [README](README.md); how every function works is in the
   kept as an offset. Speeds use 1/256 positions so timing is exact at 1 kHz.
 - Channel ownership: `channelOrder()` lists every channel setting in priority order; a later
   function on a taken channel is off (`carChannelOwned`). Lights may share channels with lights.
+- Knobs (`applyKnobs`): with pickup on, a knob leaves the saved value alone until it reaches or
+  crosses it (clamped to the knob's range), then writes what it sets back into `carSettings`
+  (saved half a second after the knob rests). Loading, a profile change, a baseline restore
+  and racing mode unlocking re-arm it; the screens read `carKnobPickupDir()`.
+- Warnings (`raiseWarning`): the alarms keep their warning up while the condition holds (3 s
+  after); the Drive pages draw it on the top line. `carShowPopup()` is passing feedback, drawn
+  as a strip over the bottom line, and never replaces a warning.
 
 ### Tests and pictures
 
@@ -115,7 +130,8 @@ Conflicts are usually in the few EdgeTX files with `CAR_FORK` blocks: keep both 
 | 24 | Default branch `car/main`, weekly EdgeTX update pull request, release workflow (drafts) | Done |
 | 25 | Fixes: reset per screen keeps other screens' settings, templates keep P2/P3, no sweep on any motor, racing mode closes open menus and Lua tools, settings that do nothing left out of quick adjust (keys and knobs say why), first-version end points moved to the servo limits, save space for the densest setup, quick adjust Gyro G1/G2 (the gain in use, first on a drift car) | Done |
 | 26 | Channels page: pick any of the 32 channels (closer rows for 7-8, screens of eight with ENTER), picker with live outputs and the module's sent range; crawler page follows it and its configured steering channel; ENTER on the Channels page always opens the picker, the roller scrolls through more than eight; Servos list with all 32 channels | Done |
-| 27 | Testing on a real MT12 and car; first release | To do |
-| 28 | Translated strings | Not planned for now |
+| 27 | CAR SETUP in five groups with unused equipment hidden; a baseline per profile (save / restore the tuning, calibration kept apart); warnings on the top line over adjustment feedback (bottom strip); optional knob pickup with a direction arrow; resumable setup wizard (pending / configured / verified, Continue setup, failsafe check across a power cycle) | Done |
+| 28 | Testing on a real MT12 and car; first release | To do |
+| 29 | Translated strings | Not planned for now |
 
 Not planned: touch-screen features, motion steering, brand-specific servo/ESC programming.

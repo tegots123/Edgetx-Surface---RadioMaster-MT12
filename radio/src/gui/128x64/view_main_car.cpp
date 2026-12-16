@@ -160,6 +160,15 @@ static void drawCarVoltage(coord_t xr, coord_t y)  // car battery (Car Setup > S
 
 static void drawCarTopLine(uint8_t page, bool showVoltage)
 {
+  // a warning (car battery, receiver supply, temperature) takes the top line
+  // for as long as it holds; passing feedback never covers it
+  if (const char * warn = carWarningText()) {
+    lcdDrawSolidFilledRect(0, 0, LCD_W, 9);
+    lcdDrawText(LCD_W / 2, 1, warn, CENTERED | INVERS);
+    lcdDrawSolidHorizontalLine(0, 9, LCD_W);
+    return;
+  }
+
   // model name, first 6 characters in small text (the clock follows);
   // shown inverted while racing mode locks the menus
   LcdFlags nameFlags = carRacingMode() ? INVERS : 0;
@@ -1032,15 +1041,16 @@ void carRacingLockMenus()
 
 // ---------------------------------------------------------------- popup
 
-static void drawCarPopup()
+// passing feedback (a trim key, a knob, a lap, a profile change): a strip
+// over the bottom line for 2 s, so the page stays readable
+static void drawCarFeedback()
 {
   if (!carPopupActive()) return;
-  const coord_t x = 12, y = 16, w = LCD_W - 24, h = 32;
-  lcdDrawFilledRect(x, y, w, h, SOLID, ERASE);
-  lcdDrawRect(x, y, w, h);
-  lcdDrawRect(x + 1, y + 1, w - 2, h - 2);
-  lcdDrawText(LCD_W / 2, y + 4, carPopupLabel(), CENTERED | SMLSIZE);
-  lcdDrawText(LCD_W / 2, y + 14, carPopupValue(), CENTERED | DBLSIZE);
+  const coord_t y = LCD_H - 10;
+  lcdDrawFilledRect(0, y, LCD_W, 10, SOLID, ERASE);
+  lcdDrawSolidHorizontalLine(0, y, LCD_W);
+  lcdDrawText(1, y + 2, carPopupLabel());
+  lcdDrawText(LCD_W - 1, y + 2, carPopupValue(), RIGHT);
 }
 
 // ---------------------------------------------------------------- entry
@@ -1071,7 +1081,7 @@ void drawCarMainView(uint8_t page)
         break;
     }
   }
-  drawCarPopup();
+  drawCarFeedback();
 }
 
 #endif  // CAR_FORK

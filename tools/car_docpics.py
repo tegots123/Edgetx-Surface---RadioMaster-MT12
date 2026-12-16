@@ -40,16 +40,23 @@ MAP = {
   # on the main screen
   "quick-adjust": "quick_Race", "quick-adjust-bash": "quick_Bash",
   "quick-adjust-crawler": "quick_Crawler", "quick-adjust-drift": "quick_Drift",
-  "track-key-popup": "main_Race_popup", "launch-armed": "main_Race_launch",
-  "drive-profile": "main_Race_profile",
+  "feedback-strip": "main_Race_popup", "launch-armed": "main_Race_launch",
+  "drive-profile": "main_Race_profile", "warning": "main_Race_warning",
+  "warning-crawler": "main_Crawler_warning", "knob-pickup-drive": "main_Race_pickup",
+  "quick-adjust-baseline": "quick_baseline", "baseline-sure": "quick_baseline_sure",
+  "baseline-restored": "main_Race_baseline",
   # laps, race timer, run summary
   "race-ready": "main_Race_ready", "drive-race-timer": "main_Race_race",
   "drive-bash-race": "main_Bash_race", "time-up": "main_Race_timeup", "last-lap": "main_Race_lastlap",
   "race-finish": "main_Race_finish", "run-summary": "run_summary", "laps-lapkey": "main_Race_1_lapkey",
   "laps-after-race": "main_Race_1_after", "laps-long": "main_Race_1_long",
-  # car setup hub
-  "setup-race": "hub_type_Race", "setup-bash": "hub_type_Bash", "setup-crawler": "hub_type_Crawler",
-  "setup-drift": "hub_type_Drift", "setup-hub-end": "hub_end",
+  # car setup: the five groups, equipment shown or hidden, continue setup
+  "setup-hub": "hub", "setup-continue": "hub_continue",
+  "group-steering-throttle": "group_Steering_throttle", "group-equipment": "group_Equipment",
+  "group-driver-controls": "group_Driver_controls", "group-race-runs": "group_Race_runs",
+  "group-model-tools": "group_Model_tools", "group-equipment-hidden": "group_Equipment_hidden",
+  "equipment-show-hide": "equip_showhide", "group-equipment-crawler": "group_Equipment_Crawler",
+  "group-equipment-drift": "group_Equipment_Drift", "help-group": "help_group_Equipment",
   # car setup screens
   "steering": "setup_*_Steering.png", "steering-curve": "setup_steering_points",
   "steering-2nd-servo": "setup_steering_points_2", "steering-p2": "setup_steering_p2",
@@ -69,11 +76,15 @@ MAP = {
   "lights-2": "setup_lights_2", "lights-3": "setup_lights_3", "profiles": "setup_profiles",
   "telemetry-setup": "setup_telemetry", "telemetry-setup-2": "setup_telemetry_3",
   "knob-trim-tags": "setup_throttle_editing", "help": "help_Launch", "help-car-type": "help_Car_type",
-  "help-safety": "help_Safety",
+  "help-safety": "help_Safety", "knob-pickup-row": "setup_throttle_pickup",
+  "knobs-pickup": "setup_knobs_waiting", "knobs-pickup-list": "setup_knobs_pickup",
+  "profiles-baseline": "setup_profiles_baseline",
   # setup wizard
   "wizard-1": "wizard_1", "wizard-2": "wizard_2", "wizard-3": "wizard_3", "wizard-4": "wizard_4",
   "wizard-5": "wizard_5", "wizard-6": "wizard_6", "wizard-7": "wizard_7", "wizard-8": "wizard_8",
-  "wizard-9": "wizard_9",
+  "wizard-9": "wizard_9", "wizard-8-check": "wizard_8_check", "wizard-8-back": "wizard_8_back",
+  "wizard-8-fix": "wizard_8_fix", "wizard-overview": "wizard_overview",
+  "wizard-9-left": "wizard_9_left",
 }
 for out, src in MAP.items():
     pic(src, out)

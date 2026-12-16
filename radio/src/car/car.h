@@ -239,7 +239,16 @@
   X(chShow1,    "cs1", 0, 255, 63)              \
   X(chShow2,    "cs2", 0, 255, 0)               \
   X(chShow3,    "cs3", 0, 255, 0)               \
-  X(chShow4,    "cs4", 0, 255, 0)
+  X(chShow4,    "cs4", 0, 255, 0)               \
+  /* knob pickup: a knob takes over only once it reaches the saved value */ \
+  X(knobPick,   "kpu", 0, 1, 0)                 \
+  /* CAR SETUP > Equipment: the items hidden from the list, a bit each: */ \
+  /* 4WS, dual ESC, gyro, brake mix, tank mix, lights, aux (in use: shown) */ \
+  X(eqHide,     "eqh", 0, 255, 0)               \
+  /* setup wizard: 2 bits a step (0 pending, 1 configured, 2 verified); */ \
+  /* flags: 1 left half way, 2 the failsafe check waits for a power cycle */ \
+  X(wizState,   "wzs", 0, 16383, 0)             \
+  X(wizFlags,   "wzf", 0, 3, 0)
 
 struct CarSettings {
 #define CAR_FIELD(f, k, mn, mx, d) int16_t f;
@@ -305,6 +314,30 @@ extern const char * const carChannelUserNames[];
 CarChannelUser carChannelUser(const CarSettings & c, int16_t ch, const int16_t * except = nullptr);
 // a function's channel is set and it owns it (it will be applied)
 bool carChannelOwned(const CarSettings & c, const int16_t * chField);
+
+// ---- knob pickup (setting knobPick): after a model load, a profile change
+// or racing mode letting a knob go, the knob leaves the saved value alone
+// until it reaches it; from then on it sets the value, saved with the model.
+// carKnobPickupDir: 0 = the knob sets the value now, +1 / -1 = turn the knob
+// up (clockwise) / down to reach the saved value.
+int8_t carKnobPickupDir(uint8_t knob);
+int16_t carKnobPickupValue(uint8_t knob);   // the saved value it waits for
+
+// ---- warnings: the car battery, the receiver supply and the temperatures.
+// A warning stays up while its alarm holds (and 3 s after); ordinary
+// feedback (keys, knobs, laps: carShowPopup) never covers it. Several at once
+// take turns every 2 s.
+const char * carWarningText();   // nullptr = no warning
+void carWarningsClear();
+
+// ---- baselines: a snapshot of a track profile's tuning (the settings
+// that P1-P3 can differ in; not servo reverse, centre or end points, which
+// are the channels' own). One per profile, with the time it was saved.
+bool carBaselineSaved(uint8_t profile);
+uint32_t carBaselineStamp(uint8_t profile);   // MMDDhhmm, 0 = no clock
+uint8_t carBaselineChanges(uint8_t profile);  // settings that differ from it
+void carBaselineSave();                       // the active profile
+bool carBaselineRestore();                    // the active profile
 
 // ---- the Channels page (main screen): the output channels (1..32) it
 // shows, picked in CAR SETUP > Channels page; the crawler's Drive page lists

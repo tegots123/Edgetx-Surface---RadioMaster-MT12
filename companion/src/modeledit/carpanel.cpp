@@ -24,6 +24,7 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDoubleSpinBox>
+#include <QFont>
 #include <QFormLayout>
 #include <QGridLayout>
 #include <QHBoxLayout>
@@ -84,14 +85,25 @@ static const QStringList cellNames = {"Auto", "1S", "2S", "3S", "4S", "5S", "6S"
 enum CarSection {
   S_SERVOS, S_STEERING, S_THROTTLE, S_ENGINE, S_LAUNCH, S_ABS, S_TRACTION, S_4WS,
   S_ESC, S_GYRO, S_BMIX, S_TANK, S_AUX, S_LIGHTS, S_KEYS, S_KNOBS, S_PROFILES, S_TELEMETRY,
-  S_LAPS, S_RACE, S_RACING, S_QUICK, S_CHPAGE, S_SAFETY, S_CHANNELS, S_COUNT
+  S_LAPS, S_RACE, S_RACING, S_QUICK, S_CHPAGE, S_SAFETY, S_CHANNELS, S_EQUIP, S_COUNT
 };
 
 static const char * const sectionNames[S_COUNT] = {
   "Servos", "Steering", "Throttle", "Neutral / engine", "Launch", "ABS", "Traction",
   "4WS", "Dual ESC", "Gyro", "Brake mix", "Tank mix", "Aux channels", "Lights",
   "Track keys", "Knobs", "Profiles", "Telemetry", "Laps", "Race timer", "Racing mode",
-  "Quick adjust", "Channels page", "Safety", "Channels"};
+  "Quick adjust", "Channels page", "Safety", "Channels", "Show / hide"};
+
+// the radio's CAR SETUP groups, with their sections (-1 ends a group)
+static const char * const groupNames[] = {
+  "Steering & throttle", "Equipment", "Driver controls", "Race & runs", "Model tools"};
+static const int groupSections[][9] = {
+  {S_STEERING, S_THROTTLE, S_ENGINE, S_LAUNCH, S_ABS, S_TRACTION, -1},
+  {S_4WS, S_ESC, S_GYRO, S_BMIX, S_TANK, S_LIGHTS, S_AUX, S_EQUIP, -1},
+  {S_KEYS, S_KNOBS, S_QUICK, S_PROFILES, S_RACING, S_CHPAGE, -1},
+  {S_LAPS, S_RACE, S_TELEMETRY, S_SAFETY, -1},
+  {S_SERVOS, S_CHANNELS, -1},
+};
 
 static const char * const sectionHelp[S_COUNT] = {
   "Reverse, sub-trim (centre) and end points of each output channel are the "
@@ -138,11 +150,17 @@ static const char * const sectionHelp[S_COUNT] = {
   "main screen. Feedback: Beeps gives a beep per step and on/off tones; Voice also "
   "speaks the value once the key is still. Lap: each press is a lap (laps without "
   "EasyLap).",
-  "Pots S1..S4 can set a car function live, between the Min and Max values.",
+  "Pots S1..S4 can set a car function live, between the Min and Max values. Pickup off: "
+  "the knob sets the value at once. Pickup on: after a model load, a profile change or "
+  "racing mode letting the knob go, the saved value stays until the knob reaches it (the "
+  "radio shows an arrow: which way to turn); then the knob sets it, and the model keeps "
+  "it.",
   "Three track profiles (dry, wet, practice...), each with its own steering, throttle, "
   "brake, ABS, traction, gyro gains and lap target. The switch's position picks P1, P2 or "
   "P3; without a switch, pick it here (or with a trim set to Profile). This tab edits P1; "
-  "set P2 and P3 on the radio (they keep only what differs from P1).",
+  "set P2 and P3 on the radio (they keep only what differs from P1). Baselines are on the "
+  "radio: CAR SETUP > Profiles (or quick adjust) saves a profile's tuning and restores it "
+  "in one go; servo direction, centre and travel are not part of it.",
   "The radio's Telemetry page shows the first two temperatures, motor rpm, speed, current "
   "and capacity. Temperature alarm: warns when a temperature passes it. Speed without a "
   "speed sensor: from the motor rpm with the final drive ratio and the tyre diameter "
@@ -167,7 +185,8 @@ static const char * const sectionHelp[S_COUNT] = {
   "G1/G2 edits the gyro gain in use (G2 while the gain switch is on, G1 otherwise); Gyro "
   "gain 1 and 2 always edit that gain. An item that changes nothing as things are set "
   "(expo with a 5-point curve, 4WS mode without a rear channel, ABS release with ABS off) "
-  "is left out of the list until it does.",
+  "is left out of the list until it does. The list ends with Restore baseline and Save "
+  "baseline for the profile in use.",
   "The channels the radio's Channels page shows (main screen), and the crawler's Drive "
   "page under the steering. Up to 8 fit on the page; with more, the roller scrolls through "
   "them before it turns the page. ENTER on the page opens the list to pick them. "
@@ -179,7 +198,10 @@ static const char * const sectionHelp[S_COUNT] = {
   "'cells?' and gives no cell alarm, so set the count (also for NiMH). The receiver supply "
   "alarm warns when the receiver's own power (BEC) drops. Failsafe is set in the receiver "
   "(ELRS Lua > Failsafe).",
-  "The output channels the car functions work on."};
+  "The output channels the car functions work on.",
+  "Equipment this car doesn't have can leave the radio's Equipment list (CAR SETUP > "
+  "Equipment), so the menus stay short. Hidden equipment keeps its settings, and "
+  "equipment in use always shows."};
 
 struct CarPanel::Field {
   int section;
@@ -352,6 +374,15 @@ static const QList<CarPanel::Field> & fields()
     CHOICE(S_KNOBS, "S4 function", "n4f", 0, knobNames),
     NUM(S_KNOBS, "S4 min", "n4a", -100, 100, 0, 0, "%", nullptr),
     NUM(S_KNOBS, "S4 max", "n4b", -100, 100, 100, 0, "%", nullptr),
+    ONOFF(S_KNOBS, "Pickup", "kpu", 0),
+
+    BIT(S_EQUIP, "Hide 4WS", "eqh", 0),
+    BIT(S_EQUIP, "Hide dual ESC", "eqh", 1),
+    BIT(S_EQUIP, "Hide gyro", "eqh", 2),
+    BIT(S_EQUIP, "Hide brake mix", "eqh", 3),
+    BIT(S_EQUIP, "Hide tank mix", "eqh", 4),
+    BIT(S_EQUIP, "Hide lights", "eqh", 5),
+    BIT(S_EQUIP, "Hide aux channels", "eqh", 6),
 
     NUM(S_LAPS, "Lap target", "lpt", 0, 9999, 0, 2, " s", "OFF"),
     CHOICE(S_LAPS, "Big timer", "btm", 0, timerNames),
@@ -667,17 +698,30 @@ CarPanel::CarPanel(QWidget * parent, ModelData & model, GeneralSettings & genera
 
   auto * body = new QHBoxLayout();
   sections = new QListWidget(this);
-  sections->setMaximumWidth(170);
+  sections->setMaximumWidth(190);
   pages = new QStackedWidget(this);
-  for (int s = 0; s < S_COUNT; s++) {
-    sections->addItem(tr(sectionNames[s]));
-    pages->addWidget(buildSection(s));
+  for (int s = 0; s < S_COUNT; s++) pages->addWidget(buildSection(s));
+  // the sections under the radio's CAR SETUP groups (a group's name is not a page)
+  for (int g = 0; g < (int)(sizeof(groupNames) / sizeof(groupNames[0])); g++) {
+    auto * head = new QListWidgetItem(tr(groupNames[g]), sections);
+    QFont bold = head->font();
+    bold.setBold(true);
+    head->setFont(bold);
+    head->setFlags(Qt::NoItemFlags);
+    for (const int * sct = groupSections[g]; *sct >= 0; sct++) {
+      auto * item = new QListWidgetItem("  " + tr(sectionNames[*sct]), sections);
+      item->setData(Qt::UserRole, *sct);
+    }
   }
   body->addWidget(sections);
   body->addWidget(pages, 1);
   top->addLayout(body, 1);
-  connect(sections, &QListWidget::currentRowChanged, pages, &QStackedWidget::setCurrentIndex);
-  sections->setCurrentRow(0);
+  connect(sections, &QListWidget::currentItemChanged, this,
+          [this](QListWidgetItem * item, QListWidgetItem *) {
+            if (item && item->data(Qt::UserRole).isValid())
+              pages->setCurrentIndex(item->data(Qt::UserRole).toInt());
+          });
+  sections->setCurrentRow(1);   // Steering, under its group
 
   update();
 }
@@ -977,9 +1021,11 @@ void CarPanel::updateWarnings()
     it.value()->setVisible(!lines.isEmpty());
   }
   // mark the sections with a clash in the list
-  for (int sct = 0; sct < S_COUNT && sections; sct++) {
-    auto * item = sections->item(sct);
-    if (item) item->setText(tr(sectionNames[sct]) + (text.contains(sct) ? "  (!)" : ""));
+  for (int row = 0; sections && row < sections->count(); row++) {
+    auto * item = sections->item(row);
+    const QVariant sct = item->data(Qt::UserRole);
+    if (!sct.isValid()) continue;   // a group's name
+    item->setText("  " + tr(sectionNames[sct.toInt()]) + (text.contains(sct.toInt()) ? "  (!)" : ""));
   }
 }
 
