@@ -248,7 +248,16 @@
   /* setup wizard: 2 bits a step (0 pending, 1 configured, 2 verified); */ \
   /* flags: 1 left half way, 2 the failsafe check waits for a power cycle */ \
   X(wizState,   "wzs", 0, 16383, 0)             \
-  X(wizFlags,   "wzf", 0, 3, 0)
+  X(wizFlags,   "wzf", 0, 3, 0)                 \
+  /* what each verified step checked, as a number (0 = not verified); */ \
+  /* when the channel or its output changes, the step is undone */ \
+  X(wizSig1,    "wg1", 0, 32767, 0)             \
+  X(wizSig2,    "wg2", 0, 32767, 0)             \
+  X(wizSig3,    "wg3", 0, 32767, 0)             \
+  X(wizSig4,    "wg4", 0, 32767, 0)             \
+  X(wizSig5,    "wg5", 0, 32767, 0)             \
+  X(wizSig6,    "wg6", 0, 32767, 0)             \
+  X(wizSig7,    "wg7", 0, 32767, 0)
 
 struct CarSettings {
 #define CAR_FIELD(f, k, mn, mx, d) int16_t f;
@@ -343,11 +352,26 @@ uint8_t carBaselineChanges(uint8_t profile);  // settings that differ from it
 void carBaselineSave();                       // the active profile
 bool carBaselineRestore();                    // the active profile
 
-// ---- setup wizard progress (settings wizState / wizFlags)
+// ---- setup wizard progress (settings wizState / wizFlags / wizSig1..7)
 enum CarWizardFlag {
   CAR_WIZ_RUNNING = 1,    // left half way: CAR SETUP offers Continue setup
   CAR_WIZ_FAILSAFE = 2,   // the failsafe check waits for the radio off and on
 };
+// the steps that keep a state, in the order of wizState
+enum CarWizardStep {
+  CAR_WIZ_ST_DIR, CAR_WIZ_ST_CENTRE, CAR_WIZ_ST_LEFT, CAR_WIZ_ST_RIGHT,
+  CAR_WIZ_TH_DIR, CAR_WIZ_ESC, CAR_WIZ_FAILSAFE_CHECK, CAR_WIZ_STEPS
+};
+enum CarWizardState { CAR_WIZ_PENDING, CAR_WIZ_CONFIGURED, CAR_WIZ_VERIFIED };
+uint8_t carWizardState(uint8_t step);
+// Verified also remembers what the driver checked: the step's channel and
+// what its output depends on (reverse, sub-trim, end points, PPM centre,
+// output curve; for the failsafe the throttle's neutral and the radio's own
+// failsafe settings). When that changes later, wherever it is changed
+// (Servos, Outputs, Companion, another channel in Channels), the step is
+// configured again and CAR SETUP offers Continue setup (carPeriodic).
+void carWizardSetState(uint8_t step, uint8_t state);
+void carWizardRestart();   // every step pending, nothing remembered or offered
 
 // another model's car setup copied in (CAR SETUP > Copy from model): its car
 // type and its settings text. Its setup checks belonged to that car, so this

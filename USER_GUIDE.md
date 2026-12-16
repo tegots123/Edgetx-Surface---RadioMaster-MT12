@@ -411,12 +411,21 @@ Aux 1..4), a **mode** and three positions:
   presets such as 4WS on CH3 for a crawler or a gyro on CH3 for a drift car), then starts the
   **setup wizard**: steering direction, centre and end points, throttle direction, ESC
   calibration and failsafe, one step per screen with the roller.
-- The wizard **remembers each step**: *pending*, *configured* (set here but not checked, such
+- The wizard **remembers each step**: *pending*, *configured* (set but not checked, such
   as a channel just reversed: the step asks again) or *verified* (you saw it work). EXIT
   ("later") keeps everything; CAR SETUP then shows **Continue setup** under the car type, and
   CAR SETUP > Model tools > **Setup wizard** lists the steps with their state, the cursor on the
   first one to do (ENTER does it, then the next ones still to do). **Start over** (ENTER twice)
   makes every step pending again without touching the settings.
+- A verified step stays verified only while what it checked stays the same. Change it later,
+  wherever (Servos, the Steering screen's end points, the Outputs page, Companion, or another
+  steering or throttle channel in Channels), and the step is *configured* again, with
+  **Continue setup** offered: a new sub-trim undoes the centre check; reversing the steering
+  undoes its direction and end points (the centre too if it has a sub-trim); a throttle end
+  point undoes the ESC calibration; the throttle's PPM centre or sub-trim, or the radio's own
+  failsafe for the throttle channel, undo the failsafe check. Trims and car settings are not
+  calibration and change nothing here. The radio can't see a different receiver: after binding
+  another one, check the failsafe again.
 - **Failsafe check**: *Check now*, switch the radio off and watch the motor. When the radio is
   switched on again (on this model), the wizard comes back by itself and asks whether the
   motor stopped. *No* explains where to set the failsafe (the receiver, ELRS Lua), then checks

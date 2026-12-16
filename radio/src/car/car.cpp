@@ -259,9 +259,130 @@ void carSettingsCopyFrom(uint8_t carType, const char * text)
   carSettingsLoad(false);
   // the setup checks were the other car's (its channels, servos, ESC and
   // receiver): this car's are still to do, and CAR SETUP offers them
-  carSettings.wizState = 0;
+  carWizardRestart();
   carSettings.wizFlags = CAR_WIZ_RUNNING;
+}
+
+// ---- setup wizard progress: a state per step, and for a verified step a
+// signature of what the driver checked
+
+static_assert(offsetof(CarSettings, wizSig7) - offsetof(CarSettings, wizSig1) ==
+                6 * sizeof(int16_t), "wizard signatures in a row");
+
+static int16_t & wizSig(uint8_t step) { return (&carSettings.wizSig1)[step]; }
+
+uint8_t carWizardState(uint8_t step)
+{
+  return step < CAR_WIZ_STEPS ? (carSettings.wizState >> (2 * step)) & 3 : CAR_WIZ_PENDING;
+}
+
+// a limit as set: its number, or for a source its code (not the value it
+// has now, which may change while driving)
+static int32_t limitCode(uint16_t raw, int32_t number)
+{
+  LimitNumVal v;
+  v.rawValue = raw;
+  return v.isSource ? 0x10000 + raw : number;
+}
+
+// what a step checks, as a number: its channel, then what the check saw of
+// that channel's output. Centre and ends as the servo gets them (reverse
+// applies after the end points), so reversing a channel with no sub-trim
+// keeps its centre.
+static int16_t wizardSignature(uint8_t step)
+{
+  const bool steer = step <= CAR_WIZ_ST_RIGHT;
+  const int16_t ch = steer ? carSettings.stCh : carSettings.thCh;
+  uint32_t h = 2166136261u;   // FNV-1a
+  auto mix = [&h](int32_t v) {
+    for (uint8_t b = 0; b < 4; b++) {
+      h ^= (uint8_t)(v >> (8 * b));
+      h *= 16777619u;
+    }
+  };
+  mix(step);
+  mix(ch);
+  if (ch >= 1 && ch <= MAX_OUTPUT_CHANNELS) {
+    const LimitData * ld = limitAddress(ch - 1);
+    const int32_t sign = ld->revert ? -1 : 1;
+    const int32_t ofs = limitCode(ld->offset, sign * LIMIT_OFS(ld));
+    const int32_t lo = limitCode(ld->min, sign * LIMIT_MIN(ld));
+    const int32_t hi = limitCode(ld->max, sign * LIMIT_MAX(ld));
+    switch (step) {
+      case CAR_WIZ_ST_DIR:
+      case CAR_WIZ_TH_DIR:
+        mix(ld->revert);
+        mix(ld->curve);
+        break;
+      case CAR_WIZ_ST_CENTRE:
+        mix(ld->ppmCenter);
+        mix(ofs);
+        mix(ld->curve);
+        break;
+      case CAR_WIZ_ST_LEFT:
+      case CAR_WIZ_ST_RIGHT:
+        mix(ld->ppmCenter);
+        mix(step == CAR_WIZ_ST_LEFT ? lo : hi);
+        mix(ld->symetrical);
+        if (ld->symetrical) mix(ofs);
+        mix(ld->curve);
+        break;
+      case CAR_WIZ_ESC:   // the ESC learnt neutral, full throttle and full brake
+        mix(ld->ppmCenter);
+        mix(ofs);
+        mix(lo);
+        mix(hi);
+        mix(ld->symetrical);
+        mix(ld->curve);
+        break;
+      default:            // failsafe: the throttle's neutral, the radio's failsafe
+        mix(ld->ppmCenter);
+        mix(ofs);
+        mix(ld->curve);
+        for (uint8_t m = 0; m < NUM_MODULES; m++) mix(g_model.moduleData[m].failsafeMode);
+        mix(g_model.failsafeChannels[ch - 1]);
+        break;
+    }
+  }
+  const int16_t sig = (int16_t)((h ^ (h >> 15)) & 0x7fff);
+  return sig ? sig : 1;
+}
+
+void carWizardSetState(uint8_t step, uint8_t state)
+{
+  if (step >= CAR_WIZ_STEPS) return;
+  const int shift = 2 * step;
+  const int16_t v = (carSettings.wizState & ~(3 << shift)) | ((state & 3) << shift);
+  const int16_t sig = state == CAR_WIZ_VERIFIED ? wizardSignature(step) : 0;
+  if (v == carSettings.wizState && sig == wizSig(step)) return;
+  carSettings.wizState = v;
+  wizSig(step) = sig;
   carSettingsChanged();
+}
+
+void carWizardRestart()
+{
+  carSettings.wizState = 0;
+  carSettings.wizFlags = 0;
+  for (uint8_t s = 0; s < CAR_WIZ_STEPS; s++) wizSig(s) = 0;
+  carSettingsChanged();
+}
+
+// a verified step whose channel or output changed since the driver checked
+// it (Servos, Outputs, Companion...): configured again, Continue setup
+static void checkWizardSteps()
+{
+  if (!(carSettings.wizState & 0x2aaa)) return;   // nothing verified
+  bool undone = false;
+  for (uint8_t s = 0; s < CAR_WIZ_STEPS; s++) {
+    if (carWizardState(s) != CAR_WIZ_VERIFIED || wizSig(s) == wizardSignature(s)) continue;
+    carWizardSetState(s, CAR_WIZ_CONFIGURED);
+    undone = true;
+  }
+  if (undone && !(carSettings.wizFlags & CAR_WIZ_RUNNING)) {
+    carSettings.wizFlags |= CAR_WIZ_RUNNING;
+    carSettingsChanged();
+  }
 }
 
 void carSettingsDefaults()
@@ -3008,6 +3129,7 @@ void carPeriodic()
 {
   uint32_t now = carClockMs();
 
+  checkWizardSteps();
   if (carSettingsDirty) {
     carSettingsDirty = false;
     carSettingsSave();

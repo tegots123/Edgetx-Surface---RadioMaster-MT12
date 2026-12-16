@@ -2514,7 +2514,7 @@ TEST_F(CarTest, CopiedSetupStartsTheChecksOver)
     // another car, its checks all verified and its failsafe check waiting
     std::ofstream f(dir / "MODELS" / "model05.yml");
     f << "header:\n  name: \"DRIFT\"\ncarType: 3\nusrData:\n  0:\n    key: \"car\"\n"
-         "    value: \"tbr=70;gyc=3;wzs=10922;wzf=2;\"\n";
+         "    value: \"tbr=70;gyc=3;wzs=10922;wzf=2;wg1=1234;wg2=77;\"\n";
   }
   simuFatfsSetPaths(dir.string().c_str(), nullptr);
 
@@ -2536,6 +2536,7 @@ TEST_F(CarTest, CopiedSetupStartsTheChecksOver)
   EXPECT_EQ(LIMIT_OFS(&g_model.limitData[0]), 30);
   for (int s = 0; s < 7; s++) EXPECT_STREQ(carWizardStateText(s), "pending") << s;
   EXPECT_EQ(carSettings.wizFlags, CAR_WIZ_RUNNING);  // no failsafe question of the other car
+  EXPECT_EQ(carSettings.wizSig1, 0);                  // nor what the other car's checks saw
   EXPECT_STREQ(carSetupTopLabel(1), "Continue setup");
   carWizardPowerOn();
   carWizardResume();
@@ -2558,6 +2559,108 @@ TEST_F(CarTest, CopiedSetupStartsTheChecksOver)
   g_model.deleteUserData("car");
   g_model.carType = 0;
   fs::remove_all(dir, ec);
+}
+
+// ---- a verified check is undone when what it checked changes later
+
+TEST_F(CarTest, CalibrationChangesUndoTheChecks)
+{
+  carSettings.stCh = 1;
+  carSettings.thCh = 2;
+  LimitData & st = g_model.limitData[0];
+  LimitData & th = g_model.limitData[1];
+  st.offset = makeLimitNumVal(25);                // steering sub-trim 2.5 %
+  st.min = makeLimitNumVal(1000 - 850);           // left end 85 %
+  th.max = makeLimitNumVal(900 - 1000);           // throttle end 90 %
+  auto verifyAll = []() {
+    for (uint8_t s = 0; s < CAR_WIZ_STEPS; s++) carWizardSetState(s, CAR_WIZ_VERIFIED);
+    carSettings.wizFlags = 0;
+  };
+  auto states = []() {
+    std::string v;
+    for (uint8_t s = 0; s < CAR_WIZ_STEPS; s++) v += "pcv"[carWizardState(s)];
+    return v;
+  };
+  verifyAll();
+  carPeriodic();
+  EXPECT_EQ(states(), "vvvvvvv");                 // nothing changed: all stay verified
+  EXPECT_EQ(carSettings.wizFlags, 0);
+
+  // the report: the steering sub-trim reset to zero (Servos > Reset)
+  st.offset = 0;
+  carPeriodic();
+  EXPECT_EQ(states(), "vcvvvvv");                 // the centre is no longer verified
+  EXPECT_EQ(carSettings.wizFlags, CAR_WIZ_RUNNING);
+  EXPECT_STREQ(carSetupTopLabel(1), "Continue setup");
+  menuCarWizard(EVT_ENTRY);                       // the wizard: on the centre
+  EXPECT_EQ(menuVerticalPosition, HEADER_LINE + 1);
+  menuVerticalPosition = 0;
+
+  // the steering reversed: its direction and its ends (they swap sides); with
+  // no sub-trim the centre stays where it is
+  verifyAll();
+  st.revert = 1;
+  carPeriodic();
+  EXPECT_EQ(states(), "cvccvvv");
+
+  // a throttle end point: the ESC's calibration (not the direction or failsafe)
+  verifyAll();
+  th.max = makeLimitNumVal(1000 - 1000);
+  carPeriodic();
+  EXPECT_EQ(states(), "vvvvvcv");
+
+  // the PPM centre of the throttle: its neutral (ESC and failsafe)
+  verifyAll();
+  th.ppmCenter = 10;
+  carPeriodic();
+  EXPECT_EQ(states(), "vvvvvcc");
+
+  // the radio's own failsafe for the throttle channel
+  verifyAll();
+  g_model.failsafeChannels[1] = -1024;
+  carPeriodic();
+  EXPECT_EQ(states(), "vvvvvvc");
+
+  // the throttle moved to another channel: every throttle check
+  verifyAll();
+  carSettings.thCh = 3;
+  carPeriodic();
+  EXPECT_EQ(states(), "vvvvccc");
+  carSettings.thCh = 2;
+
+  // kept through save and load; a change made while the model was away
+  // (Companion, the Outputs page) shows at the next check
+  verifyAll();
+  carPeriodic();
+  carSettingsChanged();
+  carPeriodic();
+  carSettingsDefaults();
+  carSettingsLoad();
+  carPeriodic();
+  EXPECT_EQ(states(), "vvvvvvv");
+  carSettingsChanged();
+  carPeriodic();
+  st.min = makeLimitNumVal(1000 - 900);           // left end 90 % in Companion
+  carSettingsDefaults();
+  carSettingsLoad();
+  carPeriodic();
+  EXPECT_EQ(states(), "vvcvvvv");
+
+  // a trim, a setting or a channel name is no calibration: nothing undone
+  verifyAll();
+  carSettings.thBrkRate = 70;
+  strcpy(st.name, "STR");
+  carPeriodic();
+  EXPECT_EQ(states(), "vvvvvvv");
+
+  // start over: nothing remembered
+  carWizardRestart();
+  EXPECT_EQ(states(), "ppppppp");
+  EXPECT_EQ(carSettings.wizSig1, 0);
+  EXPECT_EQ(carSettings.wizSig7, 0);
+  g_model.failsafeChannels[1] = 0;
+  memset(g_model.limitData, 0, sizeof(g_model.limitData));
+  g_model.deleteUserData("car");
 }
 
 // ---- restoring a baseline with a knob on one of its values (pickup off)

@@ -2242,9 +2242,12 @@ enum WizardStep {
 };
 #define WZ_FIRST WZ_ST_DIR
 #define WZ_STEPS (WZ_FAILSAFE - WZ_ST_DIR + 1)   // the steps that keep a state
+static_assert(WZ_STEPS == CAR_WIZ_STEPS && WZ_FAILSAFE - WZ_FIRST == CAR_WIZ_FAILSAFE_CHECK,
+              "the wizard's steps are the car layer's");
 
-// how far each step got (2 bits a step in wizState)
-enum WizardState { WS_PENDING, WS_CONFIGURED, WS_VERIFIED };
+// how far each step got (the car layer keeps it, with what was checked)
+enum WizardState { WS_PENDING = CAR_WIZ_PENDING, WS_CONFIGURED = CAR_WIZ_CONFIGURED,
+                   WS_VERIFIED = CAR_WIZ_VERIFIED };
 #define WZF_RUNNING  CAR_WIZ_RUNNING    // left before the end: CAR SETUP offers Continue setup
 #define WZF_FAILSAFE CAR_WIZ_FAILSAFE   // the failsafe check waits for the radio off and on
 
@@ -2256,9 +2259,11 @@ static const char * const wizStateNames[] = {"pending", "configured", "verified"
 static const char * const wizardHelp =
   "Step by step: steering direction, centre and end points, throttle direction, ESC "
   "calibration and failsafe. It starts after Create model. Each step shows pending, "
-  "configured (set here, not checked yet) or verified (you saw it work). EXIT keeps what is "
+  "configured (set, not checked yet) or verified (you saw it work). EXIT keeps what is "
   "done: Continue setup in CAR SETUP comes back to it, ENTER on a step does it and then the "
-  "ones still to do. The failsafe check needs the radio off and on: after switching on, its "
+  "ones still to do. A verified step is configured again when what it checked changes "
+  "later (the channel, its reverse, sub-trim, end points or PPM centre, in Servos, Outputs "
+  "or Companion). The failsafe check needs the radio off and on: after switching on, its "
   "question comes back by itself. Start over: every step pending again (settings stay).";
 
 static uint8_t wizStep = WZ_INTRO;
@@ -2270,19 +2275,11 @@ static bool wizNoStop = false;       // failsafe: the motor did not stop
 static bool wizBack = false;         // opened again after the radio was off
 static int8_t wizOfferedModel = -1;  // the failsafe question came back for it
 
-static uint8_t wizStateOf(uint8_t step)
-{
-  return (carSettings.wizState >> (2 * (step - WZ_FIRST))) & 3;
-}
+static uint8_t wizStateOf(uint8_t step) { return carWizardState(step - WZ_FIRST); }
 
-static void wizSetState(uint8_t step, uint8_t state)
-{
-  const int shift = 2 * (step - WZ_FIRST);
-  const int16_t v = (carSettings.wizState & ~(3 << shift)) | (state << shift);
-  if (v == carSettings.wizState) return;
-  carSettings.wizState = v;
-  carSettingsChanged();
-}
+// verified: the car layer also remembers what was checked; a later change
+// (Servos, Outputs, Companion...) makes the step configured again
+static void wizSetState(uint8_t step, uint8_t state) { carWizardSetState(step - WZ_FIRST, state); }
 
 static void wizSetFlags(uint8_t flags)
 {
@@ -2393,9 +2390,7 @@ static void wizardOverview(event_t event)
           wizArmed = true;
         } else {   // every step pending again; the settings stay as they are
           wizArmed = false;
-          carSettings.wizState = 0;
-          carSettings.wizFlags = 0;
-          carSettingsChanged();
+          carWizardRestart();
           wizOverview = false;
           wizStep = WZ_INTRO;
           wizChoice = 0;

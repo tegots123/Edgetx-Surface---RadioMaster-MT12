@@ -228,8 +228,9 @@ each does now on the right, in the order the car type uses them most.
 Starts after **Create model** (and from CAR SETUP > Model tools): one step per screen, values
 with the roller. Each step remembers its state: **pending**, **configured** (set here, not
 checked yet, for example a reversed channel) or **verified** (you saw it work). EXIT keeps what
-is done and CAR SETUP offers **Continue setup**. Copying another model's setup starts the
-steps over: they were the other car's.
+is done and CAR SETUP offers **Continue setup**. A verified step is undone when what it
+checked changes later (a new sub-trim, a reversed channel, an end point, another channel), and
+copying another model's setup starts the steps over: they were the other car's.
 
 | 1. Start | 2. Steering direction | 3. Centre |
 |---|---|---|

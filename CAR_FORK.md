@@ -45,8 +45,12 @@ every screen, is in the [README](README.md); how every function works is in the
   buffer (`CAR_TEXT_MAX`) counts three full baselines, and the densest-setup test fills them.
 - UI state that belongs to the model is also a setting: `eqh` (hidden equipment bits),
   `kpu` (knob pickup), `wzs` (setup wizard: 2 bits a step, 0 pending / 1 configured /
-  2 verified) and `wzf` (1 = left half way, 2 = the failsafe check waits for a power cycle;
-  `carWizardResume()` in `guiMain` reopens the wizard once after switching on).
+  2 verified), `wzf` (1 = left half way, 2 = the failsafe check waits for a power cycle;
+  `carWizardResume()` in `guiMain` reopens the wizard once after switching on) and `wg1`-`wg7`
+  (for each verified step a signature of what it checked: the channel and its output as the
+  servo gets it, for the failsafe also the radio's own failsafe). `carPeriodic()` compares them
+  with the model as it is, so a change from anywhere (screens, Outputs, Companion) makes the
+  step configured again; `carWizardState()` / `carWizardSetState()` are the only way in.
 - Ranges may use the enums (`CAR_KEY_COUNT - 1`, `CAR_KNOB_COUNT - 1`, `CAR_AUX_SRC_MAX`): the
   table is only expanded with ranges after the header.
 
@@ -139,7 +143,7 @@ Conflicts are usually in the few EdgeTX files with `CAR_FORK` blocks: keep both 
 | 25 | Fixes: reset per screen keeps other screens' settings, templates keep P2/P3, no sweep on any motor, racing mode closes open menus and Lua tools, settings that do nothing left out of quick adjust (keys and knobs say why), first-version end points moved to the servo limits, save space for the densest setup, quick adjust Gyro G1/G2 (the gain in use, first on a drift car) | Done |
 | 26 | Channels page: pick any of the 32 channels (closer rows for 7-8, screens of eight with ENTER), picker with live outputs and the module's sent range; crawler page follows it and its configured steering channel; ENTER on the Channels page always opens the picker, the roller scrolls through more than eight; Servos list with all 32 channels | Done |
 | 27 | CAR SETUP in five groups with unused equipment hidden; a baseline per profile (save / restore the tuning, calibration kept apart); warnings on the top line over adjustment feedback (bottom strip); optional knob pickup with a direction arrow; resumable setup wizard (pending / configured / verified, Continue setup, failsafe check across a power cycle) | Done |
-| 28 | Fixes: copying another model's setup starts the setup checks over; baselines hold the values the car uses and a restore holds knob-set values until the knob reaches them (also with pickup off); a knob's value saved half a second after it rests | Done |
+| 28 | Fixes: copying another model's setup starts the setup checks over; a verified check is undone when what it checked changes later (sub-trim, reverse, end points, PPM centre, channel, the radio's failsafe); baselines hold the values the car uses and a restore holds knob-set values until the knob reaches them (also with pickup off); a knob's value saved half a second after it rests | Done |
 | 29 | Testing on a real MT12 and car; first release | To do |
 | 30 | Translated strings | Not planned for now |
 
