@@ -12,6 +12,7 @@ concurrency:
 # each target uses one of the 20 runners available, keep grouped to manage concurrency
 jobs:
   build:
+    if: github.repository == 'EdgeTX/edgetx' # edgetx-car: EdgeTX's own nightly release, skipped on this fork
     name: Build firmware
     runs-on: ubuntu-latest
     strategy:

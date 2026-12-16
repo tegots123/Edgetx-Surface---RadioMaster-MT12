@@ -68,6 +68,14 @@ every screen, is in the [README](README.md); how every function works is in the
 | `car_sdcard.yml` | from the release, on demand | SD card zip: EdgeTX's latest `bw128x64` files and English voice pack, the car voice messages (Piper voice, from `sdcard/car_prompts.csv`), Chassis Setup tool, `CARSETUP` folder |
 | `car_release.yml` | `car-v*` tag, on demand | firmware + Companion + SD card; a **draft** release (nothing public until published by hand); on demand it is a dry run unless *Only build* is off, and *files branch* puts the files on `builds/test` |
 
+EdgeTX's own scheduled jobs come along with every merge from EdgeTX: the nightly release
+(`nightly.yml`, every radio built each night and published as a public "Nightly Build"), the
+branch sync (`sync_repos.yml`, force-pushes `main` and `2.11`) and the issue auto-close
+(`auto_close.yml`). Each has one added line, `if: github.repository == 'EdgeTX/edgetx'` (the
+same check EdgeTX uses for its web simulator), so they show as skipped here. Keep that line if a
+merge from EdgeTX conflicts on it. EdgeTX's other workflows only run on pushes to `main`, EdgeTX
+version tags, pull requests or by hand.
+
 ## Staying in sync with upstream
 
 `car/main` is the default branch and follows EdgeTX `main` (3.1 development), so the final 3.1

@@ -7,6 +7,7 @@ on:
 
 jobs:
   sync:
+    if: github.repository == 'EdgeTX/edgetx' # edgetx-car: EdgeTX's own branch sync, skipped on this fork
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
