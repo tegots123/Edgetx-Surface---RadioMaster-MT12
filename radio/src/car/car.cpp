@@ -68,6 +68,9 @@ static int16_t profVals[3][PROF_COUNT];   // P1..P3 (the active one may be newer
 static uint8_t activeProfile = 0;
 static bool profPrimed = false;
 static void knobPickupRearm();   // knobs: pick up the (new) saved values again
+static void knobPickupForce();   // knobs hold restored values, also with pickup off
+static void knobForceClear();
+static bool knobHolds(int8_t knob);   // a restored value until the knob reaches it
 
 static int16_t & profField(CarSettings & c, uint8_t i)
 {
@@ -136,6 +139,7 @@ void carProfileSelect(uint8_t p)
   profCapture();                         // keep the edits of the profile we leave
   for (uint8_t i = 0; i < PROF_COUNT; i++) profField(carSettings, i) = profVals[p][i];
   activeProfile = p;
+  knobForceClear();                      // a restore's hold was for the profile we leave
   knobPickupRearm();                     // knobs leave the new profile's values alone
 }
 
@@ -178,7 +182,9 @@ void carSetForProfiles(int16_t * field, int16_t value)
   *field = profVals[activeProfile][i];
 }
 
-// ---- baselines: each profile's tuning as it was saved
+// ---- baselines: each profile's tuning as it was saved. A baseline holds
+// the values the car uses: where a knob sets a value (pickup off: the knob
+// decides), the knob's value, not the saved one it overrides.
 static int16_t baseVals[3][PROF_COUNT];
 static uint8_t baseSaved = 0;      // bit per profile
 static uint32_t baseStamp[3];      // MMDDhhmm when saved, 0 = no clock
@@ -186,12 +192,24 @@ static uint32_t baseStamp[3];      // MMDDhhmm when saved, 0 = no clock
 bool carBaselineSaved(uint8_t p) { return p < 3 && (baseSaved & (1 << p)); }
 uint32_t carBaselineStamp(uint8_t p) { return p < 3 ? baseStamp[p] : 0; }
 
+// per-profile setting i of the active profile as the car uses it now: the
+// knob's value where a knob decides it (pickup off, not holding a restored
+// value); with pickup on the saved value is the knob's once it took over
+static int16_t profInUse(uint8_t i)
+{
+  const int16_t * stored = &profField(carSettings, i);
+  const int8_t knob = carKnobFor(stored);
+  if (knob < 0 || carSettings.knobPick || knobHolds(knob)) return *stored;
+  return *(const int16_t *)((const char *)&carEffectiveSettings() + profOffsets[i]);
+}
+
 uint8_t carBaselineChanges(uint8_t p)
 {
   if (!carBaselineSaved(p)) return 0;
   profCapture();
   uint8_t n = 0;
-  for (uint8_t i = 0; i < PROF_COUNT; i++) n += profVals[p][i] != baseVals[p][i];
+  for (uint8_t i = 0; i < PROF_COUNT; i++)
+    n += (p == activeProfile ? profInUse(i) : profVals[p][i]) != baseVals[p][i];
   return n;
 }
 
@@ -199,7 +217,7 @@ void carBaselineSave()
 {
   const uint8_t p = activeProfile;
   profCapture();
-  for (uint8_t i = 0; i < PROF_COUNT; i++) baseVals[p][i] = profVals[p][i];
+  for (uint8_t i = 0; i < PROF_COUNT; i++) baseVals[p][i] = profInUse(i);
   baseSaved |= 1 << p;
   baseStamp[p] = 0;
 #if defined(RTCLOCK)
@@ -225,9 +243,25 @@ bool carBaselineRestore()
     }
     profField(carSettings, i) = profVals[p][i];
   }
-  knobPickupRearm();   // knobs leave the restored values alone
+  // a value a knob sets comes back too: it holds until the knob reaches it
+  // (as with pickup, whatever the Pickup setting), so the car uses the
+  // baseline from now on
+  knobPickupForce();
   carSettingsChanged();
   return true;
+}
+
+void carSettingsCopyFrom(uint8_t carType, const char * text)
+{
+  g_model.carType = carType & 3;   // Race, Bash, Crawler or Drift (2 bits)
+  if (!text || !*text) g_model.deleteUserData("car");
+  else g_model.setUserData("car", text);
+  carSettingsLoad(false);
+  // the setup checks were the other car's (its channels, servos, ESC and
+  // receiver): this car's are still to do, and CAR SETUP offers them
+  carSettings.wizState = 0;
+  carSettings.wizFlags = CAR_WIZ_RUNNING;
+  carSettingsChanged();
 }
 
 void carSettingsDefaults()
@@ -685,13 +719,24 @@ static int8_t knobSide[4];
 static int16_t knobSetup[4][4];          // function, min, max, the setting it sets
 static volatile int8_t knobDir[4];       // which way to turn (for the screens)
 static volatile int16_t knobWait[4];     // the saved value a knob waits for
-static uint32_t knobSaveAt = 0;          // a knob changed the model: saved once it rests
+static volatile uint8_t knobForce = 0;   // pickup for these knobs, also with pickup off
+static bool knobSavePending = false;     // a knob changed the model: saved once it rests
+static uint32_t knobChangedAt = 0;       // (the last change)
 
 static void knobPickupRearm()
 {
   knobFollow = 0;
   for (uint8_t i = 0; i < 4; i++) knobSide[i] = 0;
 }
+
+static void knobPickupForce()
+{
+  knobPickupRearm();
+  knobForce = 0x0f;
+}
+
+static void knobForceClear() { knobForce = 0; }
+static bool knobHolds(int8_t knob) { return knob >= 0 && knob < 4 && (knobForce & (1 << knob)); }
 
 const char * const carKnobNames[CAR_KNOB_COUNT] = {
   "---", "Fwd rate", "Brake rate", "Punch", "Neut brk", "Gyro gain",
@@ -722,6 +767,7 @@ void carResetState()
   effective = carSettings;
   knobPrimed = false;
   knobPickupRearm();
+  knobForce = 0;
   for (uint8_t i = 0; i < 4; i++) knobDir[i] = 0;
 }
 
@@ -765,20 +811,22 @@ static int16_t * knobTarget(CarSettings & e, int16_t fn, int & mn, int & mx)
   }
 }
 
-static void applyKnobs(CarSettings & e)
+static void applyKnobs(CarSettings & e, uint32_t now)
 {
   const int16_t fn[4] = {e.kn1Fn, e.kn2Fn, e.kn3Fn, e.kn4Fn};
   const int16_t lo[4] = {e.kn1Min, e.kn2Min, e.kn3Min, e.kn4Min};
   const int16_t hi[4] = {e.kn1Max, e.kn2Max, e.kn3Max, e.kn4Max};
   for (uint8_t i = 0; i < 4; i++) {
-    if (!carKnobUsable(i)) continue;   // not a pot on this radio
+    const uint8_t bit = 1 << i;
     bool taken = false;
     for (uint8_t j = 0; j < i; j++) taken = taken || (fn[j] == fn[i] && carKnobUsable(j));
-    if (taken) continue;   // an earlier knob already sets this function
     int mn, mx;
-    int16_t * target = knobTarget(e, fn[i], mn, mx);
+    int16_t * target = carKnobUsable(i) && !taken ? knobTarget(e, fn[i], mn, mx) : nullptr;
     if (!target) {
+      // not a pot on this radio, an earlier knob already sets this
+      // function, or no function: it sets nothing
       knobDir[i] = 0;
+      knobForce &= ~bit;
       continue;
     }
     int v = carKnobPercent(i);
@@ -787,9 +835,9 @@ static void applyKnobs(CarSettings & e)
     const bool moved = knobPrimed && abs(v - knobLast[i]) >= 3;
     if (!knobPrimed || moved) knobLast[i] = v;
 
-    if (e.knobPick) {
-      // pickup: the saved value stays until the knob reaches it
-      const uint8_t bit = 1 << i;
+    if (e.knobPick || (knobForce & bit)) {
+      // pickup (or a restored baseline): the saved value stays until the
+      // knob reaches it
       const int16_t off = (int16_t)((char *)target - (char *)&e);
       if (knobSetup[i][0] != fn[i] || knobSetup[i][1] != lo[i] || knobSetup[i][2] != hi[i] ||
           knobSetup[i][3] != off) {
@@ -810,6 +858,7 @@ static void applyKnobs(CarSettings & e)
         const int8_t side = val > reach ? 1 : (val < reach ? -1 : 0);
         if (side == 0 || (knobSide[i] && side != knobSide[i])) {
           knobFollow |= bit;       // reached (or crossed) the saved value
+          knobForce &= ~bit;       // a restore's hold ends here
         } else {
           knobSide[i] = side;
           knobWait[i] = saved;
@@ -825,11 +874,12 @@ static void applyKnobs(CarSettings & e)
       }
       knobDir[i] = 0;
       *target = (int16_t)val;
-      if (val != saved) {
+      if (e.knobPick && val != saved) {
         // the knob sets it now: the model keeps it (saved once the knob rests)
         int16_t * stored = (int16_t *)((char *)&carSettings + ((char *)target - (char *)&e));
         *stored = (int16_t)val;
-        knobSaveAt = carClockMs() | 1;
+        knobSavePending = true;
+        knobChangedAt = now;
       }
     } else {
       knobDir[i] = 0;
@@ -842,8 +892,9 @@ static void applyKnobs(CarSettings & e)
     }
   }
   knobPrimed = true;
-  if (knobSaveAt && carClockMs() - knobSaveAt >= 500) {
-    knobSaveAt = 0;
+  // half a second after the last change: saved once, not on every step
+  if (knobSavePending && (int32_t)(now - knobChangedAt) >= 500) {
+    knobSavePending = false;
     carSettingsChanged();
   }
 }
@@ -1319,7 +1370,7 @@ void carApplyFunctionsAt(int32_t * q, uint8_t count, uint32_t now, int32_t wheel
   // the mixer task has a small stack: the copy with knob values is static
   CarSettings & e = mixSettings;
   e = carSettings;
-  applyKnobs(e);
+  applyKnobs(e, now);
   effective = e;
   const CarSettings & c = e;
   wheelNow = wheel;

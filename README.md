@@ -62,7 +62,7 @@ telemetry and spoken messages are there for race day.
 | **Grip** | ABS (optionally only with the wheel turned) and traction control (pulse or ramp). |
 | **Drivetrain** | 4-wheel steering (front, counter, crab, rear), dual ESC (4WD, front, rear), gyro gain, brake mix on two channels, tank/skid-steer mix. |
 | **Accessories** | Four aux channels (switch, knob or trims; position, toggle or momentary; speed) and lights: front and rear steady or blinking, brake, reverse, turn signals, hazard. |
-| **Driver controls** | Track keys on the trims, settings on the knobs (with optional pickup: a knob takes over once it reaches the saved value, an arrow shows which way to turn), quick adjust (only settings that do something as the car is set), racing mode that closes and locks the menus and locks the trims and knobs you choose, three track profiles, each with a baseline: save the known-good tuning, restore it in one go. |
+| **Driver controls** | Track keys on the trims, settings on the knobs (with optional pickup: a knob takes over once it reaches the saved value, an arrow shows which way to turn), quick adjust (only settings that do something as the car is set), racing mode that closes and locks the menus and locks the trims and knobs you choose, three track profiles, each with a baseline: save the known-good tuning, restore it in one go (a value a knob sets comes back too and holds until the knob reaches it). |
 | **Laps and racing** | EasyLap built in, a lap key or lap switch, lap target and lap voice, a race timer with calls, a run summary, lap and run logs with the chassis setup in use. |
 | **Telemetry** | Car battery with cell count and alarm, receiver supply alarm, a telemetry page (temperatures, rpm, speed, current, capacity), temperature alarm, speak on a switch, spoken messages. |
 | **Setup tools** | Setup wizard that remembers each step (pending, configured, verified) and comes back for the failsafe check after the radio is switched off and on, car-type templates, copy settings from another model, model list sorted by car type, chassis setup sheets with history and gearing (Lua tool). |
@@ -104,7 +104,7 @@ Every picture below was drawn by the firmware itself in the automated tests (the
 | The gyro gain in use first for a drift car (G1, or G2 while the gain switch is on). | A trim, knob or lap shows its value on a strip over the bottom line for 2 s; the page stays readable. | Car battery, receiver supply and temperature warnings take the top line while they last; a knob turned meanwhile still shows on the strip. |
 | **Knob pickup** | **Baseline** | **Baseline restored** |
 | ![Knob pickup on the Drive page](docs/car/knob-pickup-drive.png) | ![Baseline in quick adjust](docs/car/quick-adjust-baseline.png) | ![Baseline restored](docs/car/baseline-restored.png) |
-| Pickup on: the saved 80 % stays until the knob gets there; the arrow says which way to turn. | Quick adjust ends with Restore baseline (with the number of changes since) and Save baseline. | ENTER twice: the profile's tuning is back, servo calibration untouched. |
+| Pickup on: the saved 80 % stays until the knob gets there; the arrow says which way to turn. | Quick adjust ends with Restore baseline (with the number of changes since) and Save baseline. | ENTER twice: the profile's tuning is back (knob-set values held until the knob gets there), servo calibration untouched. |
 | **Launch armed** | **Track profile** | |
 | ![Launch armed](docs/car/launch-armed.png) | ![Profile on the Drive page](docs/car/drive-profile.png) | |
 | LAUNCH under the timer while launch control is armed. | The profile in use (P1..P3) under the timer. | |
@@ -228,7 +228,8 @@ each does now on the right, in the order the car type uses them most.
 Starts after **Create model** (and from CAR SETUP > Model tools): one step per screen, values
 with the roller. Each step remembers its state: **pending**, **configured** (set here, not
 checked yet, for example a reversed channel) or **verified** (you saw it work). EXIT keeps what
-is done and CAR SETUP offers **Continue setup**.
+is done and CAR SETUP offers **Continue setup**. Copying another model's setup starts the
+steps over: they were the other car's.
 
 | 1. Start | 2. Steering direction | 3. Centre |
 |---|---|---|

@@ -333,11 +333,26 @@ void carWarningsClear();
 // ---- baselines: a snapshot of a track profile's tuning (the settings
 // that P1-P3 can differ in; not servo reverse, centre or end points, which
 // are the channels' own). One per profile, with the time it was saved.
+// A baseline holds the values the car uses: where a knob sets a value, the
+// knob's. Restoring brings those back too and holds them until the knob
+// reaches them (as with pickup, whatever the Pickup setting); the changes
+// count against what the car uses now, so a knob turned away shows as one.
 bool carBaselineSaved(uint8_t profile);
 uint32_t carBaselineStamp(uint8_t profile);   // MMDDhhmm, 0 = no clock
 uint8_t carBaselineChanges(uint8_t profile);  // settings that differ from it
 void carBaselineSave();                       // the active profile
 bool carBaselineRestore();                    // the active profile
+
+// ---- setup wizard progress (settings wizState / wizFlags)
+enum CarWizardFlag {
+  CAR_WIZ_RUNNING = 1,    // left half way: CAR SETUP offers Continue setup
+  CAR_WIZ_FAILSAFE = 2,   // the failsafe check waits for the radio off and on
+};
+
+// another model's car setup copied in (CAR SETUP > Copy from model): its car
+// type and its settings text. Its setup checks belonged to that car, so this
+// car's start over (all pending, Continue setup offered).
+void carSettingsCopyFrom(uint8_t carType, const char * text);
 
 // ---- the Channels page (main screen): the output channels (1..32) it
 // shows, picked in CAR SETUP > Channels page; the crawler's Drive page lists

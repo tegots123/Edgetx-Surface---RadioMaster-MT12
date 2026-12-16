@@ -36,8 +36,11 @@ every screen, is in the [README](README.md); how every function works is in the
 - Track profiles: the settings in `CAR_PROFILED` have three values. `carSettings` holds the
   active profile; profile 1 is saved under the plain keys, profiles 2 and 3 as `2key` / `3key`,
   only where they differ from profile 1. P2/P3 follow P1 until they are changed.
-- Baselines: a snapshot of a profile's `CAR_PROFILED` values (the tuning; servo limits are
-  model data and never part of it). Saved as `4@=MMDDhhmm;` (P1; `5@` / `6@` for P2 / P3, 0
+- Baselines: a snapshot of a profile's `CAR_PROFILED` values as the car uses them (the tuning;
+  where a knob decides a value with pickup off, the knob's value; servo limits are model data
+  and never part of it). Restoring forces a pickup on every knob (`knobForce`) so knob-set
+  values hold until the knob reaches them; `carBaselineChanges()` counts against what the car
+  uses now. Saved as `4@=MMDDhhmm;` (P1; `5@` / `6@` for P2 / P3, 0
   without a clock) and `4key=v;` where the snapshot differs from the defaults. The save
   buffer (`CAR_TEXT_MAX`) counts three full baselines, and the densest-setup test fills them.
 - UI state that belongs to the model is also a setting: `eqh` (hidden equipment bits),
@@ -57,9 +60,14 @@ every screen, is in the [README](README.md); how every function works is in the
 - Channel ownership: `channelOrder()` lists every channel setting in priority order; a later
   function on a taken channel is off (`carChannelOwned`). Lights may share channels with lights.
 - Knobs (`applyKnobs`): with pickup on, a knob leaves the saved value alone until it reaches or
-  crosses it (clamped to the knob's range), then writes what it sets back into `carSettings`
-  (saved half a second after the knob rests). Loading, a profile change, a baseline restore
-  and racing mode unlocking re-arm it; the screens read `carKnobPickupDir()`.
+  crosses it (clamped to the knob's range), then writes what it sets back into `carSettings`,
+  marked for saving 500 ms after the last change on the mixer's clock. Loading, a profile
+  change, a baseline restore and racing mode unlocking re-arm it; after a restore the hold
+  applies with pickup off too, until the knob reaches the value or the profile changes. The
+  screens read `carKnobPickupDir()`.
+- Copy from model (`carSettingsCopyFrom`): the other model's car type and settings text; the
+  setup wizard's states start over (all pending, `CAR_WIZ_RUNNING`), since the checks were
+  that car's.
 - Warnings (`raiseWarning`): the alarms keep their warning up while the condition holds (3 s
   after); the Drive pages draw it on the top line. `carShowPopup()` is passing feedback, drawn
   as a strip over the bottom line, and never replaces a warning.
@@ -131,7 +139,8 @@ Conflicts are usually in the few EdgeTX files with `CAR_FORK` blocks: keep both 
 | 25 | Fixes: reset per screen keeps other screens' settings, templates keep P2/P3, no sweep on any motor, racing mode closes open menus and Lua tools, settings that do nothing left out of quick adjust (keys and knobs say why), first-version end points moved to the servo limits, save space for the densest setup, quick adjust Gyro G1/G2 (the gain in use, first on a drift car) | Done |
 | 26 | Channels page: pick any of the 32 channels (closer rows for 7-8, screens of eight with ENTER), picker with live outputs and the module's sent range; crawler page follows it and its configured steering channel; ENTER on the Channels page always opens the picker, the roller scrolls through more than eight; Servos list with all 32 channels | Done |
 | 27 | CAR SETUP in five groups with unused equipment hidden; a baseline per profile (save / restore the tuning, calibration kept apart); warnings on the top line over adjustment feedback (bottom strip); optional knob pickup with a direction arrow; resumable setup wizard (pending / configured / verified, Continue setup, failsafe check across a power cycle) | Done |
-| 28 | Testing on a real MT12 and car; first release | To do |
-| 29 | Translated strings | Not planned for now |
+| 28 | Fixes: copying another model's setup starts the setup checks over; baselines hold the values the car uses and a restore holds knob-set values until the knob reaches them (also with pickup off); a knob's value saved half a second after it rests | Done |
+| 29 | Testing on a real MT12 and car; first release | To do |
+| 30 | Translated strings | Not planned for now |
 
 Not planned: touch-screen features, motion steering, brand-specific servo/ESC programming.

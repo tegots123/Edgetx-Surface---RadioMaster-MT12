@@ -398,9 +398,10 @@ static void previewKnob()
       if (!carKnobUsable(k) || !fn[k]) continue;
       snprintf(buf, sizeof(buf), "S%d", k + 1);
       lcdDrawText(PV_X + 2, y, buf, SMLSIZE | INVERS);
+      // waiting (pickup, or holding a restored baseline): which way to turn
       const int8_t d = carKnobPickupDir(k);
-      lcdDrawText(PV_X + 13, y, !c.knobPick ? "at once" : d > 0 ? "turn " CHAR_RIGHT
-                                                    : d < 0 ? "turn " CHAR_LEFT : "set",
+      lcdDrawText(PV_X + 13, y, d > 0 ? "turn " CHAR_RIGHT : d < 0 ? "turn " CHAR_LEFT
+                                : c.knobPick ? "set" : "at once",
                   SMLSIZE);
       y += 9;
     }
@@ -1111,9 +1112,11 @@ SCREEN(scrProfiles, "PROFILES", rowsProfiles, false, nullptr, nullptr, profilesF
        "brake, ABS, traction, gyro gains and lap target. Switch: its position picks P1, P2, "
        "P3 (--- = pick it here or with a trim set to Profile). Every screen edits the profile "
        "in use; the Drive page shows it. Same as P1 (ENTER twice): this profile back to P1. "
-       "Save baseline keeps this profile's tuning (not servo reverse, centre or end points) "
-       "with the time; Restore baseline (also in quick adjust) brings it back after you "
-       "experiment. Each profile has its own.");
+       "Save baseline keeps this profile's tuning as the car uses it (a knob's value where a "
+       "knob sets it; not servo reverse, centre or end points) with the time; Restore "
+       "baseline (also in quick adjust) brings it back after you experiment, and a value a "
+       "knob sets holds until the knob reaches it. The changes count what the car uses now. "
+       "Each profile has its own.");
 SCREEN(scrTelemetry, "TELEMETRY", rowsTelemetry, false, nullptr, nullptr, nullptr, nullptr,
        "The Telemetry page shows the first two temperatures, motor rpm, speed, current and "
        "capacity. Temp alarm: warns when a temperature passes it. Speed without a speed "
@@ -1155,7 +1158,8 @@ SCREEN(scrKnobs, "KNOBS", rowsKnobs, true, previewKnob, nullptr, nullptr, nullpt
        "knob's value on its screen. Pickup OFF: the knob decides the value at once. Pickup ON: "
        "after a model load, a profile change or racing mode letting the knob go, the saved "
        "value stays until the knob reaches it (an arrow shows which way to turn); then the "
-       "knob sets it and the model keeps it.");
+       "knob sets it and the model keeps it. After Restore baseline every knob holds the "
+       "restored value until it reaches it, with pickup ON or OFF.");
 SCREEN(scrLaps, "LAPS", rowsLaps, false, nullptr, nullptr, nullptr, nullptr,
        "Laps come from EasyLap telemetry. Without EasyLap, a lap switch (or a trim set to Lap "
        "in Track keys) marks each lap: the first press starts the run, presses closer than "
@@ -2241,8 +2245,8 @@ enum WizardStep {
 
 // how far each step got (2 bits a step in wizState)
 enum WizardState { WS_PENDING, WS_CONFIGURED, WS_VERIFIED };
-#define WZF_RUNNING  1   // left before the end: CAR SETUP offers Continue setup
-#define WZF_FAILSAFE 2   // the failsafe check waits for the radio off and on
+#define WZF_RUNNING  CAR_WIZ_RUNNING    // left before the end: CAR SETUP offers Continue setup
+#define WZF_FAILSAFE CAR_WIZ_FAILSAFE   // the failsafe check waits for the radio off and on
 
 static const char * const wizStepNames[WZ_STEPS] = {
   "ST direction", "ST centre", "ST end left", "ST end right", "TH direction",
@@ -2732,12 +2736,10 @@ void menuCarCopy(event_t event)
         std::string value;
         uint8_t type = 0;
         if (readCarData(slots[k], value, type)) {
-          g_model.carType = type;
-          if (value.empty()) g_model.deleteUserData("car");
-          else g_model.setUserData("car", value.c_str());
-          carSettingsLoad(false);
+          // the other car's settings; this car's setup checks start over
+          carSettingsCopyFrom(type, value.c_str());
           storageDirty(EE_MODEL);
-          carShowPopup("COPIED", carTypeNames[type & 3]);
+          carShowPopup("COPIED", carTypeNames[g_model.carType]);
         }
         copyArmed = -1;
         popMenu();
@@ -3124,8 +3126,11 @@ static const HubItem hubItems[H_COUNT] = {
   {"Quick adjust", sumQuick, menuCarQuickSetup, &scrQuickSetup},
   {"Setup wizard", sumWizard, menuCarWizard, nullptr, wizardHelp},
   {"Copy from model", sumCopy, menuCarCopy, nullptr,
-   "Copies another model's car type and CAR SETUP settings to this model (not its "
-   "channels, end points or mixes). ENTER twice on the model to copy from."},
+   "Copies another model's car type and CAR SETUP settings to this model (not its servo "
+   "reverse, sub-trim, end points or mixes). ENTER twice on the model to copy from. The "
+   "setup checks were the other car's: the setup wizard's steps start over as pending, and "
+   "CAR SETUP offers Continue setup to check this car's steering, throttle, ESC and "
+   "failsafe."},
   {"Race timer", sumRace, menuCarRace, &scrRace},
   {"Tank mix", sumTank, menuCarTank, &scrTank},
   {"Aux channels", sumAux, menuCarAuxList, nullptr,

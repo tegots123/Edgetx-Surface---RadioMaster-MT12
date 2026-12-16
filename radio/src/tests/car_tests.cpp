@@ -2501,6 +2501,180 @@ TEST_F(CarTest, SetupWizardResumesAndComesBackForFailsafe)
   menuVerticalPosition = 0;
 }
 
+// ---- copying another model's setup: this car's setup checks start over
+
+TEST_F(CarTest, CopiedSetupStartsTheChecksOver)
+{
+  namespace fs = std::filesystem;
+  std::error_code ec;
+  fs::path dir = fs::temp_directory_path() / "car_sd_copy";
+  fs::remove_all(dir, ec);
+  fs::create_directories(dir / "MODELS", ec);
+  {
+    // another car, its checks all verified and its failsafe check waiting
+    std::ofstream f(dir / "MODELS" / "model05.yml");
+    f << "header:\n  name: \"DRIFT\"\ncarType: 3\nusrData:\n  0:\n    key: \"car\"\n"
+         "    value: \"tbr=70;gyc=3;wzs=10922;wzf=2;\"\n";
+  }
+  simuFatfsSetPaths(dir.string().c_str(), nullptr);
+
+  // this car: its own servos calibrated and its own checks done
+  g_model.carType = CAR_TYPE_RACE;
+  g_model.limitData[0].revert = 1;
+  g_model.limitData[0].offset = makeLimitNumVal(30);
+  carSettings.wizState = 0x2aaa;
+  carSettings.wizFlags = 0;
+  menuLevel = 0;
+  menuCarCopy(EVT_ENTRY);
+  menuCarCopy(EVT_KEY_BREAK(KEY_ENTER));          // ENTER on the model...
+  menuCarCopy(EVT_KEY_BREAK(KEY_ENTER));          // ...again: copied
+
+  EXPECT_EQ(g_model.carType, CAR_TYPE_DRIFT);
+  EXPECT_EQ(carSettings.thBrkRate, 70);           // the other car's settings
+  EXPECT_EQ(carSettings.gyroCh, 3);
+  EXPECT_EQ(g_model.limitData[0].revert, 1);      // this car's calibration stays
+  EXPECT_EQ(LIMIT_OFS(&g_model.limitData[0]), 30);
+  for (int s = 0; s < 7; s++) EXPECT_STREQ(carWizardStateText(s), "pending") << s;
+  EXPECT_EQ(carSettings.wizFlags, CAR_WIZ_RUNNING);  // no failsafe question of the other car
+  EXPECT_STREQ(carSetupTopLabel(1), "Continue setup");
+  carWizardPowerOn();
+  carWizardResume();
+  EXPECT_EQ(menuLevel, 0);
+
+  // saved that way
+  carPeriodic();
+  carSettingsDefaults();
+  carSettingsLoad();
+  EXPECT_EQ(carSettings.wizState, 0);
+  EXPECT_EQ(carSettings.wizFlags, CAR_WIZ_RUNNING);
+  EXPECT_EQ(carSettings.thBrkRate, 70);
+
+  // the wizard: every step to do, from the first
+  menuCarWizard(EVT_ENTRY);
+  EXPECT_EQ(carWizardStep(), -1);
+  EXPECT_EQ(menuVerticalPosition, HEADER_LINE);
+  menuVerticalPosition = 0;
+  memset(g_model.limitData, 0, sizeof(g_model.limitData));
+  g_model.deleteUserData("car");
+  g_model.carType = 0;
+  fs::remove_all(dir, ec);
+}
+
+// ---- restoring a baseline with a knob on one of its values (pickup off)
+
+TEST_F(CarTest, BaselineRestoreHoldsKnobValues)
+{
+  ASSERT_TRUE(carKnobUsable(0));
+  int16_t & pot = calibratedAnalogs[adcGetInputOffset(ADC_INPUT_FLEX)];
+  carSettings.kn1Fn = CAR_KNOB_BRK_RATE;
+  carSettings.kn1Min = 0;
+  carSettings.kn1Max = 100;
+  carSettings.knobPick = 0;                       // the knob decides at once
+  carSettings.thBrkRate = 60;                     // saved, overridden by the knob
+  pot = 615;                                      // 80 %
+  run(1000, 0, 0);
+  EXPECT_EQ(carEffectiveSettings().thBrkRate, 80);
+  carBaselineSave();                              // what the car uses: the knob's 80
+  EXPECT_EQ(carBaselineChanges(0), 0);
+
+  pot = 1024;                                     // 100 %
+  run(1010, 0, 0);
+  EXPECT_EQ(carEffectiveSettings().thBrkRate, 100);
+  EXPECT_EQ(carBaselineChanges(0), 1);            // the knob turned away: a change
+
+  EXPECT_TRUE(carBaselineRestore());
+  run(1020, 0, 0);
+  EXPECT_EQ(carEffectiveSettings().thBrkRate, 80);   // back, and held (pickup off too)
+  EXPECT_EQ(carKnobPickupDir(0), -1);             // the knob: turn it down to 80
+  EXPECT_EQ(carBaselineChanges(0), 0);            // what is shown is what the car uses
+  pot = 820;                                      // 90 %: still held
+  run(1030, 0, 0);
+  EXPECT_EQ(carEffectiveSettings().thBrkRate, 80);
+  EXPECT_STREQ(carPopupValue(), "80% " CHAR_LEFT);
+  pot = 615;                                      // 80 %: the knob takes over
+  run(1040, 0, 0);
+  EXPECT_EQ(carKnobPickupDir(0), 0);
+  pot = 0;                                        // and decides again (pickup off)
+  run(1050, 0, 0);
+  EXPECT_EQ(carEffectiveSettings().thBrkRate, 50);
+  EXPECT_EQ(carBaselineChanges(0), 1);
+
+  // the hold belongs to the restore's profile: in another one the knob decides
+  EXPECT_TRUE(carBaselineRestore());
+  run(1060, 0, 0);
+  EXPECT_EQ(carEffectiveSettings().thBrkRate, 80);
+  carProfileSelect(1);
+  run(1070, 0, 0);
+  EXPECT_EQ(carEffectiveSettings().thBrkRate, 50);
+  EXPECT_EQ(carKnobPickupDir(0), 0);
+  carProfileSelect(0);
+
+  // pickup on: the same hold, then the knob's value is saved with the model
+  carSettings.knobPick = 1;
+  pot = 1024;
+  run(1080, 0, 0);
+  EXPECT_TRUE(carBaselineRestore());
+  run(1090, 0, 0);
+  EXPECT_EQ(carEffectiveSettings().thBrkRate, 80);
+  EXPECT_EQ(carBaselineChanges(0), 0);
+  pot = 0;                                        // crossed 80: taken over
+  run(1100, 0, 0);
+  EXPECT_EQ(carEffectiveSettings().thBrkRate, 50);
+  EXPECT_EQ(carSettings.thBrkRate, 50);
+  EXPECT_EQ(carBaselineChanges(0), 1);
+  pot = 0;
+}
+
+// ---- a knob's value is saved once the knob rests, not on every step
+
+TEST_F(CarTest, KnobValueSavedOnceTheKnobRests)
+{
+  ASSERT_TRUE(carKnobUsable(0));
+  int16_t & pot = calibratedAnalogs[adcGetInputOffset(ADC_INPUT_FLEX)];
+  carSettings.kn1Fn = CAR_KNOB_BRK_RATE;
+  carSettings.kn1Min = 0;
+  carSettings.kn1Max = 100;
+  carSettings.knobPick = 1;
+  carSettings.thBrkRate = 50;
+  pot = 0;                                        // at 50 %: picked up
+  run(1000, 0, 0);
+  carSettingsChanged();
+  carPeriodic();                                  // the model as it is
+  auto text = []() {
+    UserData * ud = g_model.getUserData("car");
+    return ud ? std::string(ud->value) : std::string();
+  };
+  ASSERT_NE(text().find("tbr=50;"), std::string::npos);
+
+  pot = 820;                                      // 90 %, at an even time
+  run(2000, 0, 0);
+  EXPECT_EQ(carSettings.thBrkRate, 90);           // the knob sets it...
+  carPeriodic();
+  EXPECT_NE(text().find("tbr=50;"), std::string::npos);   // ...not saved yet
+  run(2001, 0, 0);
+  run(2300, 0, 0);
+  carPeriodic();
+  EXPECT_NE(text().find("tbr=50;"), std::string::npos);
+  run(2500, 0, 0);                                // half a second after the last change
+  carPeriodic();
+  EXPECT_NE(text().find("tbr=90;"), std::string::npos);
+
+  // still turning: the half second starts again at each change
+  pot = 1024;                                     // 100 %
+  run(3001, 0, 0);
+  pot = 615;                                      // 80 %
+  run(3400, 0, 0);
+  carPeriodic();
+  run(3600, 0, 0);                                // 0.6 s after the first, 0.2 s after the last
+  carPeriodic();
+  EXPECT_NE(text().find("tbr=90;"), std::string::npos);
+  run(3900, 0, 0);
+  carPeriodic();
+  EXPECT_NE(text().find("tbr=80;"), std::string::npos);
+  pot = 0;
+  g_model.deleteUserData("car");
+}
+
 static void shot(const std::string & dir, const std::string & name)
 {
   lcdRefresh();

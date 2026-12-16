@@ -248,7 +248,9 @@ share a channel with each other, and the brightest wins.
   (`Brake rate 80% ->`: turn it up); once the knob gets there (or passes it) it takes over,
   and the value you leave it at is saved with the model. A saved value the knob's Min..Max
   can't reach is picked up at the knob's end. The Knobs screen shows the knob's position with
-  a mark where it picks up, and on the Pickup line which knobs still wait.
+  a mark where it picks up, and on the Pickup line which knobs still wait. After **Restore
+  baseline** every knob holds the restored value the same way, with Pickup on or off (see
+  [Track profiles](#track-profiles)).
 - **Quick adjust**: ENTER on the Drive page opens a short list of the settings you change most
   at the track; EXIT goes back to driving. Pick six items in CAR SETUP > Quick adjust, or leave
   them empty and the list follows the car type. **Gyro G1/G2** (first on a drift car) edits the
@@ -293,6 +295,13 @@ ABS, traction, gyro gains and lap target. Everything else (channels, lights, aux
   direction, centre (sub-trim) and travel (end points) are calibration and stay as they are, as
   do channels and alarms. Restoring P1's baseline also brings back P2 and P3 where they
   followed P1. The baselines are saved with the model.
+- **Baselines and knobs**: a baseline holds the values the car uses. Where a knob sets a value
+  (Pickup off: the knob decides), Save baseline takes the knob's value, not the saved one it
+  overrides. Restore baseline brings knob-set values back too and **holds** them until the
+  knob reaches them, with Pickup on or off: the car uses the baseline at once, and turning the
+  knob shows the value and the way to turn (`Brake rate 80% <-`); once the knob gets there it
+  takes over again. The changes count compares the baseline with what the car uses now, so a
+  knob turned away afterwards shows as a change. Changing the profile ends the hold.
 
 | Profiles | Steering in P2 | Drive page in P2 |
 |---|---|---|
@@ -412,7 +421,10 @@ Aux 1..4), a **mode** and three positions:
   switched on again (on this model), the wizard comes back by itself and asks whether the
   motor stopped. *No* explains where to set the failsafe (the receiver, ELRS Lua), then checks
   again; *Later* leaves it pending.
-- **Copy from model** (CAR SETUP): copies another model's car type and car settings.
+- **Copy from model** (CAR SETUP > Model tools): copies another model's car type and car
+  settings (not its servo reverse, sub-trim, end points or mixes). The setup checks were the
+  other car's, so this model's setup wizard steps start over as pending and CAR SETUP offers
+  **Continue setup**: check this car's steering, throttle, ESC and failsafe.
 - The **model list** shows each model's car type on the right (RACE / BASH / CRAWL / DRIFT).
   ENTER > **Sort by car type** groups the models and keeps their order within each type.
 - The model menu is reordered for cars: Select, Setup, **Car Setup**, Drive modes, Telemetry,
