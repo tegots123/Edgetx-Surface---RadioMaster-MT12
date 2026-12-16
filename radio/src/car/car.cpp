@@ -113,12 +113,20 @@ static void profAllFromSettings()
 
 uint8_t carProfile() { return activeProfile; }
 
+// slot of a per-profile setting of carSettings, -1 = not per profile
+static int profIndex(const int16_t * field)
+{
+  const char * p = (const char *)field;
+  const char * base = (const char *)&carSettings;
+  if (p < base || p >= base + sizeof(CarSettings)) return -1;
+  for (uint8_t i = 0; i < PROF_COUNT; i++)
+    if (profOffsets[i] == (uint16_t)(p - base)) return i;
+  return -1;
+}
+
 bool carProfileField(const int16_t * field)
 {
-  uint16_t off = (uint16_t)((const char *)field - (const char *)&carSettings);
-  for (uint16_t o : profOffsets)
-    if (o == off) return true;
-  return false;
+  return profIndex(field) >= 0;
 }
 
 void carProfileSelect(uint8_t p)
@@ -154,6 +162,20 @@ void carProfileCopy(uint8_t from, uint8_t to)
   carSettingsChanged();
 }
 
+void carSetForProfiles(int16_t * field, int16_t value)
+{
+  const int i = profIndex(field);
+  if (i < 0) {
+    *field = value;
+    return;
+  }
+  profCapture();                      // the active profile's edits first
+  const int16_t was = profVals[0][i];
+  for (uint8_t p = 0; p < 3; p++)
+    if (p == 0 || profVals[p][i] == was) profVals[p][i] = value;
+  *field = profVals[activeProfile][i];
+}
+
 void carSettingsDefaults()
 {
 #define CAR_DEF(f, k, mn, mx, d) carSettings.f = d;
@@ -169,7 +191,40 @@ static int16_t clampSetting(int v, int mn, int mx)
   return (int16_t)(v < mn ? mn : (v > mx ? mx : v));
 }
 
-void carSettingsLoad()
+// The first car settings (December 2026) held the steering end points as
+// "stl" / "str" (% of the full travel, applied before the output limits).
+// The end points are the steering channel's output limits now (Servos):
+// scale those limits by the old values, so the servo travels as before.
+static void migrateSteeringEnds(int left, int right)
+{
+  if (!carChannelValid(carSettings.stCh)) return;
+  LimitData * ld = limitAddress(carSettings.stCh - 1);
+  auto isSource = [](uint16_t raw) {
+    LimitNumVal v;
+    v.rawValue = raw;
+    return (bool)v.isSource;
+  };
+  // EdgeTX scales the travel from the sub-trim to each end point
+  int ofs = isSource(ld->offset) ? 0 : LIMIT_OFS(ld);
+#if defined(PPM_LIMITS_SYMETRICAL)
+  if (ld->symetrical) ofs = 0;
+#endif
+  auto scale = [ofs](int end, int pct) {
+    const int d = (end - ofs) * pct;
+    return ofs + (d >= 0 ? (d + 50) / 100 : (d - 50) / 100);
+  };
+  if (right >= 0 && right != 100 && !isSource(ld->max)) {
+    const int mx = limit<int>(0, scale(LIMIT_MAX(ld), right), LIMIT_EXT_MAX);
+    ld->max = makeLimitNumVal(mx - LIMIT_STD_MAX);
+  }
+  if (left >= 0 && left != 100 && !isSource(ld->min)) {
+    const int mn = limit<int>(-LIMIT_EXT_MAX, scale(LIMIT_MIN(ld), left), 0);
+    ld->min = makeLimitNumVal(mn + LIMIT_STD_MAX);
+  }
+  storageDirty(EE_MODEL);
+}
+
+void carSettingsLoad(bool fromModelFile)
 {
   carSettingsDefaults();
   carLapsReset();
@@ -177,6 +232,8 @@ void carSettingsLoad()
 
   UserData * ud = g_model.getUserData("car");
   if (!ud) return;
+
+  int oldLeft = -1, oldRight = -1;   // "stl" / "str" of the first version
 
   // "key=value;key=value;...": the plain keys, then "2key" / "3key" of
   // profiles 2 and 3 (they start as profile 1)
@@ -205,7 +262,12 @@ void carSettingsLoad()
       if (!strcmp(key, k)) carSettings.f = clampSetting(v, mn, mx); else
       CAR_SETTINGS(CAR_PARSE)
 #undef CAR_PARSE
-      {}  // unknown key: ignored (newer/older fork version)
+      {
+        // unknown key: ignored (newer/older fork version), except the
+        // steering end points of the first version
+        if (!strcmp(key, "stl")) oldLeft = clampSetting(v, 0, 100);
+        else if (!strcmp(key, "str")) oldRight = clampSetting(v, 0, 100);
+      }
     } else if (pass == 1 && profKey) {
       const uint8_t prof = key[0] - '1';
       for (uint8_t i = 0; i < PROF_COUNT; i++) {
@@ -218,6 +280,13 @@ void carSettingsLoad()
     if (*p == ';') p++;
   }
   }
+  if (oldLeft >= 0 || oldRight >= 0) {
+    // the model's own file: its limits and the settings text are saved
+    // together, so this happens once. Settings copied from another model
+    // don't bring that model's end points.
+    if (fromModelFile) migrateSteeringEnds(oldLeft, oldRight);
+    carSettingsChanged();   // saved again without the old keys
+  }
   carResetState();
 }
 
@@ -226,12 +295,82 @@ void carSettingsChanged()
   carSettingsDirty = true;
 }
 
+// ---- the settings as text in the model file: "key=value;" for every
+// setting away from its default (switches by name, like the model file),
+// then "2key=value;" / "3key=value;" where profiles 2 and 3 differ from
+// profile 1. The save buffer holds the longest text the settings can take
+// (every setting at its longest value, the longest switch name on every
+// switch, P2 and P3 different everywhere), so a save never drops a setting.
+
+static constexpr size_t CAR_SW_TEXT = 23;   // longest switch name: "!TELEMETRY_STREAMING"
+
+static constexpr size_t textLen(const char * s)
+{
+  size_t n = 0;
+  while (s[n]) n++;
+  return n;
+}
+
+static constexpr size_t numLen(int32_t v)
+{
+  return v < 0 ? 1 + numLen(-v) : (v < 10 ? 1 : 1 + numLen(v / 10));
+}
+
+// longest value text of a setting with this range (a value between the
+// ends never has more digits than the end on its side)
+static constexpr size_t valueLen(int32_t mn, int32_t mx)
+{
+  const size_t n = numLen(mn) > numLen(mx) ? numLen(mn) : numLen(mx);
+  return (mn == -512 && mx == 512 && CAR_SW_TEXT > n) ? CAR_SW_TEXT : n;
+}
+
+struct CarTextLen {
+  uint16_t off;
+  uint8_t len;   // "key=value;"
+};
+#define CAR_TLEN(f, k, mn, mx, d) \
+  {(uint16_t)offsetof(CarSettings, f), (uint8_t)(textLen(k) + 2 + valueLen((mn), (mx)))},
+static constexpr CarTextLen carTextLens[] = {CAR_SETTINGS(CAR_TLEN)};
+#undef CAR_TLEN
+
+static constexpr size_t entryLen(uint16_t off)
+{
+  for (const CarTextLen & t : carTextLens)
+    if (t.off == off) return t.len;
+  return 0;
+}
+
+static constexpr size_t plainTextMax()
+{
+  size_t n = 0;
+  for (const CarTextLen & t : carTextLens) n += t.len;
+  return n;
+}
+
+// P2 and P3: "2" / "3" in front of the key
+#define PROF_TEXT(f) +2 * (1 + entryLen((uint16_t)offsetof(CarSettings, f)))
+static constexpr size_t CAR_TEXT_MAX = plainTextMax() CAR_PROFILED(PROF_TEXT);
+#undef PROF_TEXT
+static_assert(CAR_TEXT_MAX < 8192, "car settings text");
+
+size_t carSettingsTextMax() { return CAR_TEXT_MAX; }
+
 static void carSettingsSave()
 {
-  // every setting away from its default fits (static: not on the task stack)
-  static char buf[2048];
-  int len = 0;
+  // the longest text fits (static: not on the task stack)
+  static char buf[CAR_TEXT_MAX + 1];
+  size_t len = 0;
   buf[0] = '\0';
+  // one "key=value;" (never cut: the buffer holds every setting at its longest)
+  auto add = [&](const char * item, int n) {
+    if (n <= 0) return;
+    if (len + (size_t)n >= sizeof(buf)) {
+      TRACE("car: settings text full");
+      return;
+    }
+    memcpy(buf + len, item, (size_t)n + 1);
+    len += (size_t)n;
+  };
   // profile 1 goes under the plain keys (whatever profile is active now)
   static CarSettings base;
   profCapture();
@@ -239,23 +378,24 @@ static void carSettingsSave()
   for (uint8_t i = 0; i < PROF_COUNT; i++) profField(base, i) = profVals[0][i];
   // only values that differ from the default are written
   // switches (range -512..512) are written by name, like the model file
-#define CAR_SAVE(f, k, mn, mx, d)                                          \
-  if (base.f != (d) && len < (int)sizeof(buf) - 24) {                      \
-    char sw[16] = "";                                                      \
-    if ((mn) == -512 && (mx) == 512) carSwitchFormat(base.f, sw, sizeof(sw)); \
-    if (sw[0])                                                             \
-      len += snprintf(buf + len, sizeof(buf) - len, "%s=%s;", k, sw);      \
-    else                                                                   \
-      len += snprintf(buf + len, sizeof(buf) - len, "%s=%d;", k, (int)base.f); \
+  char item[48];                      // one "key=value;"
+  char sw[CAR_SW_TEXT + 1];
+#define CAR_SAVE(f, k, mn, mx, d)                                                   \
+  if (base.f != (d)) {                                                              \
+    sw[0] = '\0';                                                                   \
+    if ((mn) == -512 && (mx) == 512) carSwitchFormat(base.f, sw, sizeof(sw));       \
+    add(item, sw[0] ? snprintf(item, sizeof(item), "%s=%s;", k, sw)                 \
+                    : snprintf(item, sizeof(item), "%s=%d;", k, (int)base.f));      \
   }
   CAR_SETTINGS(CAR_SAVE)
 #undef CAR_SAVE
   // profiles 2 and 3: only where they differ from profile 1
   for (uint8_t p = 1; p < 3; p++) {
     for (uint8_t i = 0; i < PROF_COUNT; i++) {
-      if (profVals[p][i] == profVals[0][i] || len >= (int)sizeof(buf) - 24) continue;
+      if (profVals[p][i] == profVals[0][i]) continue;
       const CarKeyInfo * k = infoAt(profOffsets[i]);
-      if (k) len += snprintf(buf + len, sizeof(buf) - len, "%d%s=%d;", p + 1, k->key, (int)profVals[p][i]);
+      if (!k) continue;
+      add(item, snprintf(item, sizeof(item), "%d%s=%d;", p + 1, k->key, (int)profVals[p][i]));
     }
   }
 
@@ -506,7 +646,9 @@ static void applyKnobs(CarSettings & e)
       knobLast[i] = v;
     } else if (abs(v - knobLast[i]) >= 3) {
       knobLast[i] = v;
-      showPopupNum(carKnobNames[fn[i]], val, "%");
+      // a setting that does nothing as things are set now: why, not a value
+      if (const char * why = carSettingUnused(e, target)) showPopup(carKnobNames[fn[i]], why);
+      else showPopupNum(carKnobNames[fn[i]], val, "%");
     }
   }
   knobPrimed = true;
@@ -1317,8 +1459,9 @@ bool carTrackKey(uint8_t trimIdx, bool up, bool first)
   CarSettings & c = carSettings;
   const char * name = carKeyNames[fn];
 
-  // the knob decides this value: say so instead of changing a stored value
-  // that would have no effect
+  // a knob decides this value, or the setting does nothing as things are
+  // set now (expo with the 5-point curve, 4WS mode without the rear
+  // channel...): say so instead of changing a value that would have no effect
   {
     const int16_t * target = nullptr;
     switch (fn) {
@@ -1329,6 +1472,8 @@ bool carTrackKey(uint8_t trimIdx, bool up, bool first)
       case CAR_KEY_PUNCH: target = &c.thPunch; break;
       case CAR_KEY_NEUT_BRAKE: target = &c.thNeutBrk; break;
       case CAR_KEY_GYRO: target = swOn(c.gyroSw) ? &c.gyroGain2 : &c.gyroGain1; break;
+      case CAR_KEY_4WS_MODE: target = &c.ws4Mode; break;
+      case CAR_KEY_ESC_MODE: target = &c.escMode; break;
       default: break;
     }
     int8_t knob = target ? carKnobFor(target) : -1;
@@ -1338,6 +1483,10 @@ bool carTrackKey(uint8_t trimIdx, bool up, bool first)
         snprintf(buf, sizeof(buf), "KNOB S%d", knob + 1);
         showPopup(name, buf);
       }
+      return true;
+    }
+    if (const char * why = carSettingUnused(c, target)) {
+      if (first) showPopup(name, why);
       return true;
     }
   }
@@ -1479,6 +1628,66 @@ const CarSettings & carDefaults()
   return d;
 }
 
+// ---- settings that change nothing as things are set now (texts fit the
+// big line of the value popup)
+
+const char * carSettingUnused(const CarSettings & c, const int16_t * field)
+{
+  if (!field) return nullptr;
+  const char * p = (const char *)field;
+  const char * base = (const char *)&c;
+  if (p < base || p >= base + sizeof(CarSettings)) return nullptr;
+  const size_t off = (size_t)(p - base);
+#define IS(f) (off == offsetof(CarSettings, f))
+  // a function that needs its own output channel
+  auto channel = [&c](const int16_t & ch) -> const char * {
+    if (!carChannelValid(ch)) return "NO CH";
+    if (!carChannelOwned(c, &ch)) return "CH BUSY";
+    return nullptr;
+  };
+
+  // curves: expo or the 5 points
+  if (IS(stExpo)) return c.stCurve ? "5-PT ON" : nullptr;
+  if (IS(stP1) || IS(stP2) || IS(stP3)) return c.stCurve ? nullptr : "EXPO ON";
+  if (IS(thFwdExpo)) return c.thFwdCurve ? "5-PT ON" : nullptr;
+  if (IS(thF1) || IS(thF2) || IS(thF3)) return c.thFwdCurve ? nullptr : "EXPO ON";
+  if (IS(thBrkExpo)) return c.thBrkCurve ? "5-PT ON" : nullptr;
+  if (IS(thB1) || IS(thB2) || IS(thB3)) return c.thBrkCurve ? nullptr : "EXPO ON";
+
+  // ABS and traction values while the function is off; each traction mode
+  // uses its own values
+  if (IS(absPoint) || IS(absRelease) || IS(absRate) || IS(absDuty) || IS(absDelay) ||
+      IS(absSteer))
+    return c.absOn ? nullptr : "ABS OFF";
+  if (IS(tcPoint) || IS(tcCut) || IS(tcRate) || IS(tcDuty) || IS(tcRise)) {
+    if (!c.tcOn) return "TC OFF";
+    if (IS(tcRise)) return c.tcMode == 1 ? nullptr : "PULSE ON";
+    return c.tcMode == 1 ? "RAMP ON" : nullptr;
+  }
+
+  // mixing functions without their channel
+  if (IS(gyroGain1) || IS(gyroGain2) || IS(gyroSw)) {
+    if (const char * why = channel(c.gyroCh)) return why;
+    if (IS(gyroGain2) && c.gyroSw == SWSRC_NONE) return "NO SWITCH";
+    return nullptr;
+  }
+  if (IS(ws4Mode) || IS(ws4Rate)) return channel(c.ws4Ch);
+  if (IS(escMode) || IS(escRate)) return channel(c.escCh);
+  if (IS(bmixRate) || IS(bmixDelay) || IS(bmixAbs)) return channel(c.bmixCh);
+  if (IS(bmix2Rate) || IS(bmix2Delay) || IS(bmix2Abs)) return channel(c.bmix2Ch);
+  if (IS(st2Rate) || IS(st2Ack)) return channel(c.st2Ch);
+  if (IS(tankMix)) return channel(c.tankCh);
+
+  // launch: armed by its switch or by the trans brake
+  if (IS(thLaunch))
+    return (c.thLaunchSw != SWSRC_NONE || c.transSw != SWSRC_NONE) ? nullptr : "NO SWITCH";
+  if (IS(lp1) || IS(lp2) || IS(lp3) || IS(lcHold) || IS(lcRamp))
+    return c.thLaunch ? nullptr : "NO LAUNCH";
+  if (IS(transPos)) return c.transSw != SWSRC_NONE ? nullptr : "NO SWITCH";
+#undef IS
+  return nullptr;
+}
+
 // ---- racing mode locks
 
 bool carTrimLocked(uint8_t trimIdx)
@@ -1522,8 +1731,9 @@ void carFreezeKnobs(int16_t * pots, uint8_t count)
 bool carServoTestAllowed(int16_t ch)
 {
   const CarSettings & c = carSettings;
-  // never on a motor: throttle, front ESC
-  return carChannelValid(ch) && ch != c.thCh && ch != c.escCh;
+  // never on a motor: throttle (a tank's left track), front ESC, a tank's
+  // right track
+  return carChannelValid(ch) && ch != c.thCh && ch != c.escCh && ch != c.tankCh;
 }
 
 void carServoTest(int16_t ch)

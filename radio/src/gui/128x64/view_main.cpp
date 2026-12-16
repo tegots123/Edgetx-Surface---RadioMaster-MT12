@@ -406,10 +406,15 @@ void menuMainView(event_t event)
 
 #if defined(CAR_FORK)
   if (carQuickPick) {
+    // ENTER held at power-on: the model list (not while racing mode locks the menus)
     carQuickPick = false;
     killEvents(KEY_ENTER);
-    pushMenu(menuModelSelect);
-    return;
+    if (carRacingMode()) {
+      carShowPopup("RACING MODE", "LOCKED");
+    } else {
+      pushMenu(menuModelSelect);
+      return;
+    }
   }
   if (carRacingMode()) {
     // racing mode: menus and page keys locked, Drive page only; say so

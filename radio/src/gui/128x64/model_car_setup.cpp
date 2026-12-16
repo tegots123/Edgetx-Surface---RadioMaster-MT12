@@ -981,12 +981,13 @@ SCREEN(scrSteering, "STEERING", rowsSteering, true, previewSteering, nullptr, st
 SCREEN(scrServo, "SERVO", rowsServo, true, previewServo, servoStatus, nullptr, nullptr,
        "Reverse, sub-trim (centre) and end points of this output channel. End points stop the "
        "servo before it binds; the bar shows the output now. Test sweep moves the servo slowly "
-       "end to end while this screen is open (not on the throttle or ESC channels): keep the "
-       "wheels off the ground.");
+       "end to end while this screen is open (never on a motor: throttle, front ESC or a "
+       "tank's right track): keep the wheels off the ground.");
 SCREEN(scrRacing, "RACING MODE", rowsRacing, false, nullptr, racingStatus, racingFilter, nullptr,
-       "While the racing switch is on, menus and main-screen pages are locked. Choose which "
-       "trims and knobs are locked too: a locked knob keeps the value it had when racing mode "
-       "came on, a locked trim does nothing. Leave free the ones you adjust while driving.");
+       "While the racing switch is on, menus and main-screen pages are locked: a menu that is "
+       "open when racing mode comes on closes, back to the Drive page. Choose which trims and "
+       "knobs are locked too: a locked knob keeps the value it had when racing mode came on, a "
+       "locked trim does nothing. Leave free the ones you adjust while driving.");
 SCREEN(scrThrottle, "THROTTLE", rowsThrottle, true, previewThrottle, nullptr, throttleFilter, nullptr,
        "Rates scale forward and brake. Full fwd/brk at: the trigger travel where full throttle or "
        "full brake is reached. Curve: Expo softens around neutral; 5-pt sets the output at 25, "
@@ -1093,7 +1094,8 @@ SCREEN(scrTemplate, "TEMPLATE", rowsTemplate, false, nullptr, nullptr, nullptr, 
        "Names the channels and sets the presets for the car type: crawler gets 4WS on CH3, "
        "drift a gyro on CH3, and so on. 4WS, dual ESC, gyro, brake mix, neutral brake and lap "
        "voice are reset first, so nothing from another template stays on. Other settings and "
-       "channel names you typed are kept. ENTER twice to apply.");
+       "channel names you typed are kept, and track profiles P2 and P3 keep the values they "
+       "have of their own. ENTER twice to apply.");
 
 // ================================================================ template
 
@@ -1123,27 +1125,23 @@ static void clearTemplateName(uint8_t ch)
 void carApplyTemplate()
 {
   CarSettings & c = carSettings;
+  const CarSettings & d = carDefaults();
 
   // start clean: every function a template can set goes back to its
   // default first, so nothing from an earlier template stays on
-  {
-    CarSettings saved = c;
-    carSettingsDefaults();
-    CarSettings def = c;
-    c = saved;
-    c.ws4Ch = def.ws4Ch;   c.ws4Mode = def.ws4Mode;   c.ws4Rate = def.ws4Rate;
-    c.escCh = def.escCh;   c.escMode = def.escMode;   c.escRate = def.escRate;
-    c.gyroCh = def.gyroCh; c.gyroGain1 = def.gyroGain1; c.gyroGain2 = def.gyroGain2;
-    c.gyroSw = def.gyroSw;
-    c.bmixCh = def.bmixCh; c.bmixRate = def.bmixRate;
-    c.thNeutBrk = def.thNeutBrk;
-    c.lapVoice = def.lapVoice;
-    c.lapBeep = def.lapBeep;
-    for (uint8_t ch = 2; ch < 6; ch++) clearTemplateName(ch);
-  }
+  CarSettings t = c;
+  t.ws4Ch = d.ws4Ch;   t.ws4Mode = d.ws4Mode;   t.ws4Rate = d.ws4Rate;
+  t.escCh = d.escCh;   t.escMode = d.escMode;   t.escRate = d.escRate;
+  t.gyroCh = d.gyroCh; t.gyroGain1 = d.gyroGain1; t.gyroGain2 = d.gyroGain2;
+  t.gyroSw = d.gyroSw;
+  t.bmixCh = d.bmixCh; t.bmixRate = d.bmixRate;
+  t.thNeutBrk = d.thNeutBrk;
+  t.lapVoice = d.lapVoice;
+  t.lapBeep = d.lapBeep;
+  for (uint8_t ch = 2; ch < 6; ch++) clearTemplateName(ch);
 
-  c.stCh = 1;
-  c.thCh = 2;
+  t.stCh = 1;
+  t.thCh = 2;
   setChannelName(0, "ST");
   setChannelName(1, "TH");
   switch (g_model.carType) {
@@ -1152,25 +1150,37 @@ void carApplyTemplate()
       setChannelName(3, "2SPD");
       setChannelName(4, "DIG");
       setChannelName(5, "WINCH");
-      c.ws4Ch = 3;
-      c.ws4Mode = 0;
-      c.thNeutBrk = 10;
-      c.lapVoice = 0;
-      c.lapBeep = 0;
+      t.ws4Ch = 3;
+      t.ws4Mode = 0;
+      t.thNeutBrk = 10;
+      t.lapVoice = 0;
+      t.lapBeep = 0;
       break;
     case CAR_TYPE_DRIFT:
       setChannelName(2, "GYRO");
-      c.gyroCh = 3;
+      t.gyroCh = 3;
       break;
     case CAR_TYPE_BASH:
       setChannelName(2, "LIGHT");
-      c.lapVoice = 0;
+      t.lapVoice = 0;
       break;
     default:  // race
       setChannelName(2, "AUX");
-      c.lapVoice = 1;
-      c.lapBeep = 1;
+      t.lapVoice = 1;
+      t.lapBeep = 1;
       break;
+  }
+
+  // only what the template sets changes. Per-profile values (neutral brake,
+  // gains, rates) change as an edit in P1 does: P2 / P3 keep the values
+  // they have of their own, and every other setting of every profile stays.
+  int16_t * const set[] = {&c.stCh, &c.thCh, &c.ws4Ch, &c.ws4Mode, &c.ws4Rate, &c.escCh,
+                           &c.escMode, &c.escRate, &c.gyroCh, &c.gyroGain1, &c.gyroGain2,
+                           &c.gyroSw, &c.bmixCh, &c.bmixRate, &c.thNeutBrk, &c.lapVoice,
+                           &c.lapBeep};
+  for (int16_t * f : set) {
+    const size_t off = (const char *)f - (const char *)&c;
+    carSetForProfiles(f, *(const int16_t *)((const char *)&t + off));
   }
   carSettingsChanged();
   storageDirty(EE_MODEL);
@@ -1406,14 +1416,20 @@ static void limSetEnd(LimitData * ld, int side, int pct)
   else ld->max = makeLimitNumVal(pct * 10 - 1000);           // stored: max - 1000
 }
 
-static void limReset(int16_t ch)
+// a limit row back to its default: only the part the row shows (Steering
+// shows the steering servo's end points, not its reverse or sub-trim)
+static void limResetRow(const CarRow & r)
 {
-  LimitData * ld = limOf(ch);
+  LimitData * ld = limOf(limChannel(r));
   if (!ld) return;
-  ld->min = makeLimitNumVal(0);
-  ld->max = makeLimitNumVal(0);
-  ld->offset = makeLimitNumVal(0);
-  ld->revert = 0;
+  if (r.type == ROW_LIM_END) {
+    if (r.max < 0) ld->min = makeLimitNumVal(0);   // stored: min + 1000
+    else ld->max = makeLimitNumVal(0);             // stored: max - 1000
+  } else if (r.type == ROW_LIM_SUB) {
+    ld->offset = makeLimitNumVal(0);
+  } else if (r.type == ROW_LIM_REV) {
+    ld->revert = 0;
+  }
   storageDirty(EE_MODEL);
 }
 
@@ -1460,10 +1476,10 @@ static bool rowChanged(const CarRow & r)
   }
 }
 
+// the screen's own settings back to their defaults (rows hidden because
+// another mode is chosen included); nothing that only another screen shows
 static void resetRows(const CarScreen & s)
 {
-  bool limits = false;
-  int16_t limCh = 0;
   for (uint8_t i = 0; i < s.count; i++) {
     const CarRow & r = s.rows[i];
     if (!rowHasSetting(r)) continue;
@@ -1471,13 +1487,11 @@ static void resetRows(const CarScreen & s)
       int16_t d = defaultOf(r.field);
       *r.field = (*r.field & ~(1 << r.min)) | (d & (1 << r.min));
     } else if (r.type == ROW_LIM_END || r.type == ROW_LIM_SUB || r.type == ROW_LIM_REV) {
-      limits = true;
-      limCh = limChannel(r);
+      limResetRow(r);
     } else {
       *r.field = defaultOf(r.field);
     }
   }
-  if (limits) limReset(limCh);
   carSettingsChanged();
   carShowPopup("RESET", s.title);
 }
@@ -1596,7 +1610,7 @@ static void drawRowValue(const CarRow & r, coord_t xr, coord_t y, LcdFlags font,
 
     case ROW_TEST:
       if (!carServoTestAllowed(servoCh)) {
-        snprintf(buf, sizeof(buf), "not a motor");
+        snprintf(buf, sizeof(buf), "motor");   // never on a motor channel
       } else if (servoTestOn) {
         snprintf(buf, sizeof(buf), "SWEEPING");
         attr |= INVERS | BLINK;
@@ -1944,10 +1958,22 @@ static const uint8_t quickByType[CAR_TYPE_COUNT][6] = {
 };
 
 static CarRow quickRows[7];
-static CarScreen scrQuick = {"QUICK ADJUST", quickRows, 0, false, nullptr, nullptr, nullptr, nullptr,
+
+// items that change nothing as things are set now are left out: steering
+// expo while the 5-pt curve is on, 4WS mode without a rear channel, ABS
+// release with ABS off...
+static bool quickFilter(const CarRow & r)
+{
+  return !carSettingUnused(carSettings, r.field);
+}
+
+static CarScreen scrQuick = {"QUICK ADJUST", quickRows, 0, false, nullptr, nullptr, quickFilter, nullptr,
                              "The settings you change most at the track. ENTER edits, EXIT goes "
                              "back to driving. Pick the items in CAR SETUP > Quick adjust; with "
-                             "none picked the list follows the car type. Locked in racing mode.",
+                             "none picked the list follows the car type. Items that change nothing "
+                             "as things are set now are left out (expo with a 5-pt curve, 4WS mode "
+                             "without a rear channel, ABS release with ABS off). Locked in racing "
+                             "mode.",
                              true};
 
 static void buildQuickRows()
@@ -1983,7 +2009,9 @@ static const CarRow rowsQuickSetup[] = {
 static_assert(DIM(quickNames) == QUICK_ITEMS + 1, "quick adjust names");
 SCREEN(scrQuickSetup, "QUICK ADJUST", rowsQuickSetup, false, nullptr, nullptr, nullptr, nullptr,
        "What ENTER on the Drive page shows: up to 6 settings to change at the track without the "
-       "menus. With all six at ---, the list follows the car type.");
+       "menus. With all six at ---, the list follows the car type. An item that changes nothing "
+       "as things are set now is left out of the list until it does (expo with a 5-pt curve, "
+       "gyro gain without a gyro channel).");
 SCREEN_MENU(menuCarQuickSetup, scrQuickSetup)
 
 // ================================================================ setup wizard
@@ -2238,7 +2266,7 @@ void menuCarCopy(event_t event)
           g_model.carType = type;
           if (value.empty()) g_model.deleteUserData("car");
           else g_model.setUserData("car", value.c_str());
-          carSettingsLoad();
+          carSettingsLoad(false);
           storageDirty(EE_MODEL);
           carShowPopup("COPIED", carTypeNames[type & 3]);
         }
@@ -2639,6 +2667,13 @@ void carSetupRunItem(int k, event_t event)
 {
   if (k < 0) menuModelCarSetup(event);
   else if (hubItems[k].menu) hubItems[k].menu(event);
+}
+// the rows Quick adjust shows now ("" past the last one)
+const char * carQuickLabel(int i)
+{
+  buildQuickRows();
+  collectRows(scrQuick);
+  return i < visibleCount ? visibleRows[i]->label : "";
 }
 #endif
 

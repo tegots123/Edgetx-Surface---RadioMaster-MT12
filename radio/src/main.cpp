@@ -28,6 +28,9 @@
 #include "edgetx.h"
 #if defined(CAR_FORK)
 #include "car/car.h"
+#if !defined(COLORLCD)
+#include "gui/128x64/view_main_car.h"
+#endif
 #endif
 #include "lua/lua_states.h"
 
@@ -525,6 +528,11 @@ void guiMain(event_t evt)
   // display buffer!
   //
   lcdRefreshWait();
+
+#if defined(CAR_FORK)
+  // edgetx-car: racing mode came on: no menu stays open
+  carRacingLockMenus();
+#endif
 
   if (menuEvent) {
     // we have a popupMenuActive entry or exit event

@@ -23,6 +23,7 @@
 
 #pragma once
 
+#include <stddef.h>
 #include <stdint.h>
 
 #if defined(CAR_FORK)
@@ -256,7 +257,8 @@ void carTrimLockedFeedback(uint8_t trimIdx);   // popup on a locked trim press
 void carFreezeKnobs(int16_t * pots, uint8_t count);
 
 // ---- servo test: sweep a channel (1-based) slowly while the Servos screen
-// asks for it (call at least every 200 ms); never on throttle / ESC channels
+// asks for it (call at least every 200 ms); never on a motor channel
+// (throttle, front ESC, the tank's right track)
 bool carServoTestAllowed(int16_t ch);
 void carServoTest(int16_t ch);
 
@@ -340,6 +342,19 @@ bool carProfileField(const int16_t * field);   // the setting is per profile
 void carProfileSelect(uint8_t p);              // UI task
 uint8_t carProfileDiffers(uint8_t p);          // settings where P(p+1) differs from P1
 void carProfileCopy(uint8_t from, uint8_t to);
+// a model-wide change (template): set as an edit in P1 would be, so P2 / P3
+// follow only where they held P1's value and keep their own values; the
+// active profile shows its value. Settings that are not per profile: set.
+void carSetForProfiles(int16_t * field, int16_t value);
+
+// ---- settings that change nothing as things are set now: expo while the
+// 5-point curve is in use, a function's values without its channel (or with
+// the channel taken by another function), gain 2 without its switch, ABS /
+// traction values with the function off, the other traction mode's values,
+// launch without a way to arm it. Returns why ("5-pt curve", "no channel",
+// ...), or nullptr when the setting is in use. Quick adjust leaves these
+// out; track keys and knobs show the reason instead of a value.
+const char * carSettingUnused(const CarSettings & c, const int16_t * field);
 
 // ---- telemetry for the Telemetry page, the run summary and the alarm
 struct CarTelemetry {
@@ -444,8 +459,13 @@ extern const char * const carEscModeNames[3];
 
 // settings
 void carSettingsDefaults();
-void carSettingsLoad();       // after a model load
+// after a model load; settings copied from another model (fromModelFile
+// false) leave this model's output limits alone
+void carSettingsLoad(bool fromModelFile = true);
 void carSettingsChanged();    // after an edit: saved by carPeriodic()
+// longest text the settings can take in the model file (every setting at
+// its longest value, P2 and P3 all different): the save buffer holds it
+size_t carSettingsTextMax();
 
 // mixer: q[] = channel values before limits, RESX*256 scale
 void carApplyFunctions(int32_t * q, uint8_t count);

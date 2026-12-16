@@ -94,7 +94,8 @@ static const char * const sectionNames[S_COUNT] = {
 static const char * const sectionHelp[S_COUNT] = {
   "Reverse, sub-trim (centre) and end points of each output channel are the "
   "channel's settings in the Outputs tab. On the radio: CAR SETUP > Servos, with "
-  "the output shown live and a slow test sweep.",
+  "the output shown live and a slow test sweep (never on a motor: throttle, front ESC "
+  "or a tank's right track).",
   "Dual rate and the curve shape the steering movement (a knob or a trim switch can "
   "adjust them while driving). Curve: expo, or a 5-point curve (the output at 25, 50 and "
   "75 % of the wheel, the same on both sides). Turn and return speed slow the servo. The "
@@ -155,11 +156,14 @@ static const char * const sectionHelp[S_COUNT] = {
   "line (EasyLap start or the first lap press) or by a switch, and calls each minute, "
   "30 s and the last 10 s. At time up you finish the lap you are on; then the radio "
   "shows the run summary. Racing mode: menus lock while the race runs.",
-  "While the racing switch is on, the radio's menus and pages are locked. Choose which "
-  "trims and knobs are locked too: a locked knob keeps the value it had when racing "
-  "mode came on. Leave free the ones you adjust while driving.",
+  "While the racing switch is on, the radio's menus and pages are locked; a menu that is "
+  "open when racing mode comes on closes. Choose which trims and knobs are locked too: a "
+  "locked knob keeps the value it had when racing mode came on. Leave free the ones you "
+  "adjust while driving.",
   "ENTER on the radio's Drive page opens a short list of settings to change at the "
-  "track. Pick up to six items; with none picked the list follows the car type.",
+  "track. Pick up to six items; with none picked the list follows the car type. An item "
+  "that changes nothing as things are set (expo with a 5-point curve, 4WS mode without a "
+  "rear channel, ABS release with ABS off) is left out of the list until it does.",
   "The throttle warning is always on. Battery sensor: the telemetry sensor that reads the car "
   "battery (RxBt unless you pick another). Some receivers report their own supply on RxBt "
   "instead of the pack: a steady 6 V or 7.4 V is the receiver, not the battery. Cells Auto "

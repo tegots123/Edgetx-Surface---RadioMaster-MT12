@@ -1615,6 +1615,311 @@ TEST_F(CarTest, SetupScreenEditing)
 #endif
 }
 
+// ---- December review: reset, templates and profiles, sweep, racing lock,
+// settings that do nothing, old end points, the densest setup
+
+TEST_F(CarTest, SteeringResetKeepsServoReverseAndSubTrim)
+{
+#if defined(ROTARY_ENCODER_NAVIGATION)
+  const int STEER = 1;                            // hub item "Steering"
+  LimitData * ld = limitAddress(0);               // the steering servo, CH1
+  ld->revert = 1;                                 // Servos: reversed,
+  ld->offset = makeLimitNumVal(50);               // sub-trim 5.0 %
+  ld->min = makeLimitNumVal(1000 - 800);          // end left 80 %
+  ld->max = makeLimitNumVal(900 - 1000);          // end right 90 %
+  carSettings.stDr = 70;
+  menuVerticalPosition = 0;
+  menuVerticalOffset = 0;
+  s_editMode = 0;
+  carSetupRunItem(STEER, EVT_ENTRY);
+  carSetupRunItem(STEER, EVT_ROTARY_LEFT);        // from the top to the last row: Reset
+  carSetupRunItem(STEER, EVT_KEY_BREAK(KEY_ENTER));
+  carSetupRunItem(STEER, EVT_KEY_BREAK(KEY_ENTER));   // ENTER twice
+  EXPECT_EQ(carSettings.stDr, 100);
+  EXPECT_EQ(LIMIT_MIN(ld), -1000);                // the end points Steering shows: reset
+  EXPECT_EQ(LIMIT_MAX(ld), 1000);
+  EXPECT_EQ(ld->revert, 1);                       // reverse and sub-trim (Servos): kept
+  EXPECT_EQ(LIMIT_OFS(ld), 50);
+
+  // the Servos screen shows all four: its reset clears them all
+  ld->min = makeLimitNumVal(1000 - 800);
+  menuVerticalPosition = 0;
+  carSetupRunServo(1, EVT_ENTRY);
+  carSetupRunServo(1, EVT_ROTARY_LEFT);
+  carSetupRunServo(1, EVT_KEY_BREAK(KEY_ENTER));
+  carSetupRunServo(1, EVT_KEY_BREAK(KEY_ENTER));
+  EXPECT_EQ(LIMIT_MIN(ld), -1000);
+  EXPECT_EQ(ld->revert, 0);
+  EXPECT_EQ(LIMIT_OFS(ld), 0);
+  memset(g_model.limitData, 0, sizeof(g_model.limitData));
+  menuVerticalPosition = 0;
+  s_editMode = 0;
+#else
+  GTEST_SKIP() << "no rotary encoder";
+#endif
+}
+
+TEST_F(CarTest, TemplateKeepsTrackProfiles)
+{
+  carSettings.stDr = 90;                          // P1
+  carProfileSelect(1);
+  carSettings.stDr = 70;                          // P2
+  carProfileSelect(2);
+  carSettings.stDr = 55;                          // P3
+  carSettings.thNeutBrk = 25;                     // P3's own neutral brake
+  carProfileSelect(0);
+
+  g_model.carType = CAR_TYPE_CRAWLER;
+  carApplyTemplate();
+  EXPECT_EQ(carProfile(), 0);
+  EXPECT_EQ(carSettings.stDr, 90);
+  EXPECT_EQ(carSettings.thNeutBrk, 10);           // the crawler's neutral brake
+  EXPECT_EQ(carSettings.ws4Ch, 3);
+  carProfileSelect(1);
+  EXPECT_EQ(carSettings.stDr, 70);                // not touched by the template
+  EXPECT_EQ(carSettings.thNeutBrk, 10);           // P2 had P1's value: follows
+  carProfileSelect(2);
+  EXPECT_EQ(carSettings.stDr, 55);
+  EXPECT_EQ(carSettings.thNeutBrk, 25);           // P3 keeps its own
+
+  // applied while P2 is in use: P2 stays in use, P1 keeps its values
+  carProfileSelect(1);
+  g_model.carType = CAR_TYPE_DRIFT;
+  carApplyTemplate();
+  EXPECT_EQ(carProfile(), 1);
+  EXPECT_EQ(carSettings.stDr, 70);
+  EXPECT_EQ(carSettings.gyroCh, 3);
+  carProfileSelect(0);
+  EXPECT_EQ(carSettings.stDr, 90);
+  EXPECT_EQ(carSettings.thNeutBrk, 0);            // drift: no neutral brake
+  EXPECT_EQ(carSettings.ws4Ch, 0);
+
+  // and it is all in the model file
+  carSettingsChanged();
+  carPeriodic();
+  carSettingsLoad();
+  EXPECT_EQ(carSettings.stDr, 90);
+  carProfileSelect(1);
+  EXPECT_EQ(carSettings.stDr, 70);
+  carProfileSelect(2);
+  EXPECT_EQ(carSettings.stDr, 55);
+  EXPECT_EQ(carSettings.thNeutBrk, 25);
+  memset(g_model.limitData, 0, sizeof(g_model.limitData));
+  g_model.deleteUserData("car");
+}
+
+TEST_F(CarTest, SweepNeverOnAMotorChannel)
+{
+  carSettings.escCh = 4;                          // front ESC
+  carSettings.tankCh = 5;                         // tank: right track
+  EXPECT_FALSE(carServoTestAllowed(2));           // throttle (left track)
+  EXPECT_FALSE(carServoTestAllowed(4));
+  EXPECT_FALSE(carServoTestAllowed(5));
+  EXPECT_TRUE(carServoTestAllowed(1));            // the steering servo
+  EXPECT_TRUE(carServoTestAllowed(3));
+  carServoTest(5);                                // refused: the track never moves
+  run(time_get_ms() + 50, 0, 0);
+  EXPECT_EQ(out(4), 0);
+}
+
+extern const char * carQuickLabel(int i);
+
+static bool quickShows(const char * label)
+{
+  for (int i = 0; carQuickLabel(i)[0]; i++)
+    if (!strcmp(carQuickLabel(i), label)) return true;
+  return false;
+}
+
+TEST_F(CarTest, QuickAdjustLeavesOutWhatDoesNothing)
+{
+  g_model.carType = CAR_TYPE_RACE;    // ST D/R, ST expo, brake rate, punch, ABS, traction
+  EXPECT_TRUE(quickShows("ST expo"));
+  carSettings.stCurve = 1;            // the 5-point curve replaces the expo
+  EXPECT_FALSE(quickShows("ST expo"));
+  EXPECT_TRUE(quickShows("ST D/R"));
+  EXPECT_TRUE(quickShows("All settings"));
+
+  g_model.carType = CAR_TYPE_CRAWLER; // ... 4WS mode, ESC mode
+  carSettings.ws4Ch = 3;
+  EXPECT_TRUE(quickShows("4WS mode"));
+  EXPECT_FALSE(quickShows("ESC mode"));   // no front ESC channel
+  carSettings.escCh = 4;
+  EXPECT_TRUE(quickShows("ESC mode"));
+
+  carSettings.quick1 = 10;            // picked: ABS release only
+  EXPECT_FALSE(quickShows("ABS release"));
+  carSettings.absOn = 1;
+  EXPECT_TRUE(quickShows("ABS release"));
+  g_model.carType = 0;
+}
+
+TEST_F(CarTest, KeysAndKnobsSayWhenASettingDoesNothing)
+{
+  CarSettings & c = carSettings;
+  c.key1 = CAR_KEY_ST_EXPO;
+  c.stExpo = 20;
+  carTrackKey(0, true, true);
+  EXPECT_EQ(c.stExpo, 21);                        // expo in use: it steps
+  c.stCurve = 1;                                  // the 5-point curve
+  carTrackKey(0, true, true);
+  EXPECT_EQ(c.stExpo, 21);                        // nothing changes
+  EXPECT_STREQ(carPopupValue(), "5-PT ON");       // and it says why
+  c.key2 = CAR_KEY_4WS_MODE;                      // no rear channel
+  const int16_t mode = c.ws4Mode;
+  carTrackKey(1, true, true);
+  EXPECT_EQ(c.ws4Mode, mode);
+  EXPECT_STREQ(carPopupValue(), "NO CH");
+
+  // a knob on steering expo: the popup says why instead of a value
+  ASSERT_TRUE(carKnobUsable(0));
+  c.kn1Fn = CAR_KNOB_ST_EXPO;
+  int16_t & pot = calibratedAnalogs[adcGetInputOffset(ADC_INPUT_FLEX)];
+  pot = 0;
+  run(1000, 0, 0);                                // the knob's first position
+  carPopupHide();
+  pot = 600;                                      // turned
+  run(1010, 0, 0);
+  EXPECT_STREQ(carPopupValue(), "5-PT ON");
+  pot = 0;
+
+  // the reasons
+  EXPECT_EQ(carSettingUnused(c, &c.stDr), nullptr);
+  EXPECT_EQ(carSettingUnused(c, &c.stP2), nullptr);
+  EXPECT_STREQ(carSettingUnused(c, &c.absRelease), "ABS OFF");
+  c.gyroCh = 2;                                   // the throttle's channel: taken
+  EXPECT_STREQ(carSettingUnused(c, &c.gyroGain1), "CH BUSY");
+  c.gyroCh = 3;
+  EXPECT_EQ(carSettingUnused(c, &c.gyroGain1), nullptr);
+  EXPECT_STREQ(carSettingUnused(c, &c.gyroGain2), "NO SWITCH");
+  EXPECT_STREQ(carSettingUnused(c, &c.tcCut), "TC OFF");
+  c.tcOn = 1;
+  EXPECT_EQ(carSettingUnused(c, &c.tcCut), nullptr);
+  EXPECT_STREQ(carSettingUnused(c, &c.tcRise), "PULSE ON");
+  c.tcMode = 1;
+  EXPECT_STREQ(carSettingUnused(c, &c.tcCut), "RAMP ON");
+  EXPECT_EQ(carSettingUnused(c, &c.tcRise), nullptr);
+  EXPECT_STREQ(carSettingUnused(c, &c.thLaunch), "NO SWITCH");
+  c.transSw = SWSRC_ON;                           // the trans brake arms launch too
+  EXPECT_EQ(carSettingUnused(c, &c.thLaunch), nullptr);
+}
+
+TEST_F(CarTest, RacingModeClosesOpenMenus)
+{
+  menuLevel = 0;
+  pushMenu(menuCarQuick);                         // quick adjust on the Drive page
+  pushMenu(menuCarWizard);                        // and a setup screen on it
+  s_editMode = 1;                                 // in the middle of an edit
+  carRacingLockMenus();                           // racing mode off: stays open
+  EXPECT_EQ(menuLevel, 2);
+  carSettings.raceSw = SWSRC_ON;                  // racing mode comes on
+  carRacingLockMenus();
+  EXPECT_EQ(menuLevel, 0);                        // the Drive page
+  EXPECT_EQ(s_editMode, 0);
+  EXPECT_STREQ(carPopupLabel(), "RACING MODE");
+
+  // a popup menu on the Drive page (Laps menu) closes too
+  POPUP_MENU_ADD_ITEM("Clear run");
+  EXPECT_GT(popupMenuItemsCount, 0);
+  carRacingLockMenus();
+  EXPECT_EQ(popupMenuItemsCount, 0);
+
+  // the run summary only shows: it stays
+  pushMenu(menuCarRunSummary);
+  carRacingLockMenus();
+  EXPECT_EQ(menuLevel, 1);
+  menuLevel = 0;
+  CLEAR_POPUP();
+}
+
+TEST_F(CarTest, FirstVersionSteeringEndsBecomeServoEndPoints)
+{
+  LimitData * ld = limitAddress(0);
+  ld->offset = makeLimitNumVal(50);               // sub-trim 5 %
+  // the first version: the steering scaled by stl / str before the limits
+  auto before = [](int32_t v) {
+    return (int)applyLimits(0, (v > 0 ? v * 90 / 100 : v * 80 / 100) * 256);
+  };
+  const int right = before(1024), left = before(-1024), half = before(512);
+  g_model.setUserData("car", "stl=80;str=90;sdr=95;");
+  carSettingsLoad();
+  EXPECT_EQ(carSettings.stDr, 95);
+  EXPECT_NEAR(applyLimits(0, 1024 * 256), right, 2);
+  EXPECT_NEAR(applyLimits(0, -1024 * 256), left, 2);
+  EXPECT_NEAR(applyLimits(0, 512 * 256), half, 2);
+  EXPECT_EQ(LIMIT_OFS(ld), 50);
+
+  // saved without the old keys: it happens once
+  carPeriodic();
+  UserData * ud = g_model.getUserData("car");
+  ASSERT_NE(ud, nullptr);
+  EXPECT_EQ(ud->value.find("stl"), std::string::npos) << ud->value;
+  EXPECT_EQ(ud->value.find("str"), std::string::npos) << ud->value;
+  carSettingsLoad();
+  EXPECT_NEAR(applyLimits(0, 1024 * 256), right, 2);
+
+  // settings copied from another model don't bring its end points
+  memset(g_model.limitData, 0, sizeof(g_model.limitData));
+  g_model.setUserData("car", "stl=50;str=50;");
+  carSettingsLoad(false);
+  EXPECT_EQ(LIMIT_MIN(ld), -1000);
+  EXPECT_EQ(LIMIT_MAX(ld), 1000);
+  memset(g_model.limitData, 0, sizeof(g_model.limitData));
+  g_model.deleteUserData("car");
+}
+
+TEST_F(CarTest, DensestSetupSurvivesSaveAndLoad)
+{
+  // every setting at its longest text (not its default), the longest switch
+  // name on every switch, and P2 / P3 different from P1 everywhere
+  auto digits = [](int v) { return (int)std::to_string(v).size(); };
+  auto longest = [&](int mn, int mx, int d) {
+    int v = digits(mn) >= digits(mx) ? mn : mx;
+    return v == d ? (v == mn ? mx : mn) : v;
+  };
+  static_assert(SWSRC_TELEMETRY_STREAMING <= 512, "switch range");
+#define CAR_SET(f, k, mn, mx, d) carSettings.f = longest((mn), (mx), (d));
+  CAR_SETTINGS(CAR_SET)
+#undef CAR_SET
+#define CAR_SW(f, k, mn, mx, d) \
+  if ((mn) == -512 && (mx) == 512) carSettings.f = -SWSRC_TELEMETRY_STREAMING;
+  CAR_SETTINGS(CAR_SW)
+#undef CAR_SW
+  const CarSettings p1 = carSettings;
+  carProfileSelect(1);
+#define CAR_P2(f, k, mn, mx, d) \
+  if (carProfileField(&carSettings.f)) carSettings.f = p1.f == (mn) ? (mx) : (mn);
+  CAR_SETTINGS(CAR_P2)
+#undef CAR_P2
+  const CarSettings p2 = carSettings;
+  carProfileSelect(2);
+#define CAR_P3(f, k, mn, mx, d)                                      \
+  if (carProfileField(&carSettings.f))                               \
+    carSettings.f = p1.f != (mn) + ((mx) - (mn)) / 2 ? (mn) + ((mx) - (mn)) / 2 : (mx);
+  CAR_SETTINGS(CAR_P3)
+#undef CAR_P3
+  const CarSettings p3 = carSettings;
+  carProfileSelect(0);
+  EXPECT_EQ(carProfileDiffers(1), carProfileDiffers(2));
+
+  carSettingsChanged();
+  carPeriodic();
+  UserData * ud = g_model.getUserData("car");
+  ASSERT_NE(ud, nullptr);
+  EXPECT_GT(ud->value.size(), 2048u);             // more than the old buffer held
+  EXPECT_LE(ud->value.size(), carSettingsTextMax());
+
+  carSettingsDefaults();
+  carSettingsLoad();
+  EXPECT_EQ(memcmp(&p1, &carSettings, sizeof(p1)), 0);
+  carProfileSelect(1);
+  EXPECT_EQ(memcmp(&p2, &carSettings, sizeof(p2)), 0);
+  carProfileSelect(2);
+  EXPECT_EQ(memcmp(&p3, &carSettings, sizeof(p3)), 0);
+  carProfileSelect(0);
+  g_model.deleteUserData("car");
+}
+
 static void shot(const std::string & dir, const std::string & name)
 {
   lcdRefresh();
@@ -2140,6 +2445,51 @@ TEST_F(CarTest, Screenshots)
     carSetupRunItem(k, 0);
     shot(dir, "setup_traction_ramp");
   }
+  carSettings.tcOn = carSettings.tcMode = 0;
+
+  // the 5-point steering curve replaces the expo on the Drive pages, and a
+  // trim set to steering expo says why it does nothing
+  carSettings.stCurve = 1;
+  for (uint8_t type : {(uint8_t)CAR_TYPE_RACE, (uint8_t)CAR_TYPE_DRIFT}) {
+    g_model.carType = type;
+    carSettings.gyroCh = type == CAR_TYPE_DRIFT ? 3 : 0;
+    run(5020, 0, 0);
+    lcdClear();
+    drawCarMainView(CAR_VIEW_DRIVE);
+    shot(dir, std::string("main_") + carTypeNames[type] + "_5pt");
+  }
+  g_model.carType = 0;
+  carSettings.gyroCh = 0;
+  carSettings.key1 = CAR_KEY_ST_EXPO;
+  carTrackKey(0, true, true);
+  lcdClear();
+  drawCarMainView(CAR_VIEW_DRIVE);
+  shot(dir, "main_Race_unused_key");
+  carPopupHide();
+  carSettings.key1 = 0;
+  carSettings.stCurve = 0;
+
+  // the Servos screen of the throttle channel: no sweep on a motor
+  lcdClear();
+  menuVerticalPosition = 0;
+  menuVerticalOffset = 0;
+  s_editMode = 0;
+  carSetupRunServo(2, EVT_ENTRY);
+  lcdClear();
+  carSetupRunServo(2, 0);
+  shot(dir, "servo_ch2_motor");
+
+  // racing mode comes on with quick adjust open: back to the Drive page
+  menuLevel = 0;
+  pushMenu(menuCarQuick);
+  carSettings.raceSw = SWSRC_ON;
+  carRacingLockMenus();
+  lcdClear();
+  drawCarMainView(CAR_VIEW_DRIVE);
+  shot(dir, "main_Race_racing_locked");
+  carSettings.raceSw = SWSRC_NONE;
+  carPopupHide();
+  menuLevel = 0;
 }
 
 #endif  // CAR_FORK

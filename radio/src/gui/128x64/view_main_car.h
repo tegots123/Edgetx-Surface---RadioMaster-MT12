@@ -44,6 +44,10 @@ void menuCarAllLaps(event_t event);
 // run summary: laps, best, average, lowest battery, highest temperature, top speed
 void menuCarRunSummary(event_t event);
 
+// racing mode came on: close the menus, popup menus and Lua tools that are
+// open (Drive page only). Called by the GUI loop before each frame.
+void carRacingLockMenus();
+
 // Drive page ENTER: quick adjust; setup wizard; copy from another model
 void menuCarQuick(event_t event);
 void menuCarWizard(event_t event);

@@ -342,8 +342,11 @@ static void drawCarRacePage()
   lcdDrawNumber(lcdNextPos + 3, 58, carSteerDr(), SMLSIZE);
   lcdDrawChar(lcdNextPos, 58, '%', SMLSIZE);
 
-  lcdDrawText(46, 58, "EXP", SMLSIZE);
-  {
+  if (carEffectiveSettings().stCurve) {
+    // the 5-point curve shapes the steering (CAR SETUP's expo is not used)
+    lcdDrawText(46, 58, "CRV 5-PT", SMLSIZE);
+  } else {
+    lcdDrawText(46, 58, "EXP", SMLSIZE);
     int ex = carSteerExpo();
     if (ex > 0) lcdDrawChar(lcdNextPos + 3, 58, '+', SMLSIZE);
     lcdDrawNumber(lcdNextPos + (ex > 0 ? 0 : 3), 58, ex, SMLSIZE);
@@ -587,9 +590,12 @@ static void drawCarDriftPage()
   }
   lcdDrawSolidVerticalLine(66, 11, 26);
 
-  // steering expo, big
-  lcdDrawText(71, 12, "ST EXP", SMLSIZE);
-  {
+  // steering expo, big (or the 5-point curve, which replaces it)
+  if (c.stCurve) {
+    lcdDrawText(71, 12, "ST CURVE", SMLSIZE);
+    lcdDrawText(71, 19, "5-PT", DBLSIZE);
+  } else {
+    lcdDrawText(71, 12, "ST EXP", SMLSIZE);
     int ex = carSteerExpo();
     if (ex) snprintf(buf, sizeof(buf), "%+d", ex);
     else snprintf(buf, sizeof(buf), "0");
@@ -897,6 +903,36 @@ void menuCarAllLaps(event_t event)
       lcdDrawText(LCD_W - 1, y, buf, SMLSIZE | RIGHT);
     }
   }
+}
+
+// ---------------------------------------------------------------- racing lock
+
+// Racing mode locks the menus. When it comes on while a menu, a popup menu
+// or a Lua tool is open, they close and the Drive page shows, so nothing is
+// left to edit. The run summary only shows: it may stay.
+void carRacingLockMenus()
+{
+  if (!carRacingMode()) return;
+  bool lua = false;
+#if defined(LUA)
+  lua = scriptInternalData[0].reference == SCRIPT_STANDALONE;
+#endif
+  const bool menus = menuLevel > 0 && !(menuLevel == 1 && menuHandlers[1] == menuCarRunSummary);
+  if (!menus && !lua && popupMenuItemsCount == 0) return;
+
+#if defined(LUA)
+  if (lua) {                          // as a long EXIT does
+    luaEmptyEventBuffer();
+    luaState = INTERPRETER_RELOAD_PERMANENT_SCRIPTS;
+  }
+#endif
+  CLEAR_POPUP();                      // popup menus and the menus' questions
+  warningResult = 0;
+  s_editMode = 0;
+  if (menus)
+    while (menuLevel > 0) popMenu();
+  killAllEvents();
+  carShowPopup("RACING MODE", "LOCKED");
 }
 
 // ---------------------------------------------------------------- popup

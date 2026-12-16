@@ -61,7 +61,7 @@ telemetry and spoken messages are there for race day.
 | **Grip** | ABS (optionally only with the wheel turned) and traction control (pulse or ramp). |
 | **Drivetrain** | 4-wheel steering (front, counter, crab, rear), dual ESC (4WD, front, rear), gyro gain, brake mix on two channels, tank/skid-steer mix. |
 | **Accessories** | Four aux channels (switch, knob or trims; position, toggle or momentary; speed) and lights: front and rear steady or blinking, brake, reverse, turn signals, hazard. |
-| **Driver controls** | Track keys on the trims, settings on the knobs, quick adjust, racing mode that locks the menus and the trims and knobs you choose, three track profiles. |
+| **Driver controls** | Track keys on the trims, settings on the knobs, quick adjust (only settings that do something as the car is set), racing mode that closes and locks the menus and locks the trims and knobs you choose, three track profiles. |
 | **Laps and racing** | EasyLap built in, a lap key or lap switch, lap target and lap voice, a race timer with calls, a run summary, lap and run logs with the chassis setup in use. |
 | **Telemetry** | Car battery with cell count and alarm, receiver supply alarm, a telemetry page (temperatures, rpm, speed, current, capacity), temperature alarm, speak on a switch, spoken messages. |
 | **Setup tools** | Setup wizard, car-type templates, copy settings from another model, model list sorted by car type, chassis setup sheets with history and gearing (Lua tool). |
@@ -94,7 +94,7 @@ Every picture below was drawn by the firmware itself in the automated tests (the
 | Quick adjust (race) | Quick adjust (bash) | Quick adjust (crawler) |
 |---|---|---|
 | ![Quick adjust, race](docs/car/quick-adjust.png) | ![Quick adjust, bash](docs/car/quick-adjust-bash.png) | ![Quick adjust, crawler](docs/car/quick-adjust-crawler.png) |
-| ENTER on the Drive page: the settings you change most, EXIT back to driving. | Each car type has its own list, or pick your six. | Steering, rates, neutral brake, 4WS and ESC mode for a crawler. |
+| ENTER on the Drive page: the settings you change most, EXIT back to driving. | Each car type has its own list, or pick your six. | Steering, rates, neutral brake and 4WS mode for a crawler (ESC mode once a front ESC is set: settings that do nothing are left out). |
 | **Quick adjust (drift)** | **Value pop-up** | **Launch armed** |
 | ![Quick adjust, drift](docs/car/quick-adjust-drift.png) | ![Track key popup](docs/car/track-key-popup.png) | ![Launch armed](docs/car/launch-armed.png) |
 | Gyro gain first for a drift car. | A trim, knob or alarm shows its new value in large text. | LAUNCH under the timer while launch control is armed. |
@@ -197,7 +197,7 @@ order follows the car type.
 | Servos | Servo | Channels |
 |---|---|---|
 | ![Servos](docs/car/servos.png) | ![Servo](docs/car/servo.png) | ![Channels](docs/car/setup-channels.png) |
-| Every channel's reverse, sub-trim and end points. | One servo with its live output and a slow test sweep. | The steering and throttle channels. |
+| Every channel's reverse, sub-trim and end points. | One servo with its live output and a slow test sweep (never on a motor channel). | The steering and throttle channels. |
 | **Template** | **Copy from model** | |
 | ![Template](docs/car/template.png) | ![Copy from model](docs/car/copy-model.png) | |
 | Channel names and presets for the car type. | Copies another model's car settings (here the test card has no other model). | |

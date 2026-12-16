@@ -73,8 +73,9 @@ with Steering, 4WS, Lights and Aux; a drift car with Gyro.
 ENTER opens the function's own screen, EXIT goes back. **Long ENTER** on a line or screen shows
 its help. Screens that shape the outputs show a live preview on the right while you edit. A
 line marked on the left differs from the default, and **Reset** (ENTER twice) at the end of a
-screen puts that screen back to defaults. Rows that don't apply are hidden (a channel set to OFF
-hides its settings).
+screen puts that screen's own settings back to defaults (Steering resets the steering end points
+it shows, not the servo's reverse or sub-trim, which belong to Servos). Rows that don't apply
+are hidden (a channel set to OFF hides its settings).
 
 | Steering | Throttle | Neutral / engine |
 |---|---|---|
@@ -91,7 +92,7 @@ hides its settings).
 | Two brake channels, each with rate, delay and ABS on or off. | Left and right track (skid steer). | Front, rear, brake, reverse, turn signals, hazard; the car drawing shows what is on. |
 | **Aux channels** | **Aux A1** | **Servos** |
 | ![Aux channels](docs/car/aux-list.png) | ![Aux A1](docs/car/aux-channel.png) | ![Servo](docs/car/servo.png) |
-| Four spare channels, with source and live output. | Switch, knob or trims; position, toggle or momentary; speed. | Reverse, sub-trim, end points, live output and a slow test sweep. |
+| Four spare channels, with source and live output. | Switch, knob or trims; position, toggle or momentary; speed. | Reverse, sub-trim, end points, live output and a slow test sweep (never on a motor: throttle, front ESC, a tank's right track). |
 | **Profiles** | **Telemetry** | **Race timer** |
 | ![Profiles](docs/car/profiles.png) | ![Telemetry setup](docs/car/telemetry-setup.png) | ![Race timer](docs/car/race-timer.png) |
 | Profile switch, active profile, what each differs in. | Temperature alarm, gearing for speed from rpm, what to speak. | Length, start, racing mode while it runs. |
@@ -119,8 +120,11 @@ screens with per-profile settings, the title shows the profile you are editing (
 
 All car settings are saved in the model file (User Data entry `car`). Only values that differ
 from the default are written, switches by name like the rest of the model file, and profiles 2
-and 3 only where they differ from profile 1. With default values the car layer changes nothing
-in the outputs.
+and 3 only where they differ from profile 1. The space for them holds every setting at its
+longest value in all three profiles, so nothing is ever left out. Models from the very first
+car build kept the steering end points as car settings; they move to the steering servo's end
+points (Servos) the first time the model loads, with the same travel. With default values the
+car layer changes nothing in the outputs.
 
 ---
 
@@ -183,14 +187,22 @@ share a channel with each other, and the brightest wins.
 - **Knobs**: each pot can set forward rate, brake rate, punch, neutral brake, gyro gain, 4WS
   rate, ESC rate, ABS release, traction cut, steering D/R or steering expo, between a min and
   a max. Only inputs that are pots or sliders can be knobs (on the MT12: S1 and S2). Two knobs
-  can't share a function; a trim switch on a setting a knob controls says **KNOB S1**.
+  can't share a function; a trim switch on a setting a knob controls says **KNOB S1**. A trim
+  or knob on a setting that does nothing as the car is set says why instead of a value:
+  **5-PT ON** (steering or throttle expo while the 5-point curve is in use), **NO CH** (4WS or
+  ESC mode, gyro gain without its channel), **CH BUSY**, **NO SWITCH** (gyro gain 2),
+  **ABS OFF**, **TC OFF**, **RAMP ON** / **PULSE ON** (the other traction mode's values).
 - **Quick adjust**: ENTER on the Drive page opens a short list of the settings you change most
   at the track; EXIT goes back to driving. Pick six items in CAR SETUP > Quick adjust, or leave
-  them empty and the list follows the car type.
+  them empty and the list follows the car type. An item that does nothing as the car is set is
+  left out until it does: steering expo while the 5-point curve is in use, 4WS or ESC mode
+  without its channel, gyro gain without the gyro channel, ABS release with ABS off, traction
+  values with traction off or in the other mode, launch throttle without a way to arm it.
 - **Racing mode**: on its switch (or while the race timer runs, if set) the menus and pages
-  lock. You choose which trims and knobs it locks too: a knob left free (for example S1 on
-  steering D/R) keeps working while racing, a locked knob holds the value it had. A trim set
-  as the Lap key is never locked.
+  lock. A menu, a popup menu or a Lua tool that is open when racing mode comes on closes, back
+  to the Drive page (the run summary after a race stays). You choose which trims and knobs it
+  locks too: a knob left free (for example S1 on steering D/R) keeps working while racing, a
+  locked knob holds the value it had. A trim set as the Lap key is never locked.
 
 | Quick adjust | Quick adjust, crawler |
 |---|---|
@@ -208,6 +220,8 @@ ABS, traction, gyro gains and lap target. Everything else (channels, lights, aux
 - Every screen edits the profile in use; the title of those screens and the Drive page show it.
 - P2 and P3 start as copies of P1 and follow P1 until you change them; **Same as P1** puts a
   profile back. The Profiles screen counts how many settings each one changes.
+- A **template** only changes what it sets (channels, 4WS, ESC, gyro, brake mix, neutral brake,
+  lap voice): P2 and P3 keep every value they have of their own.
 
 | Profiles | Steering in P2 | Drive page in P2 |
 |---|---|---|
