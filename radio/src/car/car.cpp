@@ -489,6 +489,11 @@ static bool swAllows(int16_t sw)        // no switch = always, else switch activ
   return sw == SWSRC_NONE || getSwitch(sw);
 }
 
+bool carGyroGain2(const CarSettings & c)
+{
+  return swOn(c.gyroSw);
+}
+
 static int32_t pct(int32_t x, int32_t p)  // x * p / 100
 {
   return x * p / 100;
@@ -614,7 +619,7 @@ static int16_t * knobTarget(CarSettings & e, int16_t fn, int & mn, int & mx)
     case CAR_KNOB_PUNCH: mx = 30; return &e.thPunch;
     case CAR_KNOB_NEUT_BRAKE: mx = 50; return &e.thNeutBrk;
     case CAR_KNOB_GYRO:
-      return (e.gyroSw != SWSRC_NONE && getSwitch(e.gyroSw)) ? &e.gyroGain2 : &e.gyroGain1;
+      return carGyroGain2(e) ? &e.gyroGain2 : &e.gyroGain1;
     case CAR_KNOB_4WS_RATE: return &e.ws4Rate;
     case CAR_KNOB_ESC_RATE: return &e.escRate;
     case CAR_KNOB_ABS_RELEASE: return &e.absRelease;
@@ -1193,7 +1198,7 @@ void carApplyFunctionsAt(int32_t * q, uint8_t count, uint32_t now, int32_t wheel
 
   // gyro gain on its own channel
   if (carChannelOwned(c, &c.gyroCh) && c.gyroCh <= count) {
-    int16_t gain = swOn(c.gyroSw) ? c.gyroGain2 : c.gyroGain1;
+    int16_t gain = carGyroGain2(c) ? c.gyroGain2 : c.gyroGain1;
     q[c.gyroCh - 1] = pct(RESX, gain) * 256;
   }
 
@@ -1436,7 +1441,7 @@ static void playKeyFeedback(uint8_t fn)
     case CAR_KEY_PUNCH: playNumber(c.thPunch, UNIT_PERCENT, 0, 0); break;
     case CAR_KEY_NEUT_BRAKE: playNumber(c.thNeutBrk, UNIT_PERCENT, 0, 0); break;
     case CAR_KEY_GYRO:
-      playNumber(swOn(c.gyroSw) ? c.gyroGain2 : c.gyroGain1, UNIT_PERCENT, 0, 0);
+      playNumber(carGyroGain2(c) ? c.gyroGain2 : c.gyroGain1, UNIT_PERCENT, 0, 0);
       break;
     case CAR_KEY_LAP_TARGET: playNumber(c.lapTarget, UNIT_SECONDS, PREC2, 0); break;
     default: break;
@@ -1471,7 +1476,7 @@ bool carTrackKey(uint8_t trimIdx, bool up, bool first)
       case CAR_KEY_TH_BRAKE: target = &c.thBrkRate; break;
       case CAR_KEY_PUNCH: target = &c.thPunch; break;
       case CAR_KEY_NEUT_BRAKE: target = &c.thNeutBrk; break;
-      case CAR_KEY_GYRO: target = swOn(c.gyroSw) ? &c.gyroGain2 : &c.gyroGain1; break;
+      case CAR_KEY_GYRO: target = carGyroGain2(c) ? &c.gyroGain2 : &c.gyroGain1; break;
       case CAR_KEY_4WS_MODE: target = &c.ws4Mode; break;
       case CAR_KEY_ESC_MODE: target = &c.escMode; break;
       default: break;
@@ -1535,7 +1540,7 @@ bool carTrackKey(uint8_t trimIdx, bool up, bool first)
       break;
 
     case CAR_KEY_GYRO:
-      if (swOn(c.gyroSw)) {
+      if (carGyroGain2(c)) {
         c.gyroGain2 = stepSetting(c.gyroGain2, up, 0, 100);
         showPopupNum("Gyro gain 2", c.gyroGain2, "%");
       } else {

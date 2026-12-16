@@ -97,7 +97,7 @@ Every picture below was drawn by the firmware itself in the automated tests (the
 | ENTER on the Drive page: the settings you change most, EXIT back to driving. | Each car type has its own list, or pick your six. | Steering, rates, neutral brake and 4WS mode for a crawler (ESC mode once a front ESC is set: settings that do nothing are left out). |
 | **Quick adjust (drift)** | **Value pop-up** | **Launch armed** |
 | ![Quick adjust, drift](docs/car/quick-adjust-drift.png) | ![Track key popup](docs/car/track-key-popup.png) | ![Launch armed](docs/car/launch-armed.png) |
-| Gyro gain first for a drift car. | A trim, knob or alarm shows its new value in large text. | LAUNCH under the timer while launch control is armed. |
+| The gyro gain in use first for a drift car (G1, or G2 while the gain switch is on). | A trim, knob or alarm shows its new value in large text. | LAUNCH under the timer while launch control is armed. |
 | **Track profile** | | |
 | ![Profile on the Drive page](docs/car/drive-profile.png) | | |
 | The profile in use (P1..P3) under the timer. | | |

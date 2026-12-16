@@ -75,7 +75,8 @@ static const QStringList & raceLenNames()
 static const QStringList quickNames = {
   "---", "ST D/R", "ST expo", "Fwd rate", "Brake rate", "Fwd expo", "Brake expo", "Punch",
   "Neutral brk", "ABS", "ABS release", "Traction", "TC cut", "TC rise", "Gyro gain 1",
-  "Gyro gain 2", "4WS mode", "ESC mode", "Lap target", "Turn speed", "Launch thr"};
+  "Gyro gain 2", "4WS mode", "ESC mode", "Lap target", "Turn speed", "Launch thr",
+  "Gyro G1/G2"};
 static const QStringList carTypeNames = {"Race", "Bash", "Crawler", "Drift"};
 static const QStringList cellNames = {"Auto", "1S", "2S", "3S", "4S", "5S", "6S", "7S", "8S"};
 
@@ -161,9 +162,11 @@ static const char * const sectionHelp[S_COUNT] = {
   "locked knob keeps the value it had when racing mode came on. Leave free the ones you "
   "adjust while driving.",
   "ENTER on the radio's Drive page opens a short list of settings to change at the "
-  "track. Pick up to six items; with none picked the list follows the car type. An item "
-  "that changes nothing as things are set (expo with a 5-point curve, 4WS mode without a "
-  "rear channel, ABS release with ABS off) is left out of the list until it does.",
+  "track. Pick up to six items; with none picked the list follows the car type. Gyro "
+  "G1/G2 edits the gyro gain in use (G2 while the gain switch is on, G1 otherwise); Gyro "
+  "gain 1 and 2 always edit that gain. An item that changes nothing as things are set "
+  "(expo with a 5-point curve, 4WS mode without a rear channel, ABS release with ABS off) "
+  "is left out of the list until it does.",
   "The throttle warning is always on. Battery sensor: the telemetry sensor that reads the car "
   "battery (RxBt unless you pick another). Some receivers report their own supply on RxBt "
   "instead of the pack: a steady 6 V or 7.4 V is the receiver, not the battery. Cells Auto "

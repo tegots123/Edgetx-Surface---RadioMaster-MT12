@@ -1754,6 +1754,54 @@ TEST_F(CarTest, QuickAdjustLeavesOutWhatDoesNothing)
   g_model.carType = 0;
 }
 
+TEST_F(CarTest, QuickAdjustGyroFollowsTheGainSwitch)
+{
+#if defined(ROTARY_ENCODER_NAVIGATION)
+  g_model.carType = CAR_TYPE_DRIFT;               // the gyro gain in use comes first
+  carSettings.gyroCh = 3;
+  carSettings.gyroGain1 = 40;
+  carSettings.gyroGain2 = 70;
+  carSettings.gyroSw = -SWSRC_ON;                 // a gain switch, off: G1
+  EXPECT_STREQ(carQuickLabel(0), "Gyro G1");
+  menuVerticalPosition = 0;
+  menuVerticalOffset = 0;
+  s_editMode = 0;
+  menuCarQuick(EVT_ENTRY);
+  menuCarQuick(EVT_KEY_BREAK(KEY_ENTER));         // edit the first row
+  EXPECT_GT(s_editMode, 0);
+  menuCarQuick(EVT_ROTARY_RIGHT);
+  const int16_t g1 = carSettings.gyroGain1;
+  EXPECT_GT(g1, 40);
+  EXPECT_EQ(carSettings.gyroGain2, 70);
+
+  carSettings.gyroSw = SWSRC_ON;                  // the switch now selects G2
+  menuCarQuick(EVT_ROTARY_RIGHT);                 // the same row edits G2
+  EXPECT_GT(carSettings.gyroGain2, 70);
+  EXPECT_EQ(carSettings.gyroGain1, g1);
+  EXPECT_STREQ(carQuickLabel(0), "Gyro G2");
+  menuCarQuick(EVT_KEY_BREAK(KEY_ENTER));         // done
+  s_editMode = 0;
+
+  // a gyro trim and the Drift page follow the same switch
+  EXPECT_TRUE(carGyroGain2(carSettings));
+  carSettings.key1 = CAR_KEY_GYRO;
+  const int16_t g2 = carSettings.gyroGain2;
+  carTrackKey(0, true, true);
+  EXPECT_EQ(carSettings.gyroGain2, g2 + 1);
+  EXPECT_EQ(carSettings.gyroGain1, g1);
+
+  // the fixed items still edit their own gain
+  carSettings.quick1 = 14;                        // Gyro gain 1
+  EXPECT_STREQ(carQuickLabel(0), "Gyro gain 1");
+  carSettings.quick1 = 21;                        // Gyro G1/G2
+  EXPECT_STREQ(carQuickLabel(0), "Gyro G2");
+  g_model.carType = 0;
+  menuVerticalPosition = 0;
+#else
+  GTEST_SKIP() << "no rotary encoder";
+#endif
+}
+
 TEST_F(CarTest, KeysAndKnobsSayWhenASettingDoesNothing)
 {
   CarSettings & c = carSettings;
@@ -2106,6 +2154,18 @@ TEST_F(CarTest, Screenshots)
     lcdClear();
     menuCarQuick(0);
     shot(dir, std::string("quick_") + carTypeNames[type]);
+  }
+  // drift with the gain switch on: the first row edits gain 2
+  {
+    const int16_t sw = carSettings.gyroSw;
+    carSettings.gyroSw = SWSRC_ON;
+    lcdClear();
+    menuVerticalPosition = 0;
+    menuCarQuick(EVT_ENTRY);
+    lcdClear();
+    menuCarQuick(0);
+    shot(dir, "quick_Drift_G2");
+    carSettings.gyroSw = sw;
   }
   g_model.carType = 0;
 

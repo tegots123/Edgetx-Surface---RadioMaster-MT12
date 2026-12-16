@@ -113,7 +113,7 @@ Conflicts are usually in the few EdgeTX files with `CAR_FORK` blocks: keep both 
 | 22 | 5-point curves, brake speed, ABS by steering, trans brake, launch profile, second steering servo with Ackermann, brake mix delay/ABS and a second brake channel, tank mix, aux channels, lights | Done |
 | 23 | Track profiles, Telemetry page, temperature alarm, speak telemetry | Done |
 | 24 | Default branch `car/main`, weekly EdgeTX update pull request, release workflow (drafts) | Done |
-| 25 | Fixes: reset per screen keeps other screens' settings, templates keep P2/P3, no sweep on any motor, racing mode closes open menus and Lua tools, settings that do nothing left out of quick adjust (keys and knobs say why), first-version end points moved to the servo limits, save space for the densest setup | Done |
+| 25 | Fixes: reset per screen keeps other screens' settings, templates keep P2/P3, no sweep on any motor, racing mode closes open menus and Lua tools, settings that do nothing left out of quick adjust (keys and knobs say why), first-version end points moved to the servo limits, save space for the densest setup, quick adjust Gyro G1/G2 (the gain in use, first on a drift car) | Done |
 | 26 | Testing on a real MT12 and car; first release | To do |
 | 27 | Translated strings | Not planned for now |
 

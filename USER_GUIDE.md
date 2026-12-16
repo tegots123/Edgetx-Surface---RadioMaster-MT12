@@ -194,8 +194,10 @@ share a channel with each other, and the brightest wins.
   **ABS OFF**, **TC OFF**, **RAMP ON** / **PULSE ON** (the other traction mode's values).
 - **Quick adjust**: ENTER on the Drive page opens a short list of the settings you change most
   at the track; EXIT goes back to driving. Pick six items in CAR SETUP > Quick adjust, or leave
-  them empty and the list follows the car type. An item that does nothing as the car is set is
-  left out until it does: steering expo while the 5-point curve is in use, 4WS or ESC mode
+  them empty and the list follows the car type. **Gyro G1/G2** (first on a drift car) edits the
+  gyro gain in use: G2 while the gain switch is on, G1 otherwise, so a change always acts at
+  once (*Gyro gain 1* and *Gyro gain 2* can also be picked, to edit one gain whatever the
+  switch). An item that does nothing as the car is set is left out until it does: steering expo while the 5-point curve is in use, 4WS or ESC mode
   without its channel, gyro gain without the gyro channel, ABS release with ABS off, traction
   values with traction off or in the other mode, launch throttle without a way to arm it.
 - **Racing mode**: on its switch (or while the race timer runs, if set) the menus and pages

@@ -300,6 +300,10 @@ CarChannelUser carChannelUser(const CarSettings & c, int16_t ch, const int16_t *
 // a function's channel is set and it owns it (it will be applied)
 bool carChannelOwned(const CarSettings & c, const int16_t * chField);
 
+// the gyro gain in use: gain 2 while its switch is on, else gain 1 (the
+// mixer, the Drift page, a gyro knob or trim and quick adjust all follow it)
+bool carGyroGain2(const CarSettings & c);
+
 // which knob (0..3) or trim switch (0..4) sets a car setting, -1 = none.
 // Two knobs on the same function: the first one (lowest S number) wins.
 int8_t carKnobFor(const int16_t * field);

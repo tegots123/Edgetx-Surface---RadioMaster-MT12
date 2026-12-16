@@ -580,7 +580,7 @@ static void drawCarDriftPage()
   if (carChannelValid(c.gyroCh) && !carChannelOwned(c, &c.gyroCh)) {
     lcdDrawText(2, 19, "BUSY", DBLSIZE);
   } else if (carChannelValid(c.gyroCh)) {
-    bool g2 = c.gyroSw != SWSRC_NONE && getSwitch(c.gyroSw);
+    const bool g2 = carGyroGain2(c);
     snprintf(buf, sizeof(buf), "%d", g2 ? c.gyroGain2 : c.gyroGain1);
     lcdDrawText(2, 19, buf, DBLSIZE);
     lcdDrawChar(lcdNextPos + 1, 26, '%', SMLSIZE);

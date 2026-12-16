@@ -1939,14 +1939,20 @@ static const CarRow quickItems[] = {
   {ROW_NUM,    "Lap target", C(lapTarget), 0, 9999, 2, "s", "OFF"},
   {ROW_NUM,    "Turn speed", C(stTurnSpd), 0, 100, 2, "s", "OFF"},
   {ROW_NUM,    "Launch thr", C(thLaunch), 0, 100, 0, "%", "OFF"},
+  // the gyro gain in use: G1, or G2 while the gain switch is on (the row
+  // follows the switch while the list is open)
+  {ROW_NUM,    "Gyro G1", C(gyroGain1), 0, 100, 0, "%"},
 };
 static constexpr uint8_t QUICK_ITEMS = DIM(quickItems);
+static constexpr uint8_t QUICK_GYRO = 21;   // "Gyro G1/G2" (item numbers are saved: append only)
+static_assert(QUICK_GYRO <= QUICK_ITEMS, "quick adjust: gyro gain in use");
 
 // names for the setup screen: "---" then the items
 static const char * const quickNames[] = {
   "---", "ST D/R", "ST expo", "Fwd rate", "Brake rate", "Fwd expo", "Brake expo", "Punch",
   "Neutral brk", "ABS", "ABS release", "Traction", "TC cut", "TC rise", "Gyro gain 1",
   "Gyro gain 2", "4WS mode", "ESC mode", "Lap target", "Turn speed", "Launch thr",
+  "Gyro G1/G2",
 };
 
 // the car type's list when nothing is picked (item numbers, 1-based)
@@ -1954,10 +1960,11 @@ static const uint8_t quickByType[CAR_TYPE_COUNT][6] = {
   {1, 2, 4, 7, 9, 11},      // race: steering, brake, punch, ABS, traction
   {1, 3, 4, 8, 11, 9},      // bash
   {1, 3, 8, 16, 17, 4},     // crawler: 4WS and ESC modes
-  {14, 1, 2, 3, 11, 4},     // drift: gyro first
+  {QUICK_GYRO, 1, 2, 3, 11, 4},   // drift: the gyro gain in use first
 };
 
 static CarRow quickRows[7];
+static uint8_t quickRowItem[7];   // each row's item number
 
 // items that change nothing as things are set now are left out: steering
 // expo while the 5-pt curve is on, 4WS mode without a rear channel, ABS
@@ -1970,10 +1977,11 @@ static bool quickFilter(const CarRow & r)
 static CarScreen scrQuick = {"QUICK ADJUST", quickRows, 0, false, nullptr, nullptr, quickFilter, nullptr,
                              "The settings you change most at the track. ENTER edits, EXIT goes "
                              "back to driving. Pick the items in CAR SETUP > Quick adjust; with "
-                             "none picked the list follows the car type. Items that change nothing "
-                             "as things are set now are left out (expo with a 5-pt curve, 4WS mode "
-                             "without a rear channel, ABS release with ABS off). Locked in racing "
-                             "mode.",
+                             "none picked the list follows the car type. Gyro G1/G2 is the gain in "
+                             "use: G2 while the gain switch is on, G1 otherwise. Items that change "
+                             "nothing as things are set now are left out (expo with a 5-pt curve, "
+                             "4WS mode without a rear channel, ABS release with ABS off). Locked in "
+                             "racing mode.",
                              true};
 
 static void buildQuickRows()
@@ -1985,33 +1993,51 @@ static void buildQuickRows()
   uint8_t n = 0;
   for (int i = 0; i < 6; i++) {
     int item = any ? q[i] : quickByType[g_model.carType < CAR_TYPE_COUNT ? g_model.carType : 0][i];
-    if (item >= 1 && item <= QUICK_ITEMS) quickRows[n++] = quickItems[item - 1];
+    if (item >= 1 && item <= QUICK_ITEMS) {
+      quickRowItem[n] = item;
+      quickRows[n++] = quickItems[item - 1];
+    }
   }
+  quickRowItem[n] = 0;
   quickRows[n] = {ROW_LINK, "All settings", nullptr, 0, 0, 0, nullptr, nullptr, nullptr, nullptr,
                   menuModelCarSetup};
   scrQuick.count = n + 1;
 }
 
+// Gyro G1/G2 edits the gain in use: it follows the gain switch, also while
+// the list is open (flip the switch, the row edits the other gain)
+static void followGyroGain()
+{
+  const bool g2 = carGyroGain2(carSettings);
+  for (uint8_t i = 0; i < scrQuick.count; i++) {
+    if (quickRowItem[i] != QUICK_GYRO) continue;
+    quickRows[i].field = g2 ? &carSettings.gyroGain2 : &carSettings.gyroGain1;
+    quickRows[i].label = g2 ? "Gyro G2" : "Gyro G1";
+  }
+}
+
 void menuCarQuick(event_t event)
 {
   if (event == EVT_ENTRY) buildQuickRows();
+  followGyroGain();
   runCarScreen(event, scrQuick);
 }
 
 static const CarRow rowsQuickSetup[] = {
-  {ROW_CHOICE, "Item 1", C(quick1), 0, 20, 0, nullptr, nullptr, quickNames},
-  {ROW_CHOICE, "Item 2", C(quick2), 0, 20, 0, nullptr, nullptr, quickNames},
-  {ROW_CHOICE, "Item 3", C(quick3), 0, 20, 0, nullptr, nullptr, quickNames},
-  {ROW_CHOICE, "Item 4", C(quick4), 0, 20, 0, nullptr, nullptr, quickNames},
-  {ROW_CHOICE, "Item 5", C(quick5), 0, 20, 0, nullptr, nullptr, quickNames},
-  {ROW_CHOICE, "Item 6", C(quick6), 0, 20, 0, nullptr, nullptr, quickNames},
+  {ROW_CHOICE, "Item 1", C(quick1), 0, QUICK_ITEMS, 0, nullptr, nullptr, quickNames},
+  {ROW_CHOICE, "Item 2", C(quick2), 0, QUICK_ITEMS, 0, nullptr, nullptr, quickNames},
+  {ROW_CHOICE, "Item 3", C(quick3), 0, QUICK_ITEMS, 0, nullptr, nullptr, quickNames},
+  {ROW_CHOICE, "Item 4", C(quick4), 0, QUICK_ITEMS, 0, nullptr, nullptr, quickNames},
+  {ROW_CHOICE, "Item 5", C(quick5), 0, QUICK_ITEMS, 0, nullptr, nullptr, quickNames},
+  {ROW_CHOICE, "Item 6", C(quick6), 0, QUICK_ITEMS, 0, nullptr, nullptr, quickNames},
 };
 static_assert(DIM(quickNames) == QUICK_ITEMS + 1, "quick adjust names");
 SCREEN(scrQuickSetup, "QUICK ADJUST", rowsQuickSetup, false, nullptr, nullptr, nullptr, nullptr,
        "What ENTER on the Drive page shows: up to 6 settings to change at the track without the "
-       "menus. With all six at ---, the list follows the car type. An item that changes nothing "
-       "as things are set now is left out of the list until it does (expo with a 5-pt curve, "
-       "gyro gain without a gyro channel).");
+       "menus. With all six at ---, the list follows the car type. Gyro G1/G2 edits the gain in "
+       "use (G2 while the gain switch is on); Gyro gain 1 and 2 always edit that gain. An item "
+       "that changes nothing as things are set now is left out of the list until it does (expo "
+       "with a 5-pt curve, gyro gain without a gyro channel).");
 SCREEN_MENU(menuCarQuickSetup, scrQuickSetup)
 
 // ================================================================ setup wizard
@@ -2672,6 +2698,7 @@ void carSetupRunItem(int k, event_t event)
 const char * carQuickLabel(int i)
 {
   buildQuickRows();
+  followGyroGain();
   collectRows(scrQuick);
   return i < visibleCount ? visibleRows[i]->label : "";
 }
