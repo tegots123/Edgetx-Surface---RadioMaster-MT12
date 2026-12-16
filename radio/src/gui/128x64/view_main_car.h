@@ -44,9 +44,14 @@ void menuCarAllLaps(event_t event);
 // run summary: laps, best, average, lowest battery, highest temperature, top speed
 void menuCarRunSummary(event_t event);
 
-// ENTER on the Channels page: the next eight channels when more are picked,
-// else CAR SETUP > Channels page to pick them
+// Channels page: ENTER opens the picker (CAR SETUP > Channels page). With
+// more than eight channels the roller scrolls through them: carChannelsScroll
+// moves one screen of eight (false past the first or last: the roller then
+// changes page) and carChannelsArrive starts at the first or, coming back
+// from the next page, the last screen.
 void carChannelsPageEnter();
+bool carChannelsScroll(int8_t dir);
+void carChannelsArrive(int8_t dir);
 void menuCarChannelsPage(event_t event);
 
 // racing mode came on: close the menus, popup menus and Lua tools that are

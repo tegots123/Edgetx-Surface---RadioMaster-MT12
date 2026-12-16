@@ -1917,8 +1917,9 @@ static void menuCarServos(event_t event)
 static const char * const channelsPageHelp =
   "Which channels the Channels page of the main screen shows (and the crawler's Drive page "
   "under the steering). ENTER shows or hides a channel; move a stick or switch to see which "
-  "bar moves. Up to 8 fit on the page; with more, ENTER on the page shows the next eight. "
-  "The title says which channels the RF module sends (ExpressLRS: 16). Long ENTER: this help.";
+  "bar moves. Up to 8 fit on the page; with more, the roller scrolls through them before it "
+  "turns the page. ENTER on the page opens this list. The title says which channels the RF "
+  "module sends (ExpressLRS: 16). Long ENTER: this help.";
 
 // the channels the RF modules send: "sent 1-16" (all modules together)
 static void sentChannelsText(char * buf, size_t len)

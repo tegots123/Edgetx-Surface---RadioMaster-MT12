@@ -20,7 +20,8 @@
 //  Page 2 "Laps":     EasyLap lap list, best, average, lap navigate.
 //  Page 3 "Telemetry": temperatures, rpm, speed, current, capacity.
 //  Page 4 "Channels": the outputs picked in CAR SETUP > Channels page, with
-//                     channel names (ENTER: the next eight, or pick them).
+//                     channel names (ENTER: pick them; the roller scrolls
+//                     through more than eight).
 //  A track-key popup is drawn over any page.
 //
 // Only built when CAR_FORK is defined.
@@ -439,18 +440,46 @@ void carDrawTyre(int cx, int cy, int deg)
 }
 
 // Output channel mixed from the steering wheel, other than CH1 = rear steering.
+// the front steering servo: the steering channel set in CAR SETUP
+static int frontSteerChannel()
+{
+  return carChannelValid(carSettings.stCh) ? carSettings.stCh - 1 : 0;
+}
+
+// rear steering without 4WS set up: a mix from the steering on a channel
+// that is not a front steering servo (the steering channel, the second
+// servo)
 static int findRearSteerChannel()
 {
   const mixsrc_t stInput = MIXSRC_FIRST_INPUT + CAR_INPUT_ST;
   const mixsrc_t stStick = MIXSRC_FIRST_STICK + ADC_MAIN_ST;
+  const int front = frontSteerChannel();
+  const int front2 = carChannelValid(carSettings.st2Ch) ? carSettings.st2Ch - 1 : -1;
   for (uint8_t i = 0; i < MAX_MIXERS; i++) {
     MixData * md = mixAddress(i);
     if (md->srcRaw == 0) break;
     mixsrc_t src = abs(md->srcRaw);
-    if (md->destCh > 0 && (src == stInput || src == stStick)) return md->destCh;
+    if (md->destCh == front || md->destCh == front2) continue;
+    if (src == stInput || src == stStick) return md->destCh;
   }
   return -1;
 }
+
+// the rear wheels: the 4WS channel, else a steering mix on another channel
+static int rearSteerChannel()
+{
+  return carChannelValid(carSettings.ws4Ch) ? carSettings.ws4Ch - 1 : findRearSteerChannel();
+}
+
+#if defined(SIMU)
+// the channels the crawler page's front and rear wheels follow (-1 = none)
+void carCrawlerWheelChannels(int & front, int & rear)
+{
+  front = frontSteerChannel();
+  rear = rearSteerChannel();
+  if (rear == front) rear = -1;
+}
+#endif
 
 static int channelPercent(uint8_t ch)
 {
@@ -470,9 +499,10 @@ static void drawChannelLabel(coord_t x, coord_t y, uint8_t ch)
 
 static void drawCarCrawlerPage()
 {
-  const int rear = carChannelValid(carSettings.ws4Ch) ? carSettings.ws4Ch - 1
-                                                     : findRearSteerChannel();
-  const int front = channelPercent(0);
+  const int frontCh = frontSteerChannel();
+  int rear = rearSteerChannel();
+  if (rear == frontCh) rear = -1;   // 4WS on the steering channel: busy, no rear wheels
+  const int front = channelPercent(frontCh);
   const int rearPct = rear >= 0 ? channelPercent(rear) : 0;
 
   // chassis, top view, front at the top. Wheel angle: +-100 % -> +-30 deg
@@ -490,7 +520,7 @@ static void drawCarCrawlerPage()
   lcdDrawText(1, 46, "R", SMLSIZE);
   lcdDrawText(cx - 5, 29, rear >= 0 ? "4WS" : "2WS", SMLSIZE);
 
-  // channel values: CH1, rear steer
+  // channel values: the steering, rear steer
   lcdDrawVerticalLine(50, 11, 44, DOTTED);
   uint8_t row = 0;
   auto drawRow = [&](uint8_t ch) {
@@ -502,11 +532,11 @@ static void drawCarCrawlerPage()
     if (v > 0) lcdDrawChar(lcdLastLeftPos - 4, y, '+', SMLSIZE);
     row++;
   };
-  drawRow(0);
+  drawRow(frontCh);
   if (rear >= 0) drawRow(rear);
   // then the channels picked for the Channels page
-  for (uint8_t ch = 1; ch < MAX_OUTPUT_CHANNELS && row < 6; ch++) {
-    if ((int)ch != rear && carChannelShown(carSettings, ch + 1)) drawRow(ch);
+  for (uint8_t ch = 0; ch < MAX_OUTPUT_CHANNELS && row < 6; ch++) {
+    if ((int)ch != frontCh && (int)ch != rear && carChannelShown(carSettings, ch + 1)) drawRow(ch);
   }
 
   // strip: steering D/R, 4WS mode, brake
@@ -545,7 +575,8 @@ static void drawCarCrawlerPage()
 
 // the channels picked in CAR SETUP > Channels page: up to 6 with room, 7 or
 // 8 in closer rows with the small font (like EdgeTX's channel monitor), more
-// in screens of 8 (ENTER shows the next eight)
+// in screens of 8 that the roller scrolls through. ENTER always opens the
+// picker.
 static uint8_t channelsScreen = 0;
 
 static uint8_t shownChannels(uint8_t * list)
@@ -556,11 +587,35 @@ static uint8_t shownChannels(uint8_t * list)
   return n;
 }
 
-void carChannelsPageEnter()
+static uint8_t channelsScreens()
 {
   const uint8_t n = carChannelsShownCount(carSettings);
-  if (n > 8) channelsScreen = (channelsScreen + 1) % ((n + 7) / 8);
-  else pushMenu(menuCarChannelsPage);   // pick the channels
+  return n > 8 ? (n + 7) / 8 : 1;
+}
+
+void carChannelsPageEnter()
+{
+  pushMenu(menuCarChannelsPage);
+}
+
+bool carChannelsScroll(int8_t dir)
+{
+  const uint8_t screens = channelsScreens();
+  if (channelsScreen >= screens) channelsScreen = 0;
+  if (dir > 0 && channelsScreen + 1 < screens) {
+    channelsScreen++;
+    return true;
+  }
+  if (dir < 0 && channelsScreen > 0) {
+    channelsScreen--;
+    return true;
+  }
+  return false;   // past the first or last eight: the roller goes on to the next page
+}
+
+void carChannelsArrive(int8_t dir)
+{
+  channelsScreen = dir < 0 ? channelsScreens() - 1 : 0;
 }
 
 static void drawCarChannelsPage()

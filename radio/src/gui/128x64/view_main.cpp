@@ -428,7 +428,7 @@ void menuMainView(event_t event)
     pushMenu(menuCarQuick);
     event = 0;
   } else if (carMainPage == CAR_VIEW_CHANNELS && event == EVT_KEY_BREAK(KEY_ENTER)) {
-    // Channels page: ENTER shows the next eight, or picks the channels
+    // Channels page: ENTER picks the channels it shows
     carChannelsPageEnter();
     event = 0;
   } else if (carMainPage == CAR_VIEW_LAPS && event == EVT_KEY_BREAK(KEY_ENTER)) {
@@ -471,8 +471,15 @@ void menuMainView(event_t event)
     case EVT_KEY_NEXT_PAGE:
     case EVT_KEY_PREVIOUS_PAGE:
 #if defined(CAR_FORK)
-      carMainPage = (carMainPage + (event == EVT_KEY_PREVIOUS_PAGE ? CAR_VIEW_COUNT - 1 : 1)) % CAR_VIEW_COUNT;
+    {
+      // the roller: through the Channels page's screens of eight, then on
+      // to the next page (the PAGE keys change page at once)
+      const int8_t dir = event == EVT_KEY_PREVIOUS_PAGE ? -1 : 1;
+      if (carMainPage == CAR_VIEW_CHANNELS && carChannelsScroll(dir)) break;
+      carMainPage = (carMainPage + (dir < 0 ? CAR_VIEW_COUNT - 1 : 1)) % CAR_VIEW_COUNT;
+      if (carMainPage == CAR_VIEW_CHANNELS) carChannelsArrive(dir);
       break;
+    }
 #endif
       if (view_base == VIEW_INPUTS)
         g_eeGeneral.view ^= ALTERNATE_VIEW;
@@ -508,6 +515,7 @@ void menuMainView(event_t event)
     case EVT_KEY_NEXT_VIEW:
 #if defined(CAR_FORK)
       carMainPage = (carMainPage + (event == EVT_KEY_PREVIOUS_VIEW ? CAR_VIEW_COUNT - 1 : 1)) % CAR_VIEW_COUNT;
+      if (carMainPage == CAR_VIEW_CHANNELS) carChannelsArrive(1);   // from its first eight
       break;
 #endif
       // TODO try to split those 2 cases on 9X

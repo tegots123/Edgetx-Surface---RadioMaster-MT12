@@ -35,7 +35,7 @@ Each model has a **car type**: Race, Bash, Crawler or Drift. The car type picks 
 | Big timer, last / best lap and difference to the lap target, steering and throttle trims, D/R, steering expo and brake %. | Big timer, car battery in big digits with cell count and volts per cell, trims. |
 | **Crawler** | **Drift** |
 | ![Crawler drive page](docs/car/drive-crawler.png) | ![Drift drive page](docs/car/drive-drift.png) |
-| The car from above with the front and rear wheels turning with the steering outputs, the steering and the channels picked for the Channels page, 4WS mode. | Gyro gain (and which gain is active) and steering expo in big digits, steering output. |
+| The car from above: the front wheels follow the steering channel, the rear wheels the 4WS channel (or a mix from the steering on another channel); then the channels picked for the Channels page, 4WS mode. | Gyro gain (and which gain is active) and steering expo in big digits, steering output. |
 
 Top line on every page: model name, clock, car battery, link bars, radio battery and page dots.
 
@@ -51,17 +51,18 @@ Top line on every page: model name, clock, car battery, link bars, radio battery
 
 **Channels page.** It shows the channels picked in CAR SETUP > **Channels page**, any of the
 32 EdgeTX channels (CH1-6 to start with): up to 6 with room, 7 or 8 in closer rows, more in
-screens of eight with a scroll bar. **ENTER** on the page shows the next eight, or opens the
-picker when everything fits. In the picker ENTER shows or hides a channel; each line has the
+screens of eight with a scroll bar that the **roller** scrolls through before it turns the page
+(the PAGE keys turn the page at once). **ENTER** on the page always opens the picker. In the
+picker ENTER shows or hides a channel; each line has the
 channel's output live, so moving a stick or switch shows which channel it is, and the title
 says which channels the RF module sends: ExpressLRS sends 16 (CH1-16), whatever EdgeTX mixes
-on CH17-32 stays in the radio. The crawler's Drive page lists the steering, then the same
-picked channels.
+on CH17-32 stays in the radio. The crawler's Drive page lists its steering channel (the one
+set in CAR SETUP > Channels), then the same picked channels.
 
 | Eight channels | More than eight | Picking the channels |
 |---|---|---|
 | ![Eight channels](docs/car/channels-8.png) | ![Twelve channels](docs/car/channels-more.png) | ![Channels page picker](docs/car/channels-pick.png) |
-| Closer rows for 7 or 8 channels. | Screens of eight; ENTER shows the next. | ON / -- per channel, live output, what the module sends. |
+| Closer rows for 7 or 8 channels. | Screens of eight; the roller scrolls through them. | ON / -- per channel, live output, what the module sends. |
 
 More on the main screen:
 - **Big timer**: Timer 1, the lap running now, the whole run, or the race time left.

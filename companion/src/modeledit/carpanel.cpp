@@ -169,8 +169,9 @@ static const char * const sectionHelp[S_COUNT] = {
   "(expo with a 5-point curve, 4WS mode without a rear channel, ABS release with ABS off) "
   "is left out of the list until it does.",
   "The channels the radio's Channels page shows (main screen), and the crawler's Drive "
-  "page under the steering. Up to 8 fit on the page; with more, ENTER on the page shows "
-  "the next eight. ExpressLRS sends 16 channels; EdgeTX has 32.",
+  "page under the steering. Up to 8 fit on the page; with more, the roller scrolls through "
+  "them before it turns the page. ENTER on the page opens the list to pick them. "
+  "ExpressLRS sends 16 channels; EdgeTX has 32.",
   "The throttle warning is always on. Battery sensor: the telemetry sensor that reads the car "
   "battery (RxBt unless you pick another). Some receivers report their own supply on RxBt "
   "instead of the pack: a steady 6 V or 7.4 V is the receiver, not the battery. Cells Auto "

@@ -20,6 +20,7 @@
 #include "simulcd.h"
 #include "stb/stb_image_write.h"
 #include "location.h"
+#include "mixes.h"
 #include "hal/adc_driver.h"
 
 #include <stdlib.h>
@@ -1826,13 +1827,26 @@ TEST_F(CarTest, ChannelsPageShowsThePickedChannels)
   for (int ch : {1, 3, 12, 16, 17, 32}) EXPECT_TRUE(carChannelShown(carSettings, ch)) << ch;
   EXPECT_FALSE(carChannelShown(carSettings, 2));
 
-  // ENTER on the page: with up to 8 it opens the picker
+  // ENTER on the page always opens the picker, also with more than eight
   menuLevel = 0;
-  carChannelSetShown(carSettings, 32, false);
   carChannelsPageEnter();
   EXPECT_EQ(menuLevel, 1);
   EXPECT_EQ(menuHandlers[menuLevel], menuCarChannelsPage);
   menuLevel = 0;
+
+  // nine channels: two screens of eight; the roller scrolls through them,
+  // then (false) turns the page
+  carChannelsArrive(1);
+  EXPECT_TRUE(carChannelsScroll(1));              // the last one
+  EXPECT_FALSE(carChannelsScroll(1));             // on to the next page
+  EXPECT_TRUE(carChannelsScroll(-1));             // back to the first eight
+  EXPECT_FALSE(carChannelsScroll(-1));            // on to the page before
+  carChannelsArrive(-1);                          // coming back: the last eight first
+  EXPECT_FALSE(carChannelsScroll(1));
+  carChannelSetShown(carSettings, 32, false);     // eight: one screen
+  carChannelsArrive(1);
+  EXPECT_FALSE(carChannelsScroll(1));
+  EXPECT_FALSE(carChannelsScroll(-1));
 
   // the picker: ENTER on a channel shows or hides it
   menuVerticalPosition = HEADER_LINE + 1;          // CH2
@@ -1847,6 +1861,46 @@ TEST_F(CarTest, ChannelsPageShowsThePickedChannels)
 
   EXPECT_TRUE(carSetupHubOrdersComplete());
   g_model.deleteUserData("car");
+}
+
+extern void carCrawlerWheelChannels(int & front, int & rear);
+
+TEST_F(CarTest, CrawlerPageFollowsTheSteeringChannel)
+{
+  // front steering on CH5, no rear steering: a mix from the steering on CH5
+  carSettings.stCh = 5;
+  MixData * md = mixAddress(0);
+  md->destCh = 4;
+  md->srcRaw = MIXSRC_FIRST_INPUT;
+  md->weight = makeSourceNumVal(100);
+  int front = -2, rear = -2;
+  carCrawlerWheelChannels(front, rear);
+  EXPECT_EQ(front, 4);                            // the front wheels read CH5
+  EXPECT_EQ(rear, -1);                            // CH5's mix is not rear steering
+
+  // a second front servo on CH6 with its own steering mix: still front
+  carSettings.st2Ch = 6;
+  md = mixAddress(1);
+  md->destCh = 5;
+  md->srcRaw = MIXSRC_FIRST_INPUT;
+  md->weight = makeSourceNumVal(100);
+  carCrawlerWheelChannels(front, rear);
+  EXPECT_EQ(rear, -1);
+
+  // a steering mix on CH3: rear steering
+  md = mixAddress(2);
+  md->destCh = 2;
+  md->srcRaw = MIXSRC_FIRST_INPUT;
+  md->weight = makeSourceNumVal(-100);
+  carCrawlerWheelChannels(front, rear);
+  EXPECT_EQ(front, 4);
+  EXPECT_EQ(rear, 2);
+
+  // 4WS set up: its channel, whatever the mixes
+  carSettings.ws4Ch = 4;
+  carCrawlerWheelChannels(front, rear);
+  EXPECT_EQ(rear, 3);
+  memset(g_model.mixData, 0, sizeof(g_model.mixData));
 }
 
 TEST_F(CarTest, KeysAndKnobsSayWhenASettingDoesNothing)
@@ -2120,11 +2174,11 @@ TEST_F(CarTest, Screenshots)
     lcdClear();
     drawCarMainView(CAR_VIEW_CHANNELS);
     shot(dir, "channels_12");
-    carChannelsPageEnter();                       // ENTER: the next eight
+    carChannelsScroll(1);                         // the roller: the next eight
     lcdClear();
     drawCarMainView(CAR_VIEW_CHANNELS);
     shot(dir, "channels_12_next");
-    carChannelsPageEnter();                       // back to the first eight
+    carChannelsScroll(-1);                        // back to the first eight
     carSettings.chShow2 = 0;
     carChannelSetShown(carSettings, 5, false);    // DIG off
     lcdClear();
@@ -2140,6 +2194,25 @@ TEST_F(CarTest, Screenshots)
     lcdClear();
     drawCarMainView(CAR_VIEW_DRIVE);
     shot(dir, "main_Crawler_picked");
+    // front steering on CH5 at full lock, no rear steering: the front
+    // wheels turn, the rear stay straight
+    {
+      const int16_t stCh = carSettings.stCh, ws4 = carSettings.ws4Ch;
+      carSettings.stCh = 5;
+      carSettings.ws4Ch = 0;
+      MixData * md = mixAddress(0);
+      md->destCh = 4;
+      md->srcRaw = MIXSRC_FIRST_INPUT;
+      md->weight = makeSourceNumVal(100);
+      channelOutputs[4] = 1024;
+      lcdClear();
+      drawCarMainView(CAR_VIEW_DRIVE);
+      shot(dir, "main_Crawler_st_ch5");
+      memset(g_model.mixData, 0, sizeof(g_model.mixData));
+      channelOutputs[4] = 0;
+      carSettings.stCh = stCh;
+      carSettings.ws4Ch = ws4;
+    }
     g_model.carType = 0;
     carSettings.chShow1 = carSettings.chShow2 = 0;
     lcdClear();
