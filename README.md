@@ -54,7 +54,7 @@ telemetry and spoken messages are there for race day.
 
 | Area | What you get |
 |---|---|
-| **Main screen** | A Drive page per car type, plus Laps, Telemetry and Channels pages. ENTER opens quick adjust; changes pop up in large text. |
+| **Main screen** | A Drive page per car type, plus Laps, Telemetry and Channels pages. ENTER opens quick adjust; changes pop up in large text. The Channels page shows the channels you pick, any of the 32. |
 | **Steering** | Dual rate, expo or a 5-point curve, end points, turn and return speed, a second steering servo with Ackermann. |
 | **Throttle and brake** | Rates, full-throttle and full-brake points, expo or 5-point curves, punch, brake speed, neutral brake, idle up, engine cut. |
 | **Launch and drag** | Launch control with a power profile, and a trans brake. |
@@ -81,13 +81,16 @@ Every picture below was drawn by the firmware itself in the automated tests (the
 | Race | Bash | Crawler |
 |---|---|---|
 | ![Race drive page](docs/car/drive-race.png) | ![Bash drive page](docs/car/drive-bash.png) | ![Crawler drive page](docs/car/drive-crawler.png) |
-| Big timer, last and best lap, difference to the target, trims, D/R, expo, brake %. | Big timer and the car battery in big digits, with cell count and volts per cell. | The car from above, wheels turning with the steering outputs; all channels; 4WS mode. |
+| Big timer, last and best lap, difference to the target, trims, D/R, expo, brake %. | Big timer and the car battery in big digits, with cell count and volts per cell. | The car from above, wheels turning with the steering outputs; the steering and the channels you picked; 4WS mode. |
 | **Drift** | **Laps** | **All laps** |
 | ![Drift drive page](docs/car/drive-drift.png) | ![Laps page](docs/car/laps.png) | ![All laps](docs/car/all-laps.png) |
 | Gyro gain (and which gain is on) and steering expo in big digits. | Newest lap first, best lap inverted, difference to the target, best, average, setup in use. | Every lap of the run, against the best lap and the target. |
-| **Telemetry** | **Channels** | |
-| ![Telemetry page](docs/car/telemetry-page.png) | ![Channels page](docs/car/channels.png) | |
-| Two temperatures, rpm, speed, current and capacity, with the highest values. | Every output channel with its name, bar and %. | |
+| **Telemetry** | **Channels** | **Eight channels** |
+| ![Telemetry page](docs/car/telemetry-page.png) | ![Channels page](docs/car/channels.png) | ![Eight channels](docs/car/channels-8.png) |
+| Two temperatures, rpm, speed, current and capacity, with the highest values. | The channels you picked (CH1-6 to start with), with name, bar and %. | Seven or eight channels in closer rows. |
+| **More than eight** | **The next eight** | **Crawler with picked channels** |
+| ![Twelve channels](docs/car/channels-more.png) | ![The next channels](docs/car/channels-next.png) | ![Crawler drive page, picked channels](docs/car/drive-crawler-picked.png) |
+| Screens of eight, with a scroll bar. | ENTER on the page shows the next eight. | The crawler lists the steering, then the channels you picked. |
 
 ### At the track
 
@@ -197,10 +200,10 @@ order follows the car type.
 | Servos | Servo | Channels |
 |---|---|---|
 | ![Servos](docs/car/servos.png) | ![Servo](docs/car/servo.png) | ![Channels](docs/car/setup-channels.png) |
-| Every channel's reverse, sub-trim and end points. | One servo with its live output and a slow test sweep (never on a motor channel). | The steering and throttle channels. |
-| **Template** | **Copy from model** | |
-| ![Template](docs/car/template.png) | ![Copy from model](docs/car/copy-model.png) | |
-| Channel names and presets for the car type. | Copies another model's car settings (here the test card has no other model). | |
+| Every channel's (all 32) reverse, sub-trim and end points. | One servo with its live output and a slow test sweep (never on a motor channel). | The steering and throttle channels. |
+| **Channels page** | **Template** | **Copy from model** |
+| ![Channels page](docs/car/channels-pick.png) | ![Template](docs/car/template.png) | ![Copy from model](docs/car/copy-model.png) |
+| Which of the 32 channels the Channels page shows (ENTER on a line), each with its output live; the title shows what the RF module sends. | Channel names and presets for the car type. | Copies another model's car settings (here the test card has no other model). |
 
 #### Setup wizard
 

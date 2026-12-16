@@ -1864,7 +1864,7 @@ SCREEN_MENU(menuCarServo, scrServo)
 SCREEN_MENU(menuCarRacing, scrRacing)
 
 // ---- Servos: list of output channels; ENTER opens one channel's screen
-static constexpr uint8_t SERVO_LIST_CHANNELS = 16;
+static constexpr uint8_t SERVO_LIST_CHANNELS = MAX_OUTPUT_CHANNELS;
 
 static void menuCarServos(event_t event)
 {
@@ -1908,6 +1908,77 @@ static void menuCarServos(event_t event)
       s_editMode = 0;
       servoCh = k + 1;
       pushMenu(menuCarServo);
+    }
+  }
+}
+
+// ---- Channels page: which channels the main screen's Channels page shows
+
+static const char * const channelsPageHelp =
+  "Which channels the Channels page of the main screen shows (and the crawler's Drive page "
+  "under the steering). ENTER shows or hides a channel; move a stick or switch to see which "
+  "bar moves. Up to 8 fit on the page; with more, ENTER on the page shows the next eight. "
+  "The title says which channels the RF module sends (ExpressLRS: 16). Long ENTER: this help.";
+
+// the channels the RF modules send: "sent 1-16" (all modules together)
+static void sentChannelsText(char * buf, size_t len)
+{
+  int first = 0, last = 0;
+  for (uint8_t m = 0; m < NUM_MODULES; m++) {
+    if (g_model.moduleData[m].type == MODULE_TYPE_NONE) continue;
+    const int a = g_model.moduleData[m].channelsStart + 1;
+    const int b = a + sentModuleChannels(m) - 1;
+    if (b < a) continue;
+    if (!first || a < first) first = a;
+    if (b > last) last = b;
+  }
+  if (first) snprintf(buf, len, "sent %d-%d", first, last);
+  else snprintf(buf, len, "no module");
+}
+
+void menuCarChannelsPage(event_t event)
+{
+  static uint8_t tab[HEADER_LINE + MAX_OUTPUT_CHANNELS];
+  if (event == EVT_KEY_LONG(KEY_ENTER) && s_editMode <= 0) {
+    killEvents(event);
+    openHelp("CHANNELS PAGE", channelsPageHelp);
+    return;
+  }
+  check(event, 0, nullptr, 0, tab, HEADER_LINE + MAX_OUTPUT_CHANNELS - 1,
+        HEADER_LINE + MAX_OUTPUT_CHANNELS);
+
+  char buf[24];
+  lcdDrawSolidFilledRect(0, 0, LCD_W, FH - 1);
+  lcdDrawText(1, 0, "CHANNELS PAGE", INVERS);
+  sentChannelsText(buf, sizeof(buf));
+  lcdDrawText(LCD_W - 1, 1, buf, INVERS | SMLSIZE | RIGHT);
+
+  const int sub = menuVerticalPosition - HEADER_LINE;
+  for (uint8_t i = 0; i < NUM_BODY_LINES; i++) {
+    const int k = i + menuVerticalOffset;
+    if (k >= MAX_OUTPUT_CHANNELS) break;
+    const int16_t ch = k + 1;
+    const coord_t y = MENU_HEADER_HEIGHT + 1 + i * FH;
+    channelName(buf, sizeof(buf), ch);
+    lcdDrawText(0, y, buf, sub == k ? INVERS : 0);
+
+    // its output now, so a stick or switch shows which channel it is
+    const coord_t bx = 68, bw = 38, inner = bw - 2, mid = bx + 1 + inner / 2;
+    const coord_t len = channelPct(ch) * (inner / 2) / 100;
+    lcdDrawRect(bx, y + 1, bw, 5);
+    if (len > 0) lcdDrawSolidFilledRect(mid, y + 2, len, 3);
+    else if (len < 0) lcdDrawSolidFilledRect(mid + len, y + 2, -len, 3);
+    lcdDrawSolidVerticalLine(mid, y, 7);
+
+    // shown on the page or not
+    lcdDrawText(LCD_W - 1, y + 1, carChannelShown(carSettings, ch) ? "ON" : "--",
+                SMLSIZE | RIGHT);
+
+    if (sub == k && event == EVT_KEY_BREAK(KEY_ENTER)) {
+      s_editMode = 0;
+      carChannelSetShown(carSettings, ch, !carChannelShown(carSettings, ch));
+      carSettingsChanged();
+      storageDirty(EE_MODEL);
     }
   }
 }
@@ -2520,8 +2591,25 @@ struct HubItem {
 enum HubId {
   H_TYPE, H_STEER, H_THR, H_ENGINE, H_LAUNCH, H_ABS, H_TC, H_4WS, H_ESC, H_GYRO,
   H_BMIX, H_KEYS, H_KNOBS, H_LAPS, H_SAFETY, H_CH, H_TEMPLATE, H_SERVOS, H_RACING,
-  H_QUICK, H_WIZARD, H_COPY, H_RACE, H_TANK, H_AUX, H_LIGHTS, H_PROFILES, H_TELEM, H_COUNT
+  H_QUICK, H_WIZARD, H_COPY, H_RACE, H_TANK, H_AUX, H_LIGHTS, H_PROFILES, H_TELEM,
+  H_CHPAGE, H_COUNT
 };
+
+// "CH1-6" (one run of channels), "9 shown", "none"
+static void sumChannelsPage(char * b, size_t n)
+{
+  const uint8_t count = carChannelsShownCount(carSettings);
+  int first = 0, last = 0;
+  for (int16_t ch = 1; ch <= MAX_OUTPUT_CHANNELS; ch++) {
+    if (!carChannelShown(carSettings, ch)) continue;
+    if (!first) first = ch;
+    last = ch;
+  }
+  if (!count) snprintf(b, n, "none");
+  else if (last - first + 1 == count && count > 1) snprintf(b, n, "CH%d-%d", first, last);
+  else if (count == 1) snprintf(b, n, "CH%d", first);
+  else snprintf(b, n, "%d shown", count);
+}
 
 static void sumQuick(char * b, size_t n)
 {
@@ -2571,6 +2659,7 @@ static const HubItem hubItems[H_COUNT] = {
   {"Lights", sumLights, menuCarLights, &scrLights},
   {"Profiles", sumProfiles, menuCarProfiles, &scrProfiles},
   {"Telemetry", sumTelemetry, menuCarTelemetry, &scrTelemetry},
+  {"Channels page", sumChannelsPage, menuCarChannelsPage, nullptr, channelsPageHelp},
 };
 
 #define HUB_ROWS ((int)H_COUNT)
@@ -2580,19 +2669,19 @@ static const uint8_t hubOrder[CAR_TYPE_COUNT][H_COUNT] = {
   // race
   {H_TYPE, H_SERVOS, H_STEER, H_THR, H_PROFILES, H_LAPS, H_RACE, H_QUICK, H_RACING, H_ABS,
    H_TC, H_LAUNCH, H_ENGINE, H_KEYS, H_KNOBS, H_TELEM, H_4WS, H_ESC, H_GYRO, H_BMIX,
-   H_LIGHTS, H_AUX, H_TANK, H_SAFETY, H_CH, H_TEMPLATE, H_WIZARD, H_COPY},
+   H_LIGHTS, H_AUX, H_TANK, H_CHPAGE, H_SAFETY, H_CH, H_TEMPLATE, H_WIZARD, H_COPY},
   // bash
   {H_TYPE, H_SERVOS, H_STEER, H_THR, H_ENGINE, H_TC, H_ABS, H_QUICK, H_TELEM, H_LIGHTS,
-   H_LAUNCH, H_KEYS, H_KNOBS, H_SAFETY, H_AUX, H_PROFILES, H_4WS, H_ESC, H_BMIX, H_GYRO,
-   H_TANK, H_LAPS, H_RACE, H_RACING, H_CH, H_TEMPLATE, H_WIZARD, H_COPY},
-  // crawler
-  {H_TYPE, H_SERVOS, H_STEER, H_4WS, H_THR, H_ENGINE, H_ESC, H_LIGHTS, H_AUX, H_QUICK,
-   H_KEYS, H_KNOBS, H_SAFETY, H_TELEM, H_PROFILES, H_TANK, H_TC, H_BMIX, H_GYRO, H_ABS,
-   H_LAUNCH, H_LAPS, H_RACE, H_RACING, H_CH, H_TEMPLATE, H_WIZARD, H_COPY},
+   H_LAUNCH, H_KEYS, H_KNOBS, H_SAFETY, H_AUX, H_CHPAGE, H_PROFILES, H_4WS, H_ESC, H_BMIX,
+   H_GYRO, H_TANK, H_LAPS, H_RACE, H_RACING, H_CH, H_TEMPLATE, H_WIZARD, H_COPY},
+  // crawler: many channels (lights, winch, dig, 2-speed), so the page comes early
+  {H_TYPE, H_SERVOS, H_STEER, H_4WS, H_THR, H_ENGINE, H_ESC, H_LIGHTS, H_AUX, H_CHPAGE,
+   H_QUICK, H_KEYS, H_KNOBS, H_SAFETY, H_TELEM, H_PROFILES, H_TANK, H_TC, H_BMIX, H_GYRO,
+   H_ABS, H_LAUNCH, H_LAPS, H_RACE, H_RACING, H_CH, H_TEMPLATE, H_WIZARD, H_COPY},
   // drift
   {H_TYPE, H_SERVOS, H_GYRO, H_STEER, H_THR, H_QUICK, H_PROFILES, H_KEYS, H_KNOBS,
    H_LIGHTS, H_ENGINE, H_TC, H_LAUNCH, H_ABS, H_TELEM, H_4WS, H_ESC, H_BMIX, H_AUX, H_TANK,
-   H_LAPS, H_RACE, H_RACING, H_SAFETY, H_CH, H_TEMPLATE, H_WIZARD, H_COPY},
+   H_CHPAGE, H_LAPS, H_RACE, H_RACING, H_SAFETY, H_CH, H_TEMPLATE, H_WIZARD, H_COPY},
 };
 
 static const char * const carTypeHelp =
@@ -2667,6 +2756,18 @@ void menuModelCarSetup(event_t event)
 #if defined(SIMU)
 // unit tests: draw the hub or one of its screens
 int carSetupItemCount() { return HUB_ROWS; }
+// every car type's hub lists each item exactly once
+bool carSetupHubOrdersComplete()
+{
+  for (uint8_t t = 0; t < CAR_TYPE_COUNT; t++) {
+    uint8_t seen[H_COUNT] = {};
+    for (uint8_t i = 0; i < H_COUNT; i++)
+      if (hubOrder[t][i] < H_COUNT) seen[hubOrder[t][i]]++;
+    for (uint8_t i = 0; i < H_COUNT; i++)
+      if (seen[i] != 1) return false;
+  }
+  return true;
+}
 const char * carSetupItemLabel(int k) { return hubItems[k].label; }
 void carSetupDrawHelp(int k)
 {

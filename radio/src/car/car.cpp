@@ -494,6 +494,32 @@ bool carGyroGain2(const CarSettings & c)
   return swOn(c.gyroSw);
 }
 
+// ---- Channels page: a bit per channel in four settings of eight
+static_assert(MAX_OUTPUT_CHANNELS <= 32, "Channels page: 32 channels at most");
+
+bool carChannelShown(const CarSettings & c, int16_t ch)
+{
+  if (ch < 1 || ch > MAX_OUTPUT_CHANNELS) return false;
+  const int16_t bank[4] = {c.chShow1, c.chShow2, c.chShow3, c.chShow4};
+  return (bank[(ch - 1) / 8] >> ((ch - 1) % 8)) & 1;
+}
+
+void carChannelSetShown(CarSettings & c, int16_t ch, bool shown)
+{
+  if (ch < 1 || ch > MAX_OUTPUT_CHANNELS) return;
+  int16_t * const bank[4] = {&c.chShow1, &c.chShow2, &c.chShow3, &c.chShow4};
+  int16_t & b = *bank[(ch - 1) / 8];
+  const int16_t bit = 1 << ((ch - 1) % 8);
+  b = shown ? (b | bit) : (b & ~bit);
+}
+
+uint8_t carChannelsShownCount(const CarSettings & c)
+{
+  uint8_t n = 0;
+  for (int16_t ch = 1; ch <= MAX_OUTPUT_CHANNELS; ch++) n += carChannelShown(c, ch);
+  return n;
+}
+
 static int32_t pct(int32_t x, int32_t p)  // x * p / 100
 {
   return x * p / 100;

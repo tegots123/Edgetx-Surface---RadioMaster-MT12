@@ -18,7 +18,9 @@
 //  Page 1 "Drive":    layout from the model's car type (Race, Bash,
 //                     Crawler, Drift).
 //  Page 2 "Laps":     EasyLap lap list, best, average, lap navigate.
-//  Page 3 "Channels": what the car receives, with channel names.
+//  Page 3 "Telemetry": temperatures, rpm, speed, current, capacity.
+//  Page 4 "Channels": the outputs picked in CAR SETUP > Channels page, with
+//                     channel names (ENTER: the next eight, or pick them).
 //  A track-key popup is drawn over any page.
 //
 // Only built when CAR_FORK is defined.
@@ -488,7 +490,7 @@ static void drawCarCrawlerPage()
   lcdDrawText(1, 46, "R", SMLSIZE);
   lcdDrawText(cx - 5, 29, rear >= 0 ? "4WS" : "2WS", SMLSIZE);
 
-  // channel values: CH1, rear steer, then the others in order
+  // channel values: CH1, rear steer
   lcdDrawVerticalLine(50, 11, 44, DOTTED);
   uint8_t row = 0;
   auto drawRow = [&](uint8_t ch) {
@@ -502,8 +504,9 @@ static void drawCarCrawlerPage()
   };
   drawRow(0);
   if (rear >= 0) drawRow(rear);
+  // then the channels picked for the Channels page
   for (uint8_t ch = 1; ch < MAX_OUTPUT_CHANNELS && row < 6; ch++) {
-    if ((int)ch != rear) drawRow(ch);
+    if ((int)ch != rear && carChannelShown(carSettings, ch + 1)) drawRow(ch);
   }
 
   // strip: steering D/R, 4WS mode, brake
@@ -538,31 +541,68 @@ static void drawCarCrawlerPage()
   lcdDrawText(lcdLastLeftPos - 3, 58, "BRK", RIGHT | SMLSIZE);
 }
 
-// ---------------------------------------------------------------- page 2
+// ---------------------------------------------------------------- channels page
+
+// the channels picked in CAR SETUP > Channels page: up to 6 with room, 7 or
+// 8 in closer rows with the small font (like EdgeTX's channel monitor), more
+// in screens of 8 (ENTER shows the next eight)
+static uint8_t channelsScreen = 0;
+
+static uint8_t shownChannels(uint8_t * list)
+{
+  uint8_t n = 0;
+  for (uint8_t ch = 1; ch <= MAX_OUTPUT_CHANNELS; ch++)
+    if (carChannelShown(carSettings, ch)) list[n++] = ch - 1;
+  return n;
+}
+
+void carChannelsPageEnter()
+{
+  const uint8_t n = carChannelsShownCount(carSettings);
+  if (n > 8) channelsScreen = (channelsScreen + 1) % ((n + 7) / 8);
+  else pushMenu(menuCarChannelsPage);   // pick the channels
+}
 
 static void drawCarChannelsPage()
 {
-  const uint8_t rows = min<uint8_t>(6, MAX_OUTPUT_CHANNELS);
-  for (uint8_t i = 0; i < rows; i++) {
-    coord_t y = 11 + i * 9;
-    lcdDrawNumber(1, y, i + 1, SMLSIZE);
-    if (g_model.limitData[i].name[0])
-      lcdDrawSizedText(8, y, g_model.limitData[i].name,
-                       sizeof(g_model.limitData[i].name), SMLSIZE);
+  uint8_t list[MAX_OUTPUT_CHANNELS];
+  const uint8_t n = shownChannels(list);
+  if (n == 0) {
+    lcdDrawText(LCD_W / 2, 22, "No channels picked", CENTERED);
+    lcdDrawText(LCD_W / 2, 36, "ENTER: pick channels", CENTERED | SMLSIZE);
+    return;
+  }
+  const bool close = n > 6;
+  const uint8_t perScreen = close ? 8 : 6;
+  const uint8_t screens = (n + perScreen - 1) / perScreen;
+  if (channelsScreen >= screens) channelsScreen = 0;
+  const uint8_t first = channelsScreen * perScreen;
+  const coord_t top = 11, pitch = close ? 6 : 9, barH = close ? 5 : 6;
+  const LcdFlags font = close ? TINSIZE : SMLSIZE;
+  const coord_t right = screens > 1 ? LCD_W - 4 : LCD_W - 2;   // room for the scrollbar
+
+  for (uint8_t i = 0; i < perScreen && first + i < n; i++) {
+    const uint8_t ch = list[first + i];
+    const coord_t y = top + i * pitch;
+    lcdDrawNumber(1, y, ch + 1, font);
+    if (g_model.limitData[ch].name[0])
+      lcdDrawSizedText(11, y, g_model.limitData[ch].name, sizeof(g_model.limitData[ch].name),
+                       font);
 
     // centred bar: -100..+100 %
     const coord_t bx = 36, bw = 62, inner = bw - 2, mid = bx + 1 + inner / 2;
-    int val = limit(-100, calcRESXto100(channelOutputs[i]), 100);
-    lcdDrawRect(bx, y, bw, 6);
-    coord_t n = val * (inner / 2) / 100;
-    if (n > 0)
-      lcdDrawSolidFilledRect(mid, y + 1, n, 4);
-    else if (n < 0)
-      lcdDrawSolidFilledRect(mid + n, y + 1, -n, 4);
-    lcdDrawSolidVerticalLine(mid, y - 1, 8);
+    const int val = limit(-100, calcRESXto100(channelOutputs[ch]), 100);
+    lcdDrawRect(bx, y, bw, barH);
+    const coord_t len = val * (inner / 2) / 100;
+    if (len > 0)
+      lcdDrawSolidFilledRect(mid, y + 1, len, barH - 2);
+    else if (len < 0)
+      lcdDrawSolidFilledRect(mid + len, y + 1, -len, barH - 2);
+    lcdDrawSolidVerticalLine(mid, y - 1, barH + (close ? 1 : 2));
 
-    lcdDrawNumber(LCD_W - 2, y, val, RIGHT | SMLSIZE);
+    lcdDrawNumber(right, y, val, RIGHT | font);
   }
+  if (screens > 1) drawVerticalScrollbar(LCD_W - 1, 10, LCD_H - 10, first, n, perScreen);
 }
 
 // ---------------------------------------------------------------- entry

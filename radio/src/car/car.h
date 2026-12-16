@@ -233,7 +233,13 @@
   X(speakSw,    "spw", -512, 512, 0)            \
   X(speakWhat,  "spk", 0, 31, 5)                \
   /* spoken car messages (wav files in SOUNDS/<lang>/car) on or off */ \
-  X(sayOn,      "svo", 0, 1, 1)
+  X(sayOn,      "svo", 0, 1, 1)                 \
+  /* Channels page: the channels it shows, a bit each: CH1-8, CH9-16, */ \
+  /* CH17-24, CH25-32 (CH1-6 to start with) */ \
+  X(chShow1,    "cs1", 0, 255, 63)              \
+  X(chShow2,    "cs2", 0, 255, 0)               \
+  X(chShow3,    "cs3", 0, 255, 0)               \
+  X(chShow4,    "cs4", 0, 255, 0)
 
 struct CarSettings {
 #define CAR_FIELD(f, k, mn, mx, d) int16_t f;
@@ -299,6 +305,13 @@ extern const char * const carChannelUserNames[];
 CarChannelUser carChannelUser(const CarSettings & c, int16_t ch, const int16_t * except = nullptr);
 // a function's channel is set and it owns it (it will be applied)
 bool carChannelOwned(const CarSettings & c, const int16_t * chField);
+
+// ---- the Channels page (main screen): the output channels (1..32) it
+// shows, picked in CAR SETUP > Channels page; the crawler's Drive page lists
+// them under the steering too
+bool carChannelShown(const CarSettings & c, int16_t ch);
+void carChannelSetShown(CarSettings & c, int16_t ch, bool shown);
+uint8_t carChannelsShownCount(const CarSettings & c);
 
 // the gyro gain in use: gain 2 while its switch is on, else gain 1 (the
 // mixer, the Drift page, a gyro knob or trim and quick adjust all follow it)

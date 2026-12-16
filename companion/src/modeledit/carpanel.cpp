@@ -25,6 +25,7 @@
 #include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QFormLayout>
+#include <QGridLayout>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QListWidget>
@@ -83,14 +84,14 @@ static const QStringList cellNames = {"Auto", "1S", "2S", "3S", "4S", "5S", "6S"
 enum CarSection {
   S_SERVOS, S_STEERING, S_THROTTLE, S_ENGINE, S_LAUNCH, S_ABS, S_TRACTION, S_4WS,
   S_ESC, S_GYRO, S_BMIX, S_TANK, S_AUX, S_LIGHTS, S_KEYS, S_KNOBS, S_PROFILES, S_TELEMETRY,
-  S_LAPS, S_RACE, S_RACING, S_QUICK, S_SAFETY, S_CHANNELS, S_COUNT
+  S_LAPS, S_RACE, S_RACING, S_QUICK, S_CHPAGE, S_SAFETY, S_CHANNELS, S_COUNT
 };
 
 static const char * const sectionNames[S_COUNT] = {
   "Servos", "Steering", "Throttle", "Neutral / engine", "Launch", "ABS", "Traction",
   "4WS", "Dual ESC", "Gyro", "Brake mix", "Tank mix", "Aux channels", "Lights",
   "Track keys", "Knobs", "Profiles", "Telemetry", "Laps", "Race timer", "Racing mode",
-  "Quick adjust", "Safety", "Channels"};
+  "Quick adjust", "Channels page", "Safety", "Channels"};
 
 static const char * const sectionHelp[S_COUNT] = {
   "Reverse, sub-trim (centre) and end points of each output channel are the "
@@ -167,6 +168,9 @@ static const char * const sectionHelp[S_COUNT] = {
   "gain 1 and 2 always edit that gain. An item that changes nothing as things are set "
   "(expo with a 5-point curve, 4WS mode without a rear channel, ABS release with ABS off) "
   "is left out of the list until it does.",
+  "The channels the radio's Channels page shows (main screen), and the crawler's Drive "
+  "page under the steering. Up to 8 fit on the page; with more, ENTER on the page shows "
+  "the next eight. ExpressLRS sends 16 channels; EdgeTX has 32.",
   "The throttle warning is always on. Battery sensor: the telemetry sensor that reads the car "
   "battery (RxBt unless you pick another). Some receivers report their own supply on RxBt "
   "instead of the pack: a steady 6 V or 7.4 V is the receiver, not the battery. Cells Auto "
@@ -389,6 +393,40 @@ static const QList<CarPanel::Field> & fields()
     CHOICE(S_QUICK, "Item 4", "q4", 0, quickNames),
     CHOICE(S_QUICK, "Item 5", "q5", 0, quickNames),
     CHOICE(S_QUICK, "Item 6", "q6", 0, quickNames),
+
+    // Channels page: a bit per channel, CH1-6 to start with
+    BITD(S_CHPAGE, "CH1", "cs1", 0, 63),
+    BITD(S_CHPAGE, "CH2", "cs1", 1, 63),
+    BITD(S_CHPAGE, "CH3", "cs1", 2, 63),
+    BITD(S_CHPAGE, "CH4", "cs1", 3, 63),
+    BITD(S_CHPAGE, "CH5", "cs1", 4, 63),
+    BITD(S_CHPAGE, "CH6", "cs1", 5, 63),
+    BITD(S_CHPAGE, "CH7", "cs1", 6, 63),
+    BITD(S_CHPAGE, "CH8", "cs1", 7, 63),
+    BITD(S_CHPAGE, "CH9", "cs2", 0, 0),
+    BITD(S_CHPAGE, "CH10", "cs2", 1, 0),
+    BITD(S_CHPAGE, "CH11", "cs2", 2, 0),
+    BITD(S_CHPAGE, "CH12", "cs2", 3, 0),
+    BITD(S_CHPAGE, "CH13", "cs2", 4, 0),
+    BITD(S_CHPAGE, "CH14", "cs2", 5, 0),
+    BITD(S_CHPAGE, "CH15", "cs2", 6, 0),
+    BITD(S_CHPAGE, "CH16", "cs2", 7, 0),
+    BITD(S_CHPAGE, "CH17", "cs3", 0, 0),
+    BITD(S_CHPAGE, "CH18", "cs3", 1, 0),
+    BITD(S_CHPAGE, "CH19", "cs3", 2, 0),
+    BITD(S_CHPAGE, "CH20", "cs3", 3, 0),
+    BITD(S_CHPAGE, "CH21", "cs3", 4, 0),
+    BITD(S_CHPAGE, "CH22", "cs3", 5, 0),
+    BITD(S_CHPAGE, "CH23", "cs3", 6, 0),
+    BITD(S_CHPAGE, "CH24", "cs3", 7, 0),
+    BITD(S_CHPAGE, "CH25", "cs4", 0, 0),
+    BITD(S_CHPAGE, "CH26", "cs4", 1, 0),
+    BITD(S_CHPAGE, "CH27", "cs4", 2, 0),
+    BITD(S_CHPAGE, "CH28", "cs4", 3, 0),
+    BITD(S_CHPAGE, "CH29", "cs4", 4, 0),
+    BITD(S_CHPAGE, "CH30", "cs4", 5, 0),
+    BITD(S_CHPAGE, "CH31", "cs4", 6, 0),
+    BITD(S_CHPAGE, "CH32", "cs4", 7, 0),
 
     SENSOR(S_SAFETY, "Battery sensor", "vbs", "RxBt (default)"),
     CHOICE(S_SAFETY, "Cells", "vcn", 0, cellNames),
@@ -661,6 +699,12 @@ QWidget * CarPanel::buildSection(int section)
 
   auto * form = new QFormLayout();
   v->addLayout(form);
+  // Channels page: the 32 channels as a grid of check boxes, CH1-8 in the first column
+  QGridLayout * grid = nullptr;
+  if (section == S_CHPAGE) {
+    grid = new QGridLayout();
+    v->addLayout(grid);
+  }
 
   const QList<Field> & all = fields();
   for (int idx = 0; idx < all.size(); idx++) {
@@ -777,6 +821,11 @@ QWidget * CarPanel::buildSection(int section)
     }
 
     w->setProperty("carField", idx);
+    if (grid) {
+      const int n = grid->count();
+      grid->addWidget(w, n % 8, n / 8);   // its text (with the channel name) in update()
+      continue;
+    }
     form->addRow(tr(f.label), w);
   }
 
@@ -956,6 +1005,14 @@ void CarPanel::update()
       int v = value(f);
       if (auto * chk = qobject_cast<QCheckBox *>(w)) {
         chk->setChecked(v);
+        if (f.section == S_CHPAGE) {
+          // "CH3 R.ST": the channel's name from the Outputs tab
+          const int ch = QString(f.label).mid(2).toInt();
+          const QString name = (ch >= 1 && ch <= CPN_MAX_CHNOUT)
+                                 ? QString(model->limitData[ch - 1].name).trimmed()
+                                 : QString();
+          chk->setText(name.isEmpty() ? tr(f.label) : QString("%1 %2").arg(tr(f.label), name));
+        }
       } else if (auto * sb = qobject_cast<QSpinBox *>(w)) {
         sb->setValue(v);
       } else if (auto * db = qobject_cast<QDoubleSpinBox *>(w)) {

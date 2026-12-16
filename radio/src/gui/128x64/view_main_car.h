@@ -44,6 +44,11 @@ void menuCarAllLaps(event_t event);
 // run summary: laps, best, average, lowest battery, highest temperature, top speed
 void menuCarRunSummary(event_t event);
 
+// ENTER on the Channels page: the next eight channels when more are picked,
+// else CAR SETUP > Channels page to pick them
+void carChannelsPageEnter();
+void menuCarChannelsPage(event_t event);
+
 // racing mode came on: close the menus, popup menus and Lua tools that are
 // open (Drive page only). Called by the GUI loop before each frame.
 void carRacingLockMenus();

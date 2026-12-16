@@ -35,6 +35,8 @@ MAP = {
   "drive-race": "main_Race_0", "drive-bash": "main_Bash_0", "drive-crawler": "main_Crawler_0",
   "drive-drift": "main_Drift_0", "laps": "main_Race_1", "all-laps": "all_laps",
   "telemetry-page": "main_telemetry", "channels": "main_Race_3",
+  "channels-8": "channels_8", "channels-more": "channels_12", "channels-next": "channels_12_next",
+  "channels-pick": "channels_pick", "drive-crawler-picked": "main_Crawler_picked",
   # on the main screen
   "quick-adjust": "quick_Race", "quick-adjust-bash": "quick_Bash",
   "quick-adjust-crawler": "quick_Crawler", "quick-adjust-drift": "quick_Drift",
@@ -47,7 +49,7 @@ MAP = {
   "laps-after-race": "main_Race_1_after", "laps-long": "main_Race_1_long",
   # car setup hub
   "setup-race": "hub_type_Race", "setup-bash": "hub_type_Bash", "setup-crawler": "hub_type_Crawler",
-  "setup-drift": "hub_type_Drift", "setup-hub-end": "hub_27",
+  "setup-drift": "hub_type_Drift", "setup-hub-end": "hub_end",
   # car setup screens
   "steering": "setup_*_Steering.png", "steering-curve": "setup_steering_points",
   "steering-2nd-servo": "setup_steering_points_2", "steering-p2": "setup_steering_p2",

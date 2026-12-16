@@ -114,7 +114,8 @@ Conflicts are usually in the few EdgeTX files with `CAR_FORK` blocks: keep both 
 | 23 | Track profiles, Telemetry page, temperature alarm, speak telemetry | Done |
 | 24 | Default branch `car/main`, weekly EdgeTX update pull request, release workflow (drafts) | Done |
 | 25 | Fixes: reset per screen keeps other screens' settings, templates keep P2/P3, no sweep on any motor, racing mode closes open menus and Lua tools, settings that do nothing left out of quick adjust (keys and knobs say why), first-version end points moved to the servo limits, save space for the densest setup, quick adjust Gyro G1/G2 (the gain in use, first on a drift car) | Done |
-| 26 | Testing on a real MT12 and car; first release | To do |
-| 27 | Translated strings | Not planned for now |
+| 26 | Channels page: pick any of the 32 channels (closer rows for 7-8, screens of eight with ENTER), picker with live outputs and the module's sent range; crawler page follows it; Servos list with all 32 channels | Done |
+| 27 | Testing on a real MT12 and car; first release | To do |
+| 28 | Translated strings | Not planned for now |
 
 Not planned: touch-screen features, motion steering, brand-specific servo/ESC programming.

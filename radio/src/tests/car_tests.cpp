@@ -1802,6 +1802,53 @@ TEST_F(CarTest, QuickAdjustGyroFollowsTheGainSwitch)
 #endif
 }
 
+extern bool carSetupHubOrdersComplete();
+
+TEST_F(CarTest, ChannelsPageShowsThePickedChannels)
+{
+  // CH1-6 to start with, as before
+  for (int ch = 1; ch <= 32; ch++) EXPECT_EQ(carChannelShown(carSettings, ch), ch <= 6) << ch;
+  EXPECT_EQ(carChannelsShownCount(carSettings), 6);
+
+  // any of the 32: CH2 off, CH12, CH16, CH17 and CH32 on
+  carChannelSetShown(carSettings, 2, false);
+  for (int ch : {12, 16, 17, 32}) carChannelSetShown(carSettings, ch, true);
+  EXPECT_EQ(carChannelsShownCount(carSettings), 9);
+  EXPECT_FALSE(carChannelShown(carSettings, 2));
+  EXPECT_TRUE(carChannelShown(carSettings, 32));
+  EXPECT_FALSE(carChannelShown(carSettings, 33));   // out of range: never
+
+  // kept in the model file
+  carSettingsChanged();
+  carPeriodic();
+  carSettingsLoad();
+  EXPECT_EQ(carChannelsShownCount(carSettings), 9);
+  for (int ch : {1, 3, 12, 16, 17, 32}) EXPECT_TRUE(carChannelShown(carSettings, ch)) << ch;
+  EXPECT_FALSE(carChannelShown(carSettings, 2));
+
+  // ENTER on the page: with up to 8 it opens the picker
+  menuLevel = 0;
+  carChannelSetShown(carSettings, 32, false);
+  carChannelsPageEnter();
+  EXPECT_EQ(menuLevel, 1);
+  EXPECT_EQ(menuHandlers[menuLevel], menuCarChannelsPage);
+  menuLevel = 0;
+
+  // the picker: ENTER on a channel shows or hides it
+  menuVerticalPosition = HEADER_LINE + 1;          // CH2
+  menuVerticalOffset = 0;
+  s_editMode = 0;
+  menuCarChannelsPage(EVT_KEY_BREAK(KEY_ENTER));
+  EXPECT_TRUE(carChannelShown(carSettings, 2));
+  menuCarChannelsPage(EVT_KEY_BREAK(KEY_ENTER));
+  EXPECT_FALSE(carChannelShown(carSettings, 2));
+  menuVerticalPosition = 0;
+  s_editMode = 0;
+
+  EXPECT_TRUE(carSetupHubOrdersComplete());
+  g_model.deleteUserData("car");
+}
+
 TEST_F(CarTest, KeysAndKnobsSayWhenASettingDoesNothing)
 {
   CarSettings & c = carSettings;
@@ -2056,6 +2103,53 @@ TEST_F(CarTest, Screenshots)
   }
   g_model.carType = 0;
 
+  // the Channels page with channels picked in CAR SETUP > Channels page:
+  // eight in closer rows, twelve in screens of eight, the picker, the
+  // crawler's Drive page, none picked
+  {
+    const char * names[] = {"ST", "TH", "R.ST", "2SPD", "DIG", "WINCH", "LIGHT", "GYRO"};
+    for (int i = 0; i < 8; i++)
+      strncpy(g_model.limitData[i].name, names[i], sizeof(g_model.limitData[i].name));
+    const int16_t outs[] = {300, -150, -300, 1024, -1024, 0, 1024, 512, 200, -600, 800, 0};
+    for (int i = 0; i < 12; i++) channelOutputs[i] = outs[i];
+    carSettings.chShow1 = 0xFF;                   // CH1-8
+    lcdClear();
+    drawCarMainView(CAR_VIEW_CHANNELS);
+    shot(dir, "channels_8");
+    carSettings.chShow2 = 0x0F;                   // and CH9-12
+    lcdClear();
+    drawCarMainView(CAR_VIEW_CHANNELS);
+    shot(dir, "channels_12");
+    carChannelsPageEnter();                       // ENTER: the next eight
+    lcdClear();
+    drawCarMainView(CAR_VIEW_CHANNELS);
+    shot(dir, "channels_12_next");
+    carChannelsPageEnter();                       // back to the first eight
+    carSettings.chShow2 = 0;
+    carChannelSetShown(carSettings, 5, false);    // DIG off
+    lcdClear();
+    menuVerticalPosition = HEADER_LINE + 2;
+    menuVerticalOffset = 0;
+    s_editMode = 0;
+    g_model.moduleData[INTERNAL_MODULE].type = MODULE_TYPE_CROSSFIRE;   // ExpressLRS: 16
+    menuCarChannelsPage(0);
+    shot(dir, "channels_pick");
+    g_model.moduleData[INTERNAL_MODULE].type = MODULE_TYPE_NONE;
+    menuVerticalPosition = 0;
+    g_model.carType = CAR_TYPE_CRAWLER;
+    lcdClear();
+    drawCarMainView(CAR_VIEW_DRIVE);
+    shot(dir, "main_Crawler_picked");
+    g_model.carType = 0;
+    carSettings.chShow1 = carSettings.chShow2 = 0;
+    lcdClear();
+    drawCarMainView(CAR_VIEW_CHANNELS);
+    shot(dir, "channels_none");
+    carSettings.chShow1 = 63;
+    for (int i = 0; i < 8; i++) memset(g_model.limitData[i].name, 0, sizeof(g_model.limitData[i].name));
+    for (int i = 0; i < 12; i++) channelOutputs[i] = 0;
+  }
+
   // launch armed (READY) on the race page, and a track key popup
   carSettings.thLaunchSw = SWSRC_ON;
   run(5020, 0, 0);
@@ -2080,7 +2174,7 @@ TEST_F(CarTest, Screenshots)
     menuVerticalOffset = max(0, pos - (NUM_BODY_LINES - 1));
     s_editMode = 0;
     carSetupRunItem(-1, 0);
-    shot(dir, "hub_" + std::to_string(pos));
+    shot(dir, pos == carSetupItemCount() - 1 ? std::string("hub_end") : "hub_" + std::to_string(pos));
   }
 
   // every setup screen, first row selected
