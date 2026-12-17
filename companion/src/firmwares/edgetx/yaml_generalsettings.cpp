@@ -266,6 +266,7 @@ Node convert<GeneralSettings>::encode(const GeneralSettings& rhs)
   node["usbChargeDisabled"] = (int)rhs.usbChargeDisabled;
   node["trainerTipOnly"] = rhs.trainerTipOnly;
   node["hatsMode"] = hatsModeLut << rhs.hatsMode;
+  if (rhs.carAuxSocket) node["carAuxSocket"] = rhs.carAuxSocket;  // edgetx-car
   node["stickDeadZone"] = rhs.stickDeadZone;
   node["jackMode"] = rhs.jackMode;
   node["hapticMode"] = rhs.hapticMode;
@@ -562,6 +563,7 @@ bool convert<GeneralSettings>::decode(const Node& node, GeneralSettings& rhs)
   node["usbChargeDisabled"] >> rhs.usbChargeDisabled;
   node["trainerTipOnly"] >> rhs.trainerTipOnly;
   node["hatsMode"] >> hatsModeLut >> rhs.hatsMode;
+  node["carAuxSocket"] >> rhs.carAuxSocket;  // edgetx-car
   node["stickDeadZone"] >> rhs.stickDeadZone;
   node["jackMode"] >> rhs.jackMode;
   node["hapticMode"] >> rhs.hapticMode;

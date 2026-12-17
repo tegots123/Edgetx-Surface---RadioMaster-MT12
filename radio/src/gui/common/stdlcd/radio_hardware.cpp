@@ -20,6 +20,9 @@
  */
 
 #include "edgetx.h"
+#if defined(CAR_FORK)
+#include "car/car.h"   // edgetx-car: SYS > HARDWARE > AUX socket
+#endif
 
 #include "hal/adc_driver.h"
 #include "hal/switch_driver.h"
@@ -92,6 +95,9 @@ enum {
   ITEM_RADIO_HARDWARE_SERIAL_PORT_LABEL,
   ITEM_RADIO_HARDWARE_SERIAL_PORT,
   ITEM_RADIO_HARDWARE_SERIAL_PORT_END = ITEM_RADIO_HARDWARE_SERIAL_PORT + MAX_SERIAL_PORTS - 1,
+#if defined(CAR_FORK) && defined(RADIO_MT12)
+  ITEM_RADIO_HARDWARE_CAR_AUX_SOCKET,   // edgetx-car: the 3-pin AUX socket on the side
+#endif
   ITEM_RADIO_HARDWARE_JITTER_FILTER,
   ITEM_RADIO_HARDWARE_JITTER_FILTER_OVERRIDE,
   ITEM_RADIO_HARDWARE_RAS,
@@ -366,6 +372,9 @@ static void _init_menu_tab_array(uint8_t* tab, size_t len)
     has_serial = has_serial || (!r);
   }
   tab[ITEM_RADIO_HARDWARE_SERIAL_PORT_LABEL] = has_serial ? READONLY_ROW : HIDDEN_ROW;
+#if defined(CAR_FORK) && defined(RADIO_MT12)
+  tab[ITEM_RADIO_HARDWARE_CAR_AUX_SOCKET] = 0;
+#endif
   tab[ITEM_RADIO_HARDWARE_JITTER_FILTER] = 0;
   tab[ITEM_RADIO_HARDWARE_JITTER_FILTER_OVERRIDE] =
       g_model.jitterFilter != OVERRIDE_GLOBAL ? READONLY_ROW : HIDDEN_ROW;
@@ -597,6 +606,14 @@ void menuRadioHardware(event_t event)
       case ITEM_RADIO_HARDWARE_SERIAL_PORT_LABEL:
         lcdDrawTextAlignedLeft(y, STR_AUX_SERIAL_MODE);
         break;
+
+#if defined(CAR_FORK) && defined(RADIO_MT12)
+      case ITEM_RADIO_HARDWARE_CAR_AUX_SOCKET:   // Laps, Servo or Off (car/car.h)
+        g_eeGeneral.carAuxSocket =
+            editChoice(LCD_W - MENUS_SCROLLBAR_WIDTH, y, "AUX socket", carAuxSocketNames,
+                       g_eeGeneral.carAuxSocket, CAR_SOCKET_LAPS, CAR_SOCKET_OFF, attr | RIGHT, event);
+        break;
+#endif
 
       case ITEM_RADIO_HARDWARE_JITTER_FILTER:
         g_eeGeneral.noJitterFilter =

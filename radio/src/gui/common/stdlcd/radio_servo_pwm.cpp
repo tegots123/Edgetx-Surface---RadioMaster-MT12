@@ -50,9 +50,19 @@ static uint8_t pwmOutputSource;
 
 #if defined(CAR_FORK)
 #include "car/car.h"
-// edgetx-car: the AUX socket also brings EasyLap lap times; the tool leaves
-// it alone while a lap receiver is plugged in (both would drive the wire)
-static bool pwmBlocked = false;
+// edgetx-car: SYS > HARDWARE > AUX socket says what the socket does. The
+// tool only drives it when that is Servo and nothing sends on it (a lap
+// receiver would fight the same wire).
+static uint8_t pwmBlocked = 0;   // 0 free, 1 the socket isn't set to Servo, 2 something sends on it
+
+static void pwmTake()
+{
+  if (g_eeGeneral.carAuxSocket != CAR_SOCKET_SERVO)
+    pwmBlocked = 1;
+  else
+    pwmBlocked = carAuxSocketPwm(true) ? 0 : 2;
+  if (!pwmBlocked) pwmOutputInit();
+}
 #endif
 
 enum {
@@ -77,20 +87,34 @@ void menuServoPwmTool(event_t event)
     TRACE("starting servo pwm...");
     pwmOutputSource = PWM_SOURCE_NONE;
 #if defined(CAR_FORK)
-    pwmBlocked = !carAuxSocketPwm(true);
-    if (!pwmBlocked) pwmOutputInit();
+    pwmTake();
 #else
     pwmOutputInit();
 #endif
   }
 
 #if defined(CAR_FORK)
+  if (pwmBlocked == 1) {   // ENTER: set the socket to Servo
+    if (event == EVT_KEY_BREAK(KEY_ENTER)) {
+      g_eeGeneral.carAuxSocket = CAR_SOCKET_SERVO;
+      storageDirty(EE_GENERAL);
+      pwmTake();
+    }
+  }
   if (pwmBlocked) {
     coord_t y = MENU_HEADER_HEIGHT + 4;
-    lcdDrawText(0, y, "A lap receiver is on");
-    lcdDrawText(0, y + FH, "the AUX socket.");
-    lcdDrawText(0, y + 2 * FH + 4, "Unplug it to drive a");
-    lcdDrawText(0, y + 3 * FH + 4, "servo from here.");
+    if (pwmBlocked == 1) {
+      lcdDrawText(0, y, "AUX socket: ");
+      lcdDrawText(lcdNextPos, y, carAuxSocketNames[g_eeGeneral.carAuxSocket < 3 ? g_eeGeneral.carAuxSocket : 2]);
+      lcdDrawText(0, y + FH, "(SYS > HARDWARE)");
+      lcdDrawText(0, y + 2 * FH + 4, "ENTER: use it for");
+      lcdDrawText(0, y + 3 * FH + 4, "servos instead");
+    } else {
+      lcdDrawText(0, y, "Something sends on");
+      lcdDrawText(0, y + FH, "the AUX socket.");
+      lcdDrawText(0, y + 2 * FH + 4, "Unplug it to drive a");
+      lcdDrawText(0, y + 3 * FH + 4, "servo from here.");
+    }
     return;
   }
 #endif

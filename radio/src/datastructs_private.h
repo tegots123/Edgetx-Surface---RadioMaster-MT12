@@ -1144,6 +1144,8 @@ PACK(struct RadioData {
   NOBACKUP(uint8_t ppmunit:2);  // PPMUnit enum
 #if defined(USE_HATS_AS_KEYS)
   NOBACKUP(uint8_t hatsMode:2 ENUM(HatsMode));
+#elif defined(CAR_FORK)
+  NOBACKUP(uint8_t carAuxSocket:2);  // edgetx-car: what the AUX socket does (enum CarAuxSocket), uses the 2 spare bits
 #else
   NOBACKUP(uint8_t hatsModeSpare:2 SKIP);
 #endif

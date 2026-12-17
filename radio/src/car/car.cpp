@@ -2921,9 +2921,13 @@ static void auxByteIn(uint8_t c, uint32_t now)
   if (lineByte(auxIn, c)) auxLineIn(auxIn.buf, now);
 }
 
-// a byte from the AUX socket: a line counts the second time in a row
+const char * const carAuxSocketNames[] = {"Laps", "Servo", "Off"};
+
+// a byte from the AUX socket: a line counts the second time in a row (only
+// with the socket set to Laps)
 static void sockByteIn(uint8_t c, uint32_t now)
 {
+  if (g_eeGeneral.carAuxSocket != CAR_SOCKET_LAPS) return;
   if (!lineByte(sockIn, c) || strncmp(sockIn.buf, "EZ ", 3)) return;
   sockHeard = true;
   sockHeardAt = now;
@@ -3015,20 +3019,27 @@ static void sockPinOff()
 }
 #endif
 
-// carTimingTick: what came in on the AUX socket. It is read whatever the lap
-// source (only the AUX port's sources take laps from it), so the PWM output
-// tool knows when a lap receiver is plugged in.
+// carTimingTick: what came in on the AUX socket. Set to Laps or Servo, the pin
+// is watched whatever the lap source (laps only come from it in Laps, and
+// only for the AUX port's lap sources), so the servo tools know when
+// something sends on it. Off: the pin is left alone.
 static void readAuxSocket(uint32_t now)
 {
 #if defined(CAR_AUX_SOCKET)
+  const uint8_t mode = g_eeGeneral.carAuxSocket;
+  const bool watch = (mode == CAR_SOCKET_LAPS || mode == CAR_SOCKET_SERVO) && !sockPwm;
   __disable_irq();   // the PWM output tool may take the pin meanwhile
-  if (!sockPwm && !sockOn) {
+  if (watch && !sockOn) {
     sockR = sockW;
     sockActive = false;
     sockLevel = 1;
     sockIn.len = 0;
     sockPinOn();
     sockOn = true;
+  } else if (!watch && sockOn) {   // set to Off (the PWM tool lets go itself)
+    sockPinOff();
+    GPIOB->PUPDR &= ~3u;           // no pull-up either
+    sockOn = false;
   }
   __enable_irq();
   if (sockOn) {
@@ -3056,15 +3067,16 @@ bool carAuxSocketBusy()
   return (sockHeard && carClockMs() - sockHeardAt < AUX_FRESH_MS) || sockSecEdges >= 20;
 }
 
-// SYS > TOOLS > PWM output takes the socket (on) or gives it back. Refused
-// while a lap receiver is on it: both would drive the same wire.
+// SYS > TOOLS > PWM output takes the socket (on) or gives it back. Only with
+// the socket set to Servo, and refused while something sends on it (a lap
+// receiver): both would drive the same wire.
 bool carAuxSocketPwm(bool on)
 {
   if (!on) {
     sockPwm = false;   // the timing tick takes the pin back
     return true;
   }
-  if (carAuxSocketBusy()) return false;
+  if (g_eeGeneral.carAuxSocket != CAR_SOCKET_SERVO || carAuxSocketBusy()) return false;
 #if defined(CAR_AUX_SOCKET)
   __disable_irq();
   sockPwm = true;
@@ -3144,7 +3156,11 @@ const char * carLapInputText()
       snprintf(buf, sizeof(buf), "AUX %s", lastLapText[EZ_AUX]);
       return buf;
     }
-    if (src == CAR_LAPS_AUX) return carAuxSocketBusy() ? "AUX: bad signal" : "AUX: nothing";
+    if (src == CAR_LAPS_AUX) {
+      if (g_eeGeneral.carAuxSocket == CAR_SOCKET_SERVO) return "AUX socket: Servo";
+      if (g_eeGeneral.carAuxSocket != CAR_SOCKET_LAPS) return "AUX socket: Off";
+      return carAuxSocketBusy() ? "AUX: bad signal" : "AUX: nothing";
+    }
   }
   if (lapTextPrimed[EZ_TELEM] && TELEMETRY_STREAMING()) {
     snprintf(buf, sizeof(buf), "FM %s", lastLapText[EZ_TELEM]);

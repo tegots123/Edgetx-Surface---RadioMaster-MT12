@@ -1088,17 +1088,27 @@ TEST_F(CarTest, EasyLapOnTheAuxSocket)
   carAuxSocketBytes("EZ L1 17.123\nEZ L1 17.123\n");   // the repeats: still one lap
   EXPECT_EQ(carLaps.received, 1);
 
-  // SYS > TOOLS > PWM output stays off a lap receiver's wire
+  // SYS > TOOLS > PWM output: only with SYS > HARDWARE > AUX socket set to
+  // Servo, and never while something sends on it
   EXPECT_TRUE(carAuxSocketBusy());
-  EXPECT_FALSE(carAuxSocketPwm(true));
+  EXPECT_FALSE(carAuxSocketPwm(true));             // set to Laps
+  g_eeGeneral.carAuxSocket = CAR_SOCKET_SERVO;
+  EXPECT_FALSE(carAuxSocketPwm(true));             // the lap receiver still sends
+  carAuxSocketBytes("EZ L2 16.900\nEZ L2 16.900\n");   // Servo: no laps from the socket
+  EXPECT_EQ(carLaps.received, 1);
   carTestClockMs += 3100;                          // unplugged: quiet
   carTimingTick();                                 // the second with the edges
   carTestClockMs += 1000;
   carTimingTick();                                 // a quiet second
   EXPECT_FALSE(carAuxSocketBusy());
-  EXPECT_STREQ(carLapInputText(), "AUX: nothing");
+  EXPECT_STREQ(carLapInputText(), "AUX socket: Servo");
   EXPECT_TRUE(carAuxSocketPwm(true));              // a servo on the socket: fine
   EXPECT_TRUE(carAuxSocketPwm(false));
+  g_eeGeneral.carAuxSocket = CAR_SOCKET_OFF;       // Off: no tool either
+  EXPECT_FALSE(carAuxSocketPwm(true));
+  EXPECT_STREQ(carLapInputText(), "AUX socket: Off");
+  g_eeGeneral.carAuxSocket = CAR_SOCKET_LAPS;
+  EXPECT_STREQ(carLapInputText(), "AUX: nothing");
 
   // something on the socket, but no line twice: a bad signal
   carAuxSocketBytes("EZ L2 1x.000\n");

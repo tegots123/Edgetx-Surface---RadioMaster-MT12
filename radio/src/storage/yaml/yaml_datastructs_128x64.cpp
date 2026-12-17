@@ -300,7 +300,11 @@ static const struct YamlNode struct_RadioData[] = {
   YAML_UNSIGNED( "manuallyEdited", 1 ),
   YAML_SIGNED( "timezoneMinutes", 3 ),
   YAML_UNSIGNED( "ppmunit", 2 ),
+#if defined(CAR_FORK)
+  YAML_UNSIGNED( "carAuxSocket", 2 ),  // edgetx-car, same 2 bits as the padding below
+#else
   YAML_PADDING( 2 ),
+#endif
   YAML_CUSTOM("semver",nullptr,w_semver),
   YAML_CUSTOM("board",nullptr,w_board),
   YAML_ARRAY("calib", 48, 12, struct_CalibData, NULL),

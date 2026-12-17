@@ -353,8 +353,9 @@ and B send the laps by ELRS telemetry, option C through the AUX port.
   trackside over ESP-NOW), as `EZ <text>` lines at 115200 baud. Plug it into the radio's **AUX
   socket** (the 3-pin S/+/− socket on the side) like a servo: its TX pin to **S** (a 1 kΩ
   resistor in the wire protects both ends), **5V** to **+** (the socket gives 5 V, so the ESP32
-  needs no USB power; don't use both) and **GND** to **−**. No setting is needed: the radio reads
-  the socket itself (no Lua script; delete `ezlap.lua`), and a line only counts when it arrives
+  needs no USB power; don't use both) and **GND** to **−**. SYS > HARDWARE > **AUX socket** must
+  be **Laps**, the default. The radio reads the socket itself (no Lua script; delete
+  `ezlap.lua`), and a line only counts when it arrives
   twice in a row (the ESP32 sends each line 4 times a second), so a damaged line never makes a
   lap. The internal AUX1 header works too (SYS > Hardware > Serial port: **AUX1 = LUA**). The
   car's own ELRS link keeps all its telemetry. When the ESP32 hears no trackside (`EZ NOLINK`), the Laps page says **NO TRACKSIDE** (or **NO LINK** under
@@ -366,10 +367,16 @@ and B send the laps by ELRS telemetry, option C through the AUX port.
   last 3 s, the FM text is only noted, and a lap that arrives on both links counts once.
 
 **Input** on the same screen shows what came in last (`AUX L12 23.456`, `AUX: no trackside`,
-`AUX: bad signal` = something on the socket but no EasyLap line, `AUX: nothing`, `FM EZ WAIT`...).
+`AUX: bad signal` = something on the socket but no EasyLap line, `AUX: nothing`, `AUX socket:
+Servo` or `Off` = the socket is set to something else, `FM EZ WAIT`...).
 The AUX1 header is only read with the AUX port as a source (Auto or AUX port); with Telemetry or
-Lap button a Lua script can use it. SYS > TOOLS > PWM output (the socket's servo tester) won't
-drive the socket while a lap receiver is plugged in. Lap messages lost on
+Lap button a Lua script can use it.
+
+**SYS > HARDWARE > AUX socket** says what the 3-pin socket on the side does: **Laps** (the
+default) reads EasyLap lines; **Servo** lets the servo tools in SYS > TOOLS (PWM output) drive it;
+**Off** leaves it alone. Opening PWM output with the socket on Laps or Off says so, and ENTER
+switches it to Servo. Even on Servo, the tool won't drive the socket while something sends on it
+(a lap receiver left plugged in). Lap messages lost on
 the way are noticed from the lap numbers: the Laps page shows **N MISSED** and the average uses
 the laps received.
 

@@ -366,6 +366,19 @@ HardwarePanel::HardwarePanel(QWidget * parent, GeneralSettings & generalSettings
     updateSerialPortUSBVCP();
   }
 
+  if (IS_RADIOMASTER_MT12(board)) {   // edgetx-car: the 3-pin AUX socket on the side
+    addLabel(tr("AUX socket"));
+    AutoComboBox *auxSocket = new AutoComboBox(this);
+    auxSocket->addItem(tr("Laps (EasyLap ESP32)"), 0);
+    auxSocket->addItem(tr("Servo (PWM output, PN servo)"), 1);
+    auxSocket->addItem(tr("Off"), 2);
+    auxSocket->setField(generalSettings.carAuxSocket, this);
+    auxSocket->setToolTip(tr("What the S/+/- socket on the side of the radio does: lap times from "
+                             "the EasyLap radio-side ESP32, the servo tools in SYS > TOOLS, or nothing."));
+    params->append(auxSocket);
+    addParams();
+  }
+
   if (firmware->getCapability(HasSportConnector)) {
     addLabel(tr("S.Port Power"));
     AutoCheckBox *sportPower = new AutoCheckBox(this);

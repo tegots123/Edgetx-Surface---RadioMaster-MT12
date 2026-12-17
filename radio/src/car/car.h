@@ -688,6 +688,11 @@ bool carLapsNoLink();            // the AUX port says: no trackside link
 const char * carLapInputText();  // what the lap input gets now (setup screen)
 bool carAuxSocketBusy();         // something drives the AUX socket (a lap receiver)
 bool carAuxSocketPwm(bool on);   // the PWM output tool takes the socket / gives it back
+// SYS > HARDWARE > AUX socket (g_eeGeneral.carAuxSocket): what the socket on
+// the side does. Laps: EasyLap lines (the default). Servo: the servo tools
+// (PWM output, PN servo) may drive it. Off: nothing touches it.
+enum CarAuxSocket : uint8_t { CAR_SOCKET_LAPS, CAR_SOCKET_SERVO, CAR_SOCKET_OFF };
+extern const char * const carAuxSocketNames[];   // "Laps", "Servo", "Off"
 void carLapsClear();
 // laps, pending lap events and the "first text" state (model load, tests)
 void carLapsReset();

@@ -322,6 +322,7 @@ class GeneralSettings {
     bool usbChargeDisabled;
     unsigned int trainerTipOnly;
     unsigned int hatsMode;
+    unsigned int carAuxSocket;   // edgetx-car (MT12): AUX socket 0 Laps, 1 Servo, 2 Off
     unsigned int stickDeadZone;
     unsigned int jackMode;
     bool sportPower;
