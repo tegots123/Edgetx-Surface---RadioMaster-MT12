@@ -86,14 +86,15 @@ static const QStringList cellNames = {"Auto", "1S", "2S", "3S", "4S", "5S", "6S"
 enum CarSection {
   S_SERVOS, S_STEERING, S_THROTTLE, S_ENGINE, S_LAUNCH, S_ABS, S_TRACTION, S_4WS,
   S_ESC, S_GYRO, S_BMIX, S_TANK, S_AUX, S_LIGHTS, S_KEYS, S_KNOBS, S_PROFILES, S_TELEMETRY,
-  S_LAPS, S_RACE, S_RACING, S_QUICK, S_CHPAGE, S_SAFETY, S_CHANNELS, S_EQUIP, S_COUNT
+  S_LAPS, S_RACE, S_RACING, S_QUICK, S_CHPAGE, S_SAFETY, S_CHANNELS, S_EQUIP, S_PAGES,
+  S_COUNT
 };
 
 static const char * const sectionNames[S_COUNT] = {
   "Servos", "Steering", "Throttle", "Neutral / engine", "Launch", "ABS", "Traction",
   "4WS", "Dual ESC", "Gyro", "Brake mix", "Tank mix", "Aux channels", "Lights",
   "Track keys", "Knobs", "Profiles", "Telemetry", "Laps", "Race timer", "Racing mode",
-  "Quick adjust", "Channels page", "Safety", "Channels", "Show / hide"};
+  "Quick adjust", "Channels page", "Safety", "Channels", "Show / hide", "Pages"};
 
 // the radio's CAR SETUP groups, with their sections (-1 ends a group)
 static const char * const groupNames[] = {
@@ -101,7 +102,7 @@ static const char * const groupNames[] = {
 static const int groupSections[][9] = {
   {S_STEERING, S_THROTTLE, S_ENGINE, S_LAUNCH, S_ABS, S_TRACTION, -1},
   {S_4WS, S_ESC, S_GYRO, S_BMIX, S_TANK, S_LIGHTS, S_AUX, S_EQUIP, -1},
-  {S_KEYS, S_KNOBS, S_QUICK, S_PROFILES, S_RACING, S_CHPAGE, -1},
+  {S_KEYS, S_KNOBS, S_QUICK, S_PROFILES, S_RACING, S_PAGES, S_CHPAGE, -1},
   {S_LAPS, S_RACE, S_TELEMETRY, S_SAFETY, -1},
   {S_SERVOS, S_CHANNELS, -1},
 };
@@ -208,7 +209,11 @@ static const char * const sectionHelp[S_COUNT] = {
   "The output channels the car functions work on.",
   "Equipment this car doesn't have can leave the radio's Equipment list (CAR SETUP > "
   "Equipment), so the menus stay short. Hidden equipment keeps its settings, and "
-  "equipment in use always shows."};
+  "equipment in use always shows.",
+  "The pages of the radio's main screen the roller (and PAGE) goes through on this model. "
+  "Hide the ones you don't need, for example the Channels page or, on a basher, Laps: the "
+  "roller skips them. Their settings stay. The Drive page always shows: it has the "
+  "warnings and quick adjust, and racing mode keeps it."};
 
 struct CarPanel::Field {
   int section;
@@ -390,6 +395,10 @@ static const QList<CarPanel::Field> & fields()
     BIT(S_EQUIP, "Hide tank mix", "eqh", 4),
     BIT(S_EQUIP, "Hide lights", "eqh", 5),
     BIT(S_EQUIP, "Hide aux channels", "eqh", 6),
+
+    BIT(S_PAGES, "Hide the Laps page", "pgh", 0),
+    BIT(S_PAGES, "Hide the Telemetry page", "pgh", 1),
+    BIT(S_PAGES, "Hide the Channels page", "pgh", 2),
 
     NUM(S_LAPS, "Lap target", "lpt", 0, 9999, 0, 2, " s", "OFF"),
     CHOICE(S_LAPS, "Big timer", "btm", 0, timerNames),

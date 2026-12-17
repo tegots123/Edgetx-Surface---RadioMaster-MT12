@@ -245,6 +245,9 @@
   /* CAR SETUP > Equipment: the items hidden from the list, a bit each: */ \
   /* 4WS, dual ESC, gyro, brake mix, tank mix, lights, aux (in use: shown) */ \
   X(eqHide,     "eqh", 0, 255, 0)               \
+  /* main screen: the pages the roller skips, a bit each: 1 Laps, */ \
+  /* 2 Telemetry, 4 Channels (the Drive page always shows) */ \
+  X(pageHide,   "pgh", 0, 7, 0)                 \
   /* setup wizard: 2 bits a step (0 pending, 1 configured, 2 verified), */ \
   /* the receiver step on its own; flags: 1 left half way, 4 receiver */ \
   /* confirmed by the driver (no telemetry) */ \

@@ -2529,6 +2529,40 @@ static std::vector<std::string> groupList(int g)
   return v;
 }
 
+// ---- the main screen's pages: a model can hide Laps, Telemetry, Channels
+
+extern uint8_t carMainPageNow();
+
+TEST_F(CarTest, HiddenPagesAreSkipped)
+{
+  // all shown: Drive, Laps, Telemetry, Channels, Drive...
+  EXPECT_EQ(carNextPage(CAR_VIEW_DRIVE, 1), CAR_VIEW_LAPS);
+  EXPECT_EQ(carNextPage(CAR_VIEW_DRIVE, -1), CAR_VIEW_CHANNELS);
+  carSettings.pageHide = 4;                        // no Channels page on this model
+  EXPECT_FALSE(carPageShown(CAR_VIEW_CHANNELS));
+  EXPECT_EQ(carNextPage(CAR_VIEW_TELEMETRY, 1), CAR_VIEW_DRIVE);
+  EXPECT_EQ(carNextPage(CAR_VIEW_DRIVE, -1), CAR_VIEW_TELEMETRY);
+  carSettings.pageHide = 7;                        // Drive only: it stays there
+  EXPECT_TRUE(carPageShown(CAR_VIEW_DRIVE));
+  EXPECT_EQ(carNextPage(CAR_VIEW_DRIVE, 1), CAR_VIEW_DRIVE);
+  EXPECT_EQ(carNextPage(CAR_VIEW_DRIVE, -1), CAR_VIEW_DRIVE);
+
+  // on the radio: the roller and the PAGE key skip them
+  carSettings.pageHide = 1 | 4;                    // no Laps, no Channels
+  menuMainView(EVT_ENTRY);
+  EXPECT_EQ(carMainPageNow(), CAR_VIEW_DRIVE);
+  menuMainView(EVT_KEY_NEXT_PAGE);
+  EXPECT_EQ(carMainPageNow(), CAR_VIEW_TELEMETRY);
+  menuMainView(EVT_KEY_NEXT_PAGE);
+  EXPECT_EQ(carMainPageNow(), CAR_VIEW_DRIVE);
+  menuMainView(EVT_KEY_PREVIOUS_PAGE);
+  EXPECT_EQ(carMainPageNow(), CAR_VIEW_TELEMETRY);
+  carSettings.pageHide = 2;                        // the page shown now gets hidden
+  menuMainView(0);
+  EXPECT_EQ(carMainPageNow(), CAR_VIEW_DRIVE);
+  carSettings.pageHide = 0;
+}
+
 TEST_F(CarTest, SetupGroupsAndHiddenEquipment)
 {
   g_model.carType = CAR_TYPE_RACE;
@@ -2544,7 +2578,8 @@ TEST_F(CarTest, SetupGroupsAndHiddenEquipment)
                                                     "Lights", "Aux channels", "Tank mix",
                                                     "Show/hide"}));
   EXPECT_EQ(groupList(2), (std::vector<std::string>{"Profiles", "Quick adjust", "Racing mode",
-                                                    "Track keys", "Knobs", "Channels page"}));
+                                                    "Track keys", "Knobs", "Pages",
+                                                    "Channels page"}));
   EXPECT_EQ(groupList(3), (std::vector<std::string>{"Laps", "Race timer", "Telemetry", "Safety"}));
   EXPECT_EQ(groupList(4), (std::vector<std::string>{"Servos", "Channels", "Template",
                                                     "Setup wizard", "Copy from model"}));
@@ -2552,7 +2587,7 @@ TEST_F(CarTest, SetupGroupsAndHiddenEquipment)
   EXPECT_EQ(groupList(1)[0], "Gyro");
   g_model.carType = CAR_TYPE_CRAWLER;
   EXPECT_EQ(groupList(1)[0], "4WS");
-  EXPECT_EQ(groupList(2)[0], "Channels page");
+  EXPECT_EQ(groupList(2)[0], "Pages");             // then the Channels page
 
   // hide what a crawler without lights or tank mix doesn't have
   carSettings.eqHide = (1 << 4) | (1 << 5);        // tank mix, lights
@@ -3399,6 +3434,24 @@ TEST_F(CarTest, Screenshots)
     }
   }
   g_model.carType = 0;
+  // a model without the Channels page: three page dots, and its Pages screen
+  carSettings.pageHide = 4;
+  lcdClear();
+  drawCarMainView(CAR_VIEW_DRIVE);
+  shot(dir, "main_Race_pages");
+  for (int k = 0; k < carSetupItemCount(); k++) {
+    if (strcmp(carSetupItemLabel(k), "Pages")) continue;
+    lcdClear();
+    carSetupRunItem(k, EVT_ENTRY);
+    menuVerticalPosition = HEADER_LINE + 3;        // the Channels page line
+    menuVerticalOffset = 0;
+    lcdClear();
+    carSetupRunItem(k, 0);
+    shot(dir, "setup_pages_hidden");
+  }
+  menuVerticalPosition = 0;
+  menuVerticalOffset = 0;
+  carSettings.pageHide = 0;
 
   // the Channels page with channels picked in CAR SETUP > Channels page:
   // eight in closer rows, twelve in screens of eight, the picker, the

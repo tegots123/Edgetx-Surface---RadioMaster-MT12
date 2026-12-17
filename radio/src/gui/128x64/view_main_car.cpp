@@ -187,15 +187,37 @@ static void drawCarTopLine(uint8_t page, bool showVoltage)
   drawCarLinkBars(89, 1);
   drawCarBattery(101, 2);
 
-  // page dots, last one ends at the right edge
-  for (uint8_t i = 0; i < CAR_VIEW_COUNT; i++) {
-    coord_t x = LCD_W - 3 - (CAR_VIEW_COUNT - 1 - i) * 4;
-    if (i == page)
-      lcdDrawSolidFilledRect(x, 3, 3, 3);
-    else
-      lcdDrawPoint(x + 1, 4);
+  // a dot for each page shown (none for the Drive page alone), the last one
+  // at the right edge
+  uint8_t shown = 0;
+  for (uint8_t i = 0; i < CAR_VIEW_COUNT; i++) shown += carPageShown(i);
+  if (shown > 1) {
+    uint8_t n = 0;
+    for (uint8_t i = 0; i < CAR_VIEW_COUNT; i++) {
+      if (!carPageShown(i)) continue;
+      coord_t x = LCD_W - 3 - (shown - 1 - n++) * 4;
+      if (i == page)
+        lcdDrawSolidFilledRect(x, 3, 3, 3);
+      else
+        lcdDrawPoint(x + 1, 4);
+    }
   }
   lcdDrawSolidHorizontalLine(0, 9, LCD_W);
+}
+
+bool carPageShown(uint8_t page)
+{
+  if (page == CAR_VIEW_DRIVE) return true;
+  return page < CAR_VIEW_COUNT && !(carSettings.pageHide & (1 << (page - 1)));
+}
+
+uint8_t carNextPage(uint8_t page, int8_t dir)
+{
+  for (uint8_t i = 0; i < CAR_VIEW_COUNT; i++) {
+    page = (page + (dir < 0 ? CAR_VIEW_COUNT - 1 : 1)) % CAR_VIEW_COUNT;
+    if (carPageShown(page)) break;
+  }
+  return page;
 }
 
 // ---------------------------------------------------------------- page 1

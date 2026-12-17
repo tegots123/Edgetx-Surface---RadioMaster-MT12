@@ -29,6 +29,12 @@ Each model has a **car type**: Race, Bash, Crawler or Drift. The car type picks 
 **Drive** page. The roller or PAGE keys switch between **Drive**, **Laps**, **Telemetry** and
 **Channels**. ENTER on the Drive page opens **Quick adjust**.
 
+**Pages per model.** CAR SETUP > Driver controls > **Pages** hides the pages a model doesn't
+need (Laps on a basher, the Channels page on a car with nothing on its extra channels): the
+roller and PAGE keys skip them and the dots at the top right show only the pages left. Their
+settings stay. The Drive page always shows: it has the warnings and quick adjust, and racing
+mode keeps it.
+
 | Race | Bash |
 |---|---|
 | ![Race drive page](docs/car/drive-race.png) | ![Bash drive page](docs/car/drive-bash.png) |
@@ -89,7 +95,7 @@ MDL > **CAR SETUP** (page 3) starts with the **car type**, then five groups:
 |---|---|
 | **Steering & throttle** | Steering, Throttle, Neutral/idle, Launch, ABS, Traction |
 | **Equipment** | 4WS, Dual ESC, Gyro, Brake mix, Tank mix, Lights, Aux channels, Show/hide |
-| **Driver controls** | Track keys, Knobs, Quick adjust, Profiles, Racing mode, Channels page |
+| **Driver controls** | Track keys, Knobs, Quick adjust, Profiles, Racing mode, Pages, Channels page |
 | **Race & runs** | Laps, Race timer, Telemetry, Safety |
 | **Model tools** | Servos, Channels, Template, Setup wizard, Copy from model |
 
@@ -152,9 +158,10 @@ are hidden (a channel set to OFF hides its settings).
 | ![Servos](docs/car/servos.png) | ![Template](docs/car/template.png) | ![Help](docs/car/help.png) |
 | Every channel's (all 32) reverse, sub-trim and end points; ENTER opens one. | Channel names and presets for the car type (ENTER twice). | Every line and screen explains itself. |
 
-More screens: **Channels** (steering and throttle channel), **Channels page** (which channels
-the main screen's Channels page shows, see [Main screen](#main-screen)), **Setup wizard** and
-**Copy from model** (see [Models](#models)).
+More screens: **Channels** (steering and throttle channel), **Pages** (which pages of the main
+screen this model shows) and **Channels page** (which channels the main screen's Channels page
+shows), see [Main screen](#main-screen); **Setup wizard** and **Copy from model** (see
+[Models](#models)).
 
 **Knob and trim markers.** When a knob controls a setting, its row shows **S1..S4** (inverted)
 and the knob's live value; you can't edit that row while the knob is assigned, because the

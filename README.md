@@ -55,7 +55,7 @@ telemetry and spoken messages are there for race day.
 
 | Area | What you get |
 |---|---|
-| **Main screen** | A Drive page per car type, plus Laps, Telemetry and Channels pages. ENTER opens quick adjust. A trim, knob or lap shows its value on a strip at the bottom; car battery, receiver and temperature warnings take the top line and stay there while they last. The Channels page shows the channels you pick, any of the 32. |
+| **Main screen** | A Drive page per car type, plus Laps, Telemetry and Channels pages; each model shows the pages you pick (hide the ones you don't need, the roller skips them). ENTER opens quick adjust. A trim, knob or lap shows its value on a strip at the bottom; car battery, receiver and temperature warnings take the top line and stay there while they last. The Channels page shows the channels you pick, any of the 32. |
 | **Steering** | Dual rate, expo or a 5-point curve, end points, turn and return speed, a second steering servo with Ackermann. |
 | **Throttle and brake** | Rates, full-throttle and full-brake points, expo or 5-point curves, punch, brake speed, neutral brake, idle up, engine cut. |
 | **Launch and drag** | Launch control with a power profile, and a trans brake. |
@@ -92,6 +92,9 @@ Every picture below was drawn by the firmware itself in the automated tests (the
 | **More than eight** | **The next eight** | **Crawler with picked channels** |
 | ![Twelve channels](docs/car/channels-more.png) | ![The next channels](docs/car/channels-next.png) | ![Crawler drive page, picked channels](docs/car/drive-crawler-picked.png) |
 | Screens of eight, with a scroll bar. | The roller scrolls to the next eight, then on to the next page; ENTER always opens the picker. | The crawler lists its steering channel, then the channels you picked. |
+| **A page hidden** | | |
+| ![Drive page without the Channels page](docs/car/drive-pages.png) | | |
+| A model without the Channels page (CAR SETUP > Driver controls > Pages): three dots, the roller skips it. | | |
 
 ### At the track
 
@@ -136,7 +139,7 @@ each does now on the right, in the order the car type uses them most.
 | The car type and the five groups, each with a summary (equipment in use, the lap target, the channels). | Steering, throttle, neutral and idle, launch, ABS and traction. | 4WS, dual ESC, gyro, brake mix, lights, aux channels, tank mix, then Show/hide. |
 | **Driver controls** | **Race & runs** | **Model tools** |
 | ![Driver controls](docs/car/group-driver-controls.png) | ![Race and runs](docs/car/group-race-runs.png) | ![Model tools](docs/car/group-model-tools.png) |
-| Profiles, quick adjust, racing mode, track keys, knobs, Channels page. | Laps, race timer, telemetry, safety (battery and receiver alarms). | Servos (direction, centre, travel), channels, template, setup wizard, copy from model. |
+| Profiles, quick adjust, racing mode, track keys, knobs, pages, Channels page. | Laps, race timer, telemetry, safety (battery and receiver alarms). | Servos (direction, centre, travel), channels, template, setup wizard, copy from model. |
 | **Equipment of a crawler** | **Equipment of a drift car** | **Unused equipment hidden** |
 | ![Equipment, crawler](docs/car/group-equipment-crawler.png) | ![Equipment, drift](docs/car/group-equipment-drift.png) | ![Equipment with hidden items](docs/car/group-equipment-hidden.png) |
 | 4WS, dual ESC and lights first. | The gyro first. | Gyro and tank mix hidden; the gyro still shows while it is in use. |
@@ -202,9 +205,9 @@ each does now on the right, in the order the car type uses them most.
 | **S2 on the steering input** | **Below the middle** | **Steering with S2** |
 | ![S2 is the steering input's weight](docs/car/knobs-input.png) | ![The knob below the middle: reversed](docs/car/knobs-reversed.png) | ![Dual rate set by S2 on the input](docs/car/steering-knob-input.png) |
 | ST D/R on S2: the steering input's weight is S2 (MDL > Inputs shows it). | The whole knob counts, as in EdgeTX: below the middle the steering reverses. | The car's own D/R stays neutral; its row shows S2 and the knob's value. |
-| **Channels page** | | |
-| ![Channels page](docs/car/channels-pick.png) | | |
-| Which of the 32 channels the Channels page shows (ENTER on a line), each with its output live; the title shows what the RF module sends. ENTER on the Channels page opens it. | | |
+| **Pages** | **Channels page** | |
+| ![Pages](docs/car/pages.png) | ![Channels page](docs/car/channels-pick.png) | |
+| Which pages of the main screen this model shows: Laps, Telemetry and Channels can be hidden, the roller skips them. The Drive page always shows (warnings, quick adjust, racing mode). | Which of the 32 channels the Channels page shows (ENTER on a line), each with its output live; the title shows what the RF module sends. ENTER on the Channels page opens it. | |
 
 #### Race & runs: laps, race timer, telemetry and safety
 

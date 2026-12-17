@@ -3311,7 +3311,7 @@ enum HubId {
   H_TYPE, H_STEER, H_THR, H_ENGINE, H_LAUNCH, H_ABS, H_TC, H_4WS, H_ESC, H_GYRO,
   H_BMIX, H_KEYS, H_KNOBS, H_LAPS, H_SAFETY, H_CH, H_TEMPLATE, H_SERVOS, H_RACING,
   H_QUICK, H_WIZARD, H_COPY, H_RACE, H_TANK, H_AUX, H_LIGHTS, H_PROFILES, H_TELEM,
-  H_CHPAGE, H_EQSHOW, H_COUNT
+  H_CHPAGE, H_EQSHOW, H_PAGES, H_COUNT
 };
 
 // "CH1-6" (one run of channels), "9 shown", "none"
@@ -3445,6 +3445,34 @@ static const CarScreen scrEquip = {
 
 SCREEN_MENU(menuCarEquip, scrEquip)
 
+// ---- the main screen's pages: the roller skips the hidden ones
+static const char * livePageAlways() { return "always"; }
+
+static const CarRow rowsPages[] = {
+  {ROW_LIVE, "Drive page", nullptr, 0, 0, 0, nullptr, nullptr, nullptr, livePageAlways},
+  {ROW_BIT, "Laps page", C(pageHide), 0, 0, 0, nullptr, nullptr, equipNames},
+  {ROW_BIT, "Telemetry page", C(pageHide), 1, 0, 0, nullptr, nullptr, equipNames},
+  {ROW_BIT, "Channels page", C(pageHide), 2, 0, 0, nullptr, nullptr, equipNames},
+};
+
+SCREEN(scrPages, "PAGES", rowsPages, false, nullptr, nullptr, nullptr, nullptr,
+       "The pages of the main screen the roller (and PAGE) goes through on this model. Hide "
+       "the ones you don't need, for example the Channels page or, on a basher, Laps: the "
+       "roller skips them and the dots at the top show only the others. Their settings stay. "
+       "The Drive page always shows: it has the warnings and quick adjust, and racing mode "
+       "keeps it.");
+SCREEN_MENU(menuCarPages, scrPages)
+
+// "all 4", "3 of 4", "Drive only"
+static void sumPages(char * b, size_t n)
+{
+  uint8_t shown = 0;
+  for (uint8_t i = 0; i < CAR_VIEW_COUNT; i++) shown += carPageShown(i);
+  if (shown == CAR_VIEW_COUNT) snprintf(b, n, "all %d", (int)CAR_VIEW_COUNT);
+  else if (shown == 1) snprintf(b, n, "Drive only");
+  else snprintf(b, n, "%d of %d", shown, (int)CAR_VIEW_COUNT);
+}
+
 // ---------------------------------------------------------------- the items
 
 static const HubItem hubItems[H_COUNT] = {
@@ -3485,6 +3513,7 @@ static const HubItem hubItems[H_COUNT] = {
   {"Telemetry", sumTelemetry, menuCarTelemetry, &scrTelemetry},
   {"Channels page", sumChannelsPage, menuCarChannelsPage, nullptr, channelsPageHelp},
   {"Show/hide", sumEquipShown, menuCarEquip, &scrEquip},
+  {"Pages", sumPages, menuCarPages, &scrPages},
 };
 
 // order of the items for each car type: what that kind of car uses most
@@ -3493,19 +3522,23 @@ static const uint8_t hubOrder[CAR_TYPE_COUNT][H_COUNT] = {
   // race
   {H_TYPE, H_SERVOS, H_STEER, H_THR, H_PROFILES, H_LAPS, H_RACE, H_QUICK, H_RACING, H_ABS,
    H_TC, H_LAUNCH, H_ENGINE, H_KEYS, H_KNOBS, H_TELEM, H_4WS, H_ESC, H_GYRO, H_BMIX,
-   H_LIGHTS, H_AUX, H_TANK, H_CHPAGE, H_SAFETY, H_CH, H_TEMPLATE, H_WIZARD, H_COPY, H_EQSHOW},
+   H_LIGHTS, H_AUX, H_TANK, H_PAGES, H_CHPAGE, H_SAFETY, H_CH, H_TEMPLATE, H_WIZARD,
+   H_COPY, H_EQSHOW},
   // bash
   {H_TYPE, H_SERVOS, H_STEER, H_THR, H_ENGINE, H_TC, H_ABS, H_QUICK, H_TELEM, H_LIGHTS,
-   H_LAUNCH, H_KEYS, H_KNOBS, H_SAFETY, H_AUX, H_CHPAGE, H_PROFILES, H_4WS, H_ESC, H_BMIX,
-   H_GYRO, H_TANK, H_LAPS, H_RACE, H_RACING, H_CH, H_TEMPLATE, H_WIZARD, H_COPY, H_EQSHOW},
-  // crawler: many channels (lights, winch, dig, 2-speed), so the page comes early
-  {H_TYPE, H_SERVOS, H_STEER, H_4WS, H_THR, H_ENGINE, H_ESC, H_LIGHTS, H_AUX, H_CHPAGE,
-   H_QUICK, H_KEYS, H_KNOBS, H_SAFETY, H_TELEM, H_PROFILES, H_TANK, H_TC, H_BMIX, H_GYRO,
-   H_ABS, H_LAUNCH, H_LAPS, H_RACE, H_RACING, H_CH, H_TEMPLATE, H_WIZARD, H_COPY, H_EQSHOW},
+   H_LAUNCH, H_KEYS, H_KNOBS, H_SAFETY, H_AUX, H_PAGES, H_CHPAGE, H_PROFILES, H_4WS, H_ESC,
+   H_BMIX, H_GYRO, H_TANK, H_LAPS, H_RACE, H_RACING, H_CH, H_TEMPLATE, H_WIZARD, H_COPY,
+   H_EQSHOW},
+  // crawler: many channels (lights, winch, dig, 2-speed), so the pages come early
+  {H_TYPE, H_SERVOS, H_STEER, H_4WS, H_THR, H_ENGINE, H_ESC, H_LIGHTS, H_AUX, H_PAGES,
+   H_CHPAGE, H_QUICK, H_KEYS, H_KNOBS, H_SAFETY, H_TELEM, H_PROFILES, H_TANK, H_TC, H_BMIX,
+   H_GYRO, H_ABS, H_LAUNCH, H_LAPS, H_RACE, H_RACING, H_CH, H_TEMPLATE, H_WIZARD, H_COPY,
+   H_EQSHOW},
   // drift
   {H_TYPE, H_SERVOS, H_GYRO, H_STEER, H_THR, H_QUICK, H_PROFILES, H_KEYS, H_KNOBS,
    H_LIGHTS, H_ENGINE, H_TC, H_LAUNCH, H_ABS, H_TELEM, H_4WS, H_ESC, H_BMIX, H_AUX, H_TANK,
-   H_CHPAGE, H_LAPS, H_RACE, H_RACING, H_SAFETY, H_CH, H_TEMPLATE, H_WIZARD, H_COPY, H_EQSHOW},
+   H_PAGES, H_CHPAGE, H_LAPS, H_RACE, H_RACING, H_SAFETY, H_CH, H_TEMPLATE, H_WIZARD,
+   H_COPY, H_EQSHOW},
 };
 
 // ---------------------------------------------------------------- groups
@@ -3521,6 +3554,7 @@ static uint8_t hubGroupOf(uint8_t id)
     case H_EQSHOW:
       return G_EQUIP;
     case H_KEYS: case H_KNOBS: case H_QUICK: case H_PROFILES: case H_RACING: case H_CHPAGE:
+    case H_PAGES:
       return G_DRIVER;
     case H_LAPS: case H_RACE: case H_TELEM: case H_SAFETY:
       return G_RACE;
@@ -3580,7 +3614,8 @@ static const HubGroupInfo hubGroups[G_COUNT] = {
    "what this car doesn't have; equipment in use always shows."},
   {"Driver controls", "DRIVER CONTROLS", sumGroupDriver,
    "What you use while driving: trims as track keys, knobs, quick adjust (with the "
-   "baseline), the three profiles, racing mode and the Channels page."},
+   "baseline), the three profiles, racing mode, the main screen's pages and the Channels "
+   "page."},
   {"Race & runs", "RACE & RUNS", sumGroupRace,
    "Laps (EasyLap or a lap switch), the race timer, the telemetry page and its "
    "temperature alarm, and the car battery and receiver alarms (Safety)."},

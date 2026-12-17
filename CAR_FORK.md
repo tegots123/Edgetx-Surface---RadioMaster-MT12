@@ -44,6 +44,8 @@ every screen, is in the [README](README.md); how every function works is in the
   without a clock) and `4key=v;` where the snapshot differs from the defaults. The save
   buffer (`CAR_TEXT_MAX`) counts three full baselines, and the densest-setup test fills them.
 - UI state that belongs to the model is also a setting: `eqh` (hidden equipment bits),
+  `pgh` (main screen pages the roller skips: 1 Laps, 2 Telemetry, 4 Channels; the Drive page
+  always shows, `carPageShown()` / `carNextPage()` in view_main_car.cpp),
   `kpu` (knob pickup), `wzs` (setup wizard: 2 bits a step for the seven steering, throttle,
   ESC and failsafe steps, 0 pending / 1 configured / 2 verified), `wzr` (the receiver step,
   the wizard's first, kept apart so `wzs` stays as it was), `wzf` (1 = left half way, 4 = the
@@ -164,7 +166,8 @@ Conflicts are usually in the few EdgeTX files with `CAR_FORK` blocks: keep both 
 | 28 | Fixes: copying another model's setup starts the setup checks over; a verified check is undone when what it checked changes later (sub-trim, reverse, end points, PPM centre, channel, the radio's failsafe); baselines hold the values the car uses and a restore holds knob-set values until the knob reaches them (also with pickup off); a knob's value saved half a second after it rests | Done |
 | 29 | Knobs on EdgeTX's inputs: steering D/R and expo, forward and brake rate become the input's weight or expo (as on MDL > Inputs, the whole knob travel), found there when set by hand; the other knob jobs stay car functions | Done |
 | 30 | Knobs pick their line when turned (Knobs, Racing mode); only real pots listed (MT12: S1, S2, also in Companion); setup wizard: a receiver step (verified by telemetry, bind from the screen, manual confirm with telemetry off, NO RECEIVER on the steps that need it) and a failsafe check that cuts the signal for 5 s with the radio on (link drop confirmed, back only at neutral) | Done |
-| 31 | Testing on a real MT12 and car; first release | To do |
-| 32 | Translated strings | Not planned for now |
+| 31 | Main screen pages per model: Laps, Telemetry and Channels can be hidden (CAR SETUP > Driver controls > Pages, also in Companion); the roller, PAGE keys and page dots skip them | Done |
+| 32 | Testing on a real MT12 and car; first release | To do |
+| 33 | Translated strings | Not planned for now |
 
 Not planned: touch-screen features, motion steering, brand-specific servo/ESC programming.

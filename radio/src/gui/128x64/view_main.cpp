@@ -31,6 +31,9 @@
 #include "car/car.h"
 // Car driving page shown on the main screen (not saved: always opens on Drive)
 static uint8_t carMainPage = CAR_VIEW_DRIVE;
+#if defined(SIMU)
+uint8_t carMainPageNow() { return carMainPage; }   // unit tests
+#endif
 
 static const char CAR_MENU_MUTE[] = "Mute lap voice";
 static const char CAR_MENU_UNMUTE[] = "Unmute lap voice";
@@ -405,6 +408,8 @@ void menuMainView(event_t event)
   uint8_t view_base = view & 0x0f;
 
 #if defined(CAR_FORK)
+  // a page this model hides (another model, or hidden in CAR SETUP): the Drive page
+  if (!carPageShown(carMainPage)) carMainPage = CAR_VIEW_DRIVE;
   if (carQuickPick) {
     // ENTER held at power-on: the model list (not while racing mode locks the menus)
     carQuickPick = false;
@@ -476,7 +481,7 @@ void menuMainView(event_t event)
       // to the next page (the PAGE keys change page at once)
       const int8_t dir = event == EVT_KEY_PREVIOUS_PAGE ? -1 : 1;
       if (carMainPage == CAR_VIEW_CHANNELS && carChannelsScroll(dir)) break;
-      carMainPage = (carMainPage + (dir < 0 ? CAR_VIEW_COUNT - 1 : 1)) % CAR_VIEW_COUNT;
+      carMainPage = carNextPage(carMainPage, dir);   // past the pages this model hides
       if (carMainPage == CAR_VIEW_CHANNELS) carChannelsArrive(dir);
       break;
     }
@@ -514,7 +519,7 @@ void menuMainView(event_t event)
     case EVT_KEY_PREVIOUS_VIEW:
     case EVT_KEY_NEXT_VIEW:
 #if defined(CAR_FORK)
-      carMainPage = (carMainPage + (event == EVT_KEY_PREVIOUS_VIEW ? CAR_VIEW_COUNT - 1 : 1)) % CAR_VIEW_COUNT;
+      carMainPage = carNextPage(carMainPage, event == EVT_KEY_PREVIOUS_VIEW ? -1 : 1);
       if (carMainPage == CAR_VIEW_CHANNELS) carChannelsArrive(1);   // from its first eight
       break;
 #endif
@@ -526,7 +531,8 @@ void menuMainView(event_t event)
 #else
     case EVT_KEY_NEXT_VIEW:
 #if defined(CAR_FORK)
-      carMainPage = (carMainPage + 1) % CAR_VIEW_COUNT;
+      carMainPage = carNextPage(carMainPage, 1);
+      if (carMainPage == CAR_VIEW_CHANNELS) carChannelsArrive(1);
       break;
 #endif
       g_eeGeneral.view = (view_base == 0 ? VIEW_COUNT - 1 : view_base - 1);

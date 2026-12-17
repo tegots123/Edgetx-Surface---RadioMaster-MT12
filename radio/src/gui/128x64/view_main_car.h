@@ -28,6 +28,12 @@ enum CarType {
 
 extern const char * const carTypeNames[CAR_TYPE_COUNT];
 
+// the main screen's pages this model shows (CAR SETUP > Driver controls >
+// Pages): the Drive page always, the others unless hidden. carNextPage: the
+// next one shown, one way or the other (dir -1 / +1).
+bool carPageShown(uint8_t page);
+uint8_t carNextPage(uint8_t page, int8_t dir);
+
 void drawCarMainView(uint8_t page);
 
 // tyre seen from above, rotated by deg (positive = right), shared with Car Setup
