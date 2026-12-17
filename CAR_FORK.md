@@ -181,7 +181,7 @@ Conflicts are usually in the few EdgeTX files with `CAR_FORK` blocks: keep both 
 | 31 | Main screen pages per model: Laps, Telemetry and Channels can be hidden (CAR SETUP > Driver controls > Pages, also in Companion); the roller, PAGE keys and page dots skip them | Done |
 | 32 | Lap source per model: Auto, AUX port, telemetry or lap button. EasyLap `EZ <text>` lines read from the AUX port in LUA mode (115200), `EZ NOLINK` shown as no trackside link; in Auto the FM text only counts after 3 s without AUX laps, and a lap from both links counts once | Done |
 | 33 | EasyLap on the MT12's AUX socket: the S pin read in software (115200 8N1, no radio setting), a line counts the second time in a row, the ESP32 powered from the socket; SYS > TOOLS > PWM output keeps off a lap receiver | Done |
-| 34 | Testing on a real MT12 and car; first release | To do |
+| 34 | Testing on a real MT12 and car; first release | In progress (MT12: EasyLap on the AUX socket confirmed) |
 | 35 | Translated strings | Not planned for now |
 
 Not planned: touch-screen features, motion steering, brand-specific servo/ESC programming.
