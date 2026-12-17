@@ -2537,10 +2537,19 @@ enum { EZ_TELEM, EZ_AUX, EZ_LINKS };
 static char lastLapText[EZ_LINKS][20];
 static bool lapTextPrimed[EZ_LINKS];
 
-// the AUX port: the line coming in, and what the last lines said
-static char auxLine[24];
-static uint8_t auxLen = 0;
-static bool auxOverflow = false;
+// the AUX port (the socket and the AUX1 header): the lines coming in, and
+// what the last lines said
+struct AuxLineIn {
+  char buf[24];
+  uint8_t len;
+  bool over;
+};
+static AuxLineIn auxIn, sockIn;   // the AUX1 header, the AUX socket
+static char sockPrev[24];         // the socket's last line
+static bool sockHeard = false;    // an EZ line on the socket (since the model load)
+static uint32_t sockHeardAt = 0;
+static volatile uint32_t sockEdges = 0;   // edges on the socket's S pin
+static uint32_t sockSecAt = 0, sockSecEdges = 0, sockEdges0 = 0;   // in the last second
 static bool auxSeen = false;        // an EZ line came in (since the model load)
 static uint32_t auxLineAt = 0;      // the last EZ line
 static uint32_t auxLapAt = 0;       // the last one with lap text (not NOLINK)
@@ -2634,8 +2643,13 @@ void carLapsReset()
   lapEvtHead = lapEvtTail = 0;
   memset(lapTextPrimed, 0, sizeof(lapTextPrimed));
   memset(lastLapText, 0, sizeof(lastLapText));
-  auxLen = 0;
-  auxOverflow = auxSeen = auxLapSeen = auxNoLink = false;
+  auxIn.len = sockIn.len = 0;
+  auxIn.over = sockIn.over = false;
+  sockPrev[0] = '\0';
+  sockHeard = false;
+  sockSecEdges = 0;
+  sockEdges0 = sockEdges;
+  auxSeen = auxLapSeen = auxNoLink = false;
   lapSrcSeen = 0xff;
   lapSwPrimed = false;
   raceSwPrimed = false;
@@ -2860,12 +2874,18 @@ void carLapText(uint8_t module, const char * text)
   lapTextFrom(EZ_TELEM, text, !aux);
 }
 
-// ---- EasyLap on the AUX port ("EZ <text>" lines, AUX1 in LUA mode)
+// ---- EasyLap on the AUX port ("EZ <text>" lines, 115200 8N1)
+//
+// Two ways in: the MT12's AUX socket on the side (S pin = PB0, which has no
+// UART: read in software below) and the internal AUX1 header in LUA mode.
+// A line from the socket only counts when it comes twice in a row: the ESP32
+// repeats each line 4 times a second and 8N1 has no parity, so a damaged line
+// can't make a lap.
 
-static void auxLineIn(uint32_t now)
+static void auxLineIn(const char * line, uint32_t now)
 {
-  if (strncmp(auxLine, "EZ ", 3)) return;   // not EasyLap: someone else's line
-  const char * text = auxLine + 3;
+  if (strncmp(line, "EZ ", 3)) return;   // not EasyLap: someone else's line
+  const char * text = line + 3;
   auxSeen = true;
   auxLineAt = now;
   if (!strcmp(text, "NOLINK")) {   // the ESP32 hears no trackside
@@ -2878,25 +2898,189 @@ static void auxLineIn(uint32_t now)
   lapTextFrom(EZ_AUX, text, true);
 }
 
-// a byte from the AUX port: lines end with LF (or CR)
-static void auxByteIn(uint8_t c, uint32_t now)
+// a byte into a line: true when a line is complete in in.buf (LF or CR ends it)
+static bool lineByte(AuxLineIn & in, uint8_t c)
 {
   if (c == '\n' || c == '\r') {
-    if (auxLen && !auxOverflow) {
-      auxLine[auxLen] = '\0';
-      auxLineIn(now);
+    const bool done = in.len && !in.over;
+    if (done) in.buf[in.len] = '\0';
+    in.len = 0;
+    in.over = false;
+    return done;
+  }
+  if (in.len < sizeof(in.buf) - 1)
+    in.buf[in.len++] = (char)c;
+  else
+    in.over = true;   // too long for an EZ line: dropped
+  return false;
+}
+
+// a byte from the AUX1 header
+static void auxByteIn(uint8_t c, uint32_t now)
+{
+  if (lineByte(auxIn, c)) auxLineIn(auxIn.buf, now);
+}
+
+// a byte from the AUX socket: a line counts the second time in a row
+static void sockByteIn(uint8_t c, uint32_t now)
+{
+  if (!lineByte(sockIn, c) || strncmp(sockIn.buf, "EZ ", 3)) return;
+  sockHeard = true;
+  sockHeardAt = now;
+  const bool twice = !strcmp(sockIn.buf, sockPrev);
+  strcpy(sockPrev, sockIn.buf);
+  if (twice && lapsFrom(CAR_LAPS_AUX)) auxLineIn(sockIn.buf, now);
+}
+
+// The socket's software serial: each edge on the S pin is timed with the
+// cycle counter. A falling edge from idle starts a byte; each bit is the
+// level in the middle of its slot (start, 8 data bits LSB first, stop).
+static uint32_t sockBit = 0;      // cycles per bit
+static bool sockActive = false;   // inside a byte
+static uint8_t sockNext = 0;      // the next bit to sample: 0 start .. 9 stop
+static uint8_t sockLevel = 1;     // the line since the last edge
+static uint16_t sockBits = 0;
+static uint32_t sockStart = 0;    // the start bit's falling edge
+static bool sockPwm = false;      // SYS > TOOLS > PWM output has the pin
+
+// the bits whose middle is before t were at sockLevel
+static void sockFill(uint32_t t, uint32_t now)
+{
+  while (sockNext < 10 &&
+         (int32_t)(t - (sockStart + sockNext * sockBit + sockBit / 2)) > 0) {
+    if (sockLevel) sockBits |= 1u << sockNext;
+    sockNext++;
+  }
+  if (sockNext < 10) return;
+  sockActive = false;
+  if (!(sockBits & 1u) && (sockBits & (1u << 9)))   // start 0, stop 1
+    sockByteIn((uint8_t)(sockBits >> 1), now);
+}
+
+static void sockEdge(uint32_t t, uint8_t level, uint32_t now)
+{
+  if (sockActive) sockFill(t, now);
+  if (!sockActive && !level) {   // a falling edge from idle: a start bit
+    sockActive = true;
+    sockStart = t;
+    sockNext = 0;
+    sockBits = 0;
+  }
+  sockLevel = level;
+}
+
+#if defined(RADIO_MT12) && !defined(SIMU)
+#define CAR_AUX_SOCKET
+
+static constexpr uint16_t SOCK_Q = 512;   // edges waiting (power of 2)
+static volatile uint32_t sockQ[SOCK_Q];   // cycle count, bit 0 = the level after
+static volatile uint16_t sockW = 0, sockR = 0;
+static bool sockOn = false;               // the S pin is an input for laps
+
+extern "C" void EXTI0_IRQHandler()
+{
+  const uint32_t t = DWT->CYCCNT;
+  EXTI->PR = 1u;   // line 0
+  const uint32_t e = (t & ~1u) | (GPIOB->IDR & 1u);
+  const uint16_t w = sockW, n = (w + 1) & (SOCK_Q - 1);
+  if (n != sockR) {
+    sockQ[w] = e;
+    sockW = n;
+  }
+  sockEdges = sockEdges + 1;
+}
+
+// the S pin (PB0) as an input, an interrupt on both edges
+static void sockPinOn()
+{
+  sockBit = SystemCoreClock / 115200;
+  RCC->AHB1ENR |= RCC_AHB1ENR_GPIOBEN;
+  RCC->APB2ENR |= RCC_APB2ENR_SYSCFGEN;
+  GPIOB->MODER &= ~3u;                          // input
+  GPIOB->PUPDR = (GPIOB->PUPDR & ~3u) | 1u;     // pull-up: a UART idles high
+  SYSCFG->EXTICR[0] = (SYSCFG->EXTICR[0] & ~0xFu) | 1u;   // EXTI0 from port B
+  EXTI->RTSR |= 1u;
+  EXTI->FTSR |= 1u;
+  EXTI->PR = 1u;
+  EXTI->IMR |= 1u;
+  NVIC_SetPriority(EXTI0_IRQn, 2);
+  NVIC_EnableIRQ(EXTI0_IRQn);
+}
+
+static void sockPinOff()
+{
+  EXTI->IMR &= ~1u;
+  NVIC_DisableIRQ(EXTI0_IRQn);
+  EXTI->PR = 1u;
+}
+#endif
+
+// carTimingTick: what came in on the AUX socket. It is read whatever the lap
+// source (only the AUX port's sources take laps from it), so the PWM output
+// tool knows when a lap receiver is plugged in.
+static void readAuxSocket(uint32_t now)
+{
+#if defined(CAR_AUX_SOCKET)
+  __disable_irq();   // the PWM output tool may take the pin meanwhile
+  if (!sockPwm && !sockOn) {
+    sockR = sockW;
+    sockActive = false;
+    sockLevel = 1;
+    sockIn.len = 0;
+    sockPinOn();
+    sockOn = true;
+  }
+  __enable_irq();
+  if (sockOn) {
+    const uint32_t t = DWT->CYCCNT;   // every edge before this is queued
+    while (sockR != sockW) {
+      const uint32_t e = sockQ[sockR];
+      if ((int32_t)((e & ~1u) - t) > 0) break;
+      sockR = (sockR + 1) & (SOCK_Q - 1);
+      sockEdge(e & ~1u, e & 1u, now);
     }
-    auxLen = 0;
-    auxOverflow = false;
-  } else if (auxLen < sizeof(auxLine) - 1) {
-    auxLine[auxLen++] = (char)c;
-  } else {
-    auxOverflow = true;   // too long for an EZ line: dropped
+    if (sockActive) sockFill(t, now);   // no edge since: the line stayed
+  }
+#endif
+  if (now - sockSecAt >= 1000) {
+    sockSecAt = now;
+    const uint32_t e = sockEdges;
+    sockSecEdges = e - sockEdges0;
+    sockEdges0 = e;
   }
 }
 
-// carTimingTick: the lines that came in (only while the lap source takes the
-// AUX port: otherwise a Lua script may use it)
+// something drives the socket's S pin: EasyLap lines lately, or a stream of edges
+bool carAuxSocketBusy()
+{
+  return (sockHeard && carClockMs() - sockHeardAt < AUX_FRESH_MS) || sockSecEdges >= 20;
+}
+
+// SYS > TOOLS > PWM output takes the socket (on) or gives it back. Refused
+// while a lap receiver is on it: both would drive the same wire.
+bool carAuxSocketPwm(bool on)
+{
+  if (!on) {
+    sockPwm = false;   // the timing tick takes the pin back
+    return true;
+  }
+  if (carAuxSocketBusy()) return false;
+#if defined(CAR_AUX_SOCKET)
+  __disable_irq();
+  sockPwm = true;
+  if (sockOn) {
+    sockPinOff();
+    sockOn = false;
+  }
+  __enable_irq();
+#else
+  sockPwm = true;
+#endif
+  return true;
+}
+
+// carTimingTick: the lines that came in on the AUX1 header (only while the lap
+// source takes the AUX port: otherwise a Lua script may use it)
 static void readAuxLaps(uint32_t now)
 {
   if (!lapsFrom(CAR_LAPS_AUX)) return;
@@ -2909,10 +3093,34 @@ static void readAuxLaps(uint32_t now)
 }
 
 #if defined(SIMU)
-void carAuxLapBytes(const char * bytes)   // unit tests: bytes on the AUX port
+void carAuxLapBytes(const char * bytes)   // unit tests: bytes on the AUX1 header
 {
   if (!lapsFrom(CAR_LAPS_AUX)) return;
   while (*bytes) auxByteIn((uint8_t)*bytes++, carClockMs());
+}
+
+// unit tests: bytes on the AUX socket's S pin, as 115200 8N1 edges timed with
+// a 168 MHz cycle counter (that wraps during the tests)
+void carAuxSocketBytes(const char * bytes)
+{
+  static uint32_t t = 0xFFFF0000u;
+  const uint32_t now = carClockMs();
+  sockBit = 168000000u / 115200;
+  t += 20 * sockBit;   // idle before
+  uint8_t level = 1;
+  for (; *bytes; bytes++) {
+    const uint16_t frame = (uint16_t)(((uint8_t)*bytes << 1) | (1u << 9));   // start, data, stop
+    for (uint8_t k = 0; k < 10; k++) {
+      const uint8_t v = (frame >> k) & 1u;
+      if (v == level) continue;
+      sockEdge(t + k * sockBit, v, now);
+      sockEdges = sockEdges + 1;
+      level = v;
+    }
+    t += 10 * sockBit;
+  }
+  t += 20 * sockBit;   // idle after
+  if (sockActive) sockFill(t, now);
 }
 #endif
 
@@ -2923,7 +3131,7 @@ bool carLapsNoLink()
 }
 
 // what the lap input gets now: "AUX L12 23.456", "AUX: no trackside",
-// "FM EZ WAIT", "AUX1 not LUA"...
+// "AUX: bad signal", "FM EZ WAIT"...
 const char * carLapInputText()
 {
   static char buf[24];
@@ -2931,15 +3139,12 @@ const char * carLapInputText()
   const uint8_t src = carSettings.lapSrc;
   if (src == CAR_LAPS_BUTTON) return "lap button";
   if (src != CAR_LAPS_TELEM) {
-    if (serialGetModePort(UART_MODE_LUA) < 0) {
-      if (src == CAR_LAPS_AUX) return "AUX1 not LUA";
-    } else if (auxSeen && now - auxLineAt < AUX_FRESH_MS) {
+    if (auxSeen && now - auxLineAt < AUX_FRESH_MS) {
       if (auxNoLink) return "AUX: no trackside";
       snprintf(buf, sizeof(buf), "AUX %s", lastLapText[EZ_AUX]);
       return buf;
-    } else if (src == CAR_LAPS_AUX) {
-      return "AUX: nothing";
     }
+    if (src == CAR_LAPS_AUX) return carAuxSocketBusy() ? "AUX: bad signal" : "AUX: nothing";
   }
   if (lapTextPrimed[EZ_TELEM] && TELEMETRY_STREAMING()) {
     snprintf(buf, sizeof(buf), "FM %s", lastLapText[EZ_TELEM]);
@@ -3624,7 +3829,8 @@ void carTimingTick()
     if (lapSrcSeen != 0xff) memset(lapTextPrimed, 0, sizeof(lapTextPrimed));
     lapSrcSeen = carSettings.lapSrc;
   }
-  readAuxLaps(now);   // EasyLap lines on the AUX port
+  readAuxSocket(now);   // EasyLap lines on the AUX socket
+  readAuxLaps(now);     // ... and on the AUX1 header
 
   // lap switch: each time it comes on (not the position it had at load)
   bool on = swOn(carSettings.lapSw);

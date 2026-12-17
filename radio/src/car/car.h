@@ -678,12 +678,16 @@ enum CarLapSource {
 // called from the CRSF telemetry parser with the flight mode text
 void carLapText(uint8_t module, const char * text);
 // EasyLap on the AUX port: an ESP32 next to the radio writes "EZ <text>"
-// lines at 115200 baud (SYS > Hardware > Serial port: AUX1 = LUA), the same
-// texts as the FM sensor; "EZ NOLINK" when it hears no trackside. The radio
-// reads them itself (carPeriodic) while the lap source takes the AUX port;
-// in Auto, FM text is only noted while AUX lap text came in the last 3 s.
+// lines at 115200 baud, the same texts as the FM sensor; "EZ NOLINK" when it
+// hears no trackside. It plugs into the AUX socket on the side (S pin, read
+// in software; a line counts the second time in a row) or the internal AUX1
+// header (SYS > Hardware > Serial port: AUX1 = LUA). The radio reads them
+// itself (carPeriodic) while the lap source takes the AUX port; in Auto, FM
+// text is only noted while AUX lap text came in the last 3 s.
 bool carLapsNoLink();            // the AUX port says: no trackside link
 const char * carLapInputText();  // what the lap input gets now (setup screen)
+bool carAuxSocketBusy();         // something drives the AUX socket (a lap receiver)
+bool carAuxSocketPwm(bool on);   // the PWM output tool takes the socket / gives it back
 void carLapsClear();
 // laps, pending lap events and the "first text" state (model load, tests)
 void carLapsReset();

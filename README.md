@@ -295,11 +295,19 @@ pick the way in CAR SETUP > Race & runs > Laps > **Lap source**:
 | How the laps reach the radio | EZLap parts | Lap source |
 |---|---|---|
 | ELRS telemetry: a trackside ELRS receiver on the MT12's external module, as the FM sensor (Options A and B) | `ezlap.exe`, `firmware/ezlap_trackside` + an EP2 receiver (or a USB-serial adapter) | **Telemetry** |
-| The AUX port: a second XIAO on the MT12's AUX port hears the trackside XIAO over ESP-NOW, so the car's own ELRS link keeps all its telemetry (Option C; SYS > Hardware > Serial port: AUX1 = LUA) | `ezlap.exe`, `firmware/ezlap_trackside`, `firmware/ezlap_radio` | **AUX port** |
+| The AUX socket: a second XIAO plugged into the MT12's AUX socket (the 3-pin S/+/− on the side) hears the trackside XIAO over ESP-NOW, so the car's own ELRS link keeps all its telemetry (Option C; no radio setting needed) | `ezlap.exe`, `firmware/ezlap_trackside`, `firmware/ezlap_radio` | **AUX port** |
 | No decoder: a lap switch or a trim set to Lap | none | **Lap button** |
 
 **Auto** takes all of them (the AUX port first; a lap that arrives both ways counts once). The
 EZLap README's section *5b* has the same steps from the trackside's point of view.
+
+**Wiring the AUX socket:** like a servo lead: the XIAO's TX pin (`AUX_TX_PIN` in
+`firmware/ezlap_radio`) → **S**, **5V** → **+**, **GND** → **−**. A 1 kΩ resistor in the signal
+wire protects both ends. The socket's + gives 5 V, so the XIAO needs no USB power (don't power it
+from both). The socket is not EdgeTX's AUX1, which is an internal header: its S pin has no UART,
+so this firmware reads it in software, and a line only counts when it arrives twice in a row.
+Stock EdgeTX can't read the socket: with `ezlap.lua` the XIAO has to go on the internal AUX1
+header (SYS > Hardware > Serial port: AUX1 = LUA), which this firmware reads too.
 
 ### Also in the fork
 

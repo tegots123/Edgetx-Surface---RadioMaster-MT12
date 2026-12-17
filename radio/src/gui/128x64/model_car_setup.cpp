@@ -1241,13 +1241,15 @@ SCREEN(scrKnobs, "KNOBS", rowsKnobs, true, previewKnob, nullptr, knobsFilter, nu
        "After Restore baseline every car-function knob holds the restored value until it "
        "reaches it.");
 SCREEN(scrLaps, "LAPS", rowsLaps, false, nullptr, nullptr, lapsFilter, nullptr,
-       "Lap source: where the laps come from. AUX PORT: EasyLap lines from an ESP32 on the "
-       "AUX port (SYS > Hardware > Serial port: AUX1 = LUA; the radio reads them itself, so "
-       "remove ezlap.lua). TELEMETRY: EasyLap text from a trackside ELRS receiver (the FM "
+       "Lap source: where the laps come from. AUX PORT: EasyLap lines from the ESP32 in the "
+       "AUX socket on the side (its TX to S, 5V to +, GND to -; no setting needed), or on "
+       "the internal AUX1 header (SYS > Hardware > Serial port: AUX1 = LUA). The radio reads "
+       "them itself, so remove ezlap.lua. TELEMETRY: EasyLap text from a trackside ELRS receiver (the FM "
        "sensor). LAP BUTTON: the lap switch below, or a trim set to Lap in Track keys: the "
        "first press starts the run, presses closer than the shortest lap are ignored. AUTO: "
        "all of them, the AUX port first (FM text only counts after 3 s without AUX laps). "
-       "Input: what came in last (AUX: no trackside = the ESP32 hears no trackside). Laps "
+       "Input: what came in last (AUX: no trackside = the ESP32 hears no trackside; AUX: bad "
+       "signal = something on the socket, but no EasyLap line). Laps "
        "are spoken; with a lap target, the difference to it. Laps page > ENTER > Set target "
        "sets it from your best lap. Big timer: Timer 1, current lap, whole run or race time "
        "left.");

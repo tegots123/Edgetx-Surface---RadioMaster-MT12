@@ -1051,12 +1051,73 @@ TEST_F(CarTest, EasyLapOnTheAuxPort)
   carManualLap();                                   // a press: a lap
   EXPECT_EQ(carLaps.received, 6);
 
-  // AUX1 not in LUA mode: said where AUX is the source
+  // nothing on the AUX port: said where AUX is the source (no setting needed:
+  // the socket on the side is always read)
   carSettings.lapSrc = CAR_LAPS_AUX;
   g_eeGeneral.serialPort = 0;
-  EXPECT_STREQ(carLapInputText(), "AUX1 not LUA");
+  EXPECT_STREQ(carLapInputText(), "AUX: nothing");
   carSettings.lapSrc = CAR_LAPS_AUTO;
   carPopupHide();
+  carTestClockMs = 0;
+}
+
+extern void carAuxSocketBytes(const char * bytes);
+
+TEST_F(CarTest, EasyLapOnTheAuxSocket)
+{
+  // the ESP32 in the AUX socket (S pin, software serial): no setting needed
+  carSettings.lapSrc = CAR_LAPS_AUX;
+  carTestClockMs = 10000;
+  carTimingTick();
+  EXPECT_STREQ(carLapInputText(), "AUX: nothing");
+  carAuxSocketBytes("EZ EZ WAIT\n");             // once: could be a damaged line
+  EXPECT_FALSE(carLaps.seen);
+  carAuxSocketBytes("EZ EZ WAIT\n");             // twice in a row: it counts
+  EXPECT_TRUE(carLaps.waiting);
+  EXPECT_STREQ(carLapInputText(), "AUX EZ WAIT");
+  carAuxSocketBytes("EZ L0 START\nEZ L0 START\n");
+  EXPECT_EQ(carLaps.runStartMs, carLaps.lastCrossMs);
+  carTestClockMs += 17000;
+  carAuxSocketBytes("EZ L1 17.123\n");
+  carAuxSocketBytes("EZ L1 17.723\n");           // a bit lost on the way: never twice
+  carAuxSocketBytes("EZ L1 17.123\n");
+  EXPECT_EQ(carLaps.received, 0);
+  carAuxSocketBytes("EZ L1 17.123\n");
+  EXPECT_EQ(carLaps.received, 1);
+  EXPECT_EQ(carLaps.bestMs, 17123u);
+  carAuxSocketBytes("EZ L1 17.123\nEZ L1 17.123\n");   // the repeats: still one lap
+  EXPECT_EQ(carLaps.received, 1);
+
+  // SYS > TOOLS > PWM output stays off a lap receiver's wire
+  EXPECT_TRUE(carAuxSocketBusy());
+  EXPECT_FALSE(carAuxSocketPwm(true));
+  carTestClockMs += 3100;                          // unplugged: quiet
+  carTimingTick();                                 // the second with the edges
+  carTestClockMs += 1000;
+  carTimingTick();                                 // a quiet second
+  EXPECT_FALSE(carAuxSocketBusy());
+  EXPECT_STREQ(carLapInputText(), "AUX: nothing");
+  EXPECT_TRUE(carAuxSocketPwm(true));              // a servo on the socket: fine
+  EXPECT_TRUE(carAuxSocketPwm(false));
+
+  // something on the socket, but no line twice: a bad signal
+  carAuxSocketBytes("EZ L2 1x.000\n");
+  carAuxSocketBytes("EZ L2 1y.000\n");
+  EXPECT_STREQ(carLapInputText(), "AUX: bad signal");
+  EXPECT_EQ(carLaps.received, 1);
+
+  // telemetry only: the socket is still heard (for the PWM tool), no laps
+  carSettings.lapSrc = CAR_LAPS_TELEM;
+  carTimingTick();
+  carAuxSocketBytes("EZ L2 16.900\nEZ L2 16.900\n");
+  EXPECT_EQ(carLaps.received, 1);
+  EXPECT_TRUE(carAuxSocketBusy());
+
+  carSettings.lapSrc = CAR_LAPS_AUTO;
+  carTestClockMs += 5000;
+  carTimingTick();
+  carTestClockMs += 1000;
+  carTimingTick();
   carTestClockMs = 0;
 }
 

@@ -350,10 +350,14 @@ and B send the laps by ELRS telemetry, option C through the AUX port.
   external (trackside) module is ignored, so car voltage and link quality come from the car, and
   lap text is only taken from the trackside module.
 - **AUX port**: the same texts from an ESP32 next to the radio (the EZLap bridge, which hears the
-  trackside over ESP-NOW), as `EZ <text>` lines at 115200 baud. Set SYS > Hardware > Serial port:
-  **AUX1 = LUA**. The radio reads the lines itself (no Lua script; delete `ezlap.lua`, the two
-  would split the lines), and the car's own ELRS link keeps all its telemetry. When the ESP32
-  hears no trackside (`EZ NOLINK`), the Laps page says **NO TRACKSIDE** (or **NO LINK** under
+  trackside over ESP-NOW), as `EZ <text>` lines at 115200 baud. Plug it into the radio's **AUX
+  socket** (the 3-pin S/+/− socket on the side) like a servo: its TX pin to **S** (a 1 kΩ
+  resistor in the wire protects both ends), **5V** to **+** (the socket gives 5 V, so the ESP32
+  needs no USB power; don't use both) and **GND** to **−**. No setting is needed: the radio reads
+  the socket itself (no Lua script; delete `ezlap.lua`), and a line only counts when it arrives
+  twice in a row (the ESP32 sends each line 4 times a second), so a damaged line never makes a
+  lap. The internal AUX1 header works too (SYS > Hardware > Serial port: **AUX1 = LUA**). The
+  car's own ELRS link keeps all its telemetry. When the ESP32 hears no trackside (`EZ NOLINK`), the Laps page says **NO TRACKSIDE** (or **NO LINK** under
   the laps of the run) and the Drive page shows **NO LINK** in its lap block.
 - **Lap button**: a lap switch (on the same screen) or a trim set to **Lap** marks each lap. The
   first press starts the run; presses closer than the *shortest lap* are ignored. With an
@@ -362,8 +366,10 @@ and B send the laps by ELRS telemetry, option C through the AUX port.
   last 3 s, the FM text is only noted, and a lap that arrives on both links counts once.
 
 **Input** on the same screen shows what came in last (`AUX L12 23.456`, `AUX: no trackside`,
-`FM EZ WAIT`, `AUX1 not LUA`...). Only with the AUX port as a source (Auto or AUX port) does the
-radio read AUX1; with Telemetry or Lap button a Lua script can use the port. Lap messages lost on
+`AUX: bad signal` = something on the socket but no EasyLap line, `AUX: nothing`, `FM EZ WAIT`...).
+The AUX1 header is only read with the AUX port as a source (Auto or AUX port); with Telemetry or
+Lap button a Lua script can use it. SYS > TOOLS > PWM output (the socket's servo tester) won't
+drive the socket while a lap receiver is plugged in. Lap messages lost on
 the way are noticed from the lap numbers: the Laps page shows **N MISSED** and the average uses
 the laps received.
 

@@ -180,9 +180,10 @@ static const char * const sectionHelp[S_COUNT] = {
   "says the chosen items. Spoken car messages (ABS on, race start, last lap, best lap, "
   "profile 2, battery low...) come from /SOUNDS/<language>/car/ on the SD card (the "
   "edgetx-car SD card has them in English); without them the radio beeps.",
-  "Lap source: where the laps come from. AUX port: EasyLap lines from an ESP32 on the "
-  "radio's AUX port (radio settings: Serial port AUX1 = LUA; the radio reads them itself, "
-  "so no ezlap.lua). Telemetry: EasyLap text from a trackside ELRS receiver (the FM "
+  "Lap source: where the laps come from. AUX port: EasyLap lines from the ESP32 in the "
+  "radio's AUX socket on the side (its TX to S, 5V to +, GND to -; no setting needed), or "
+  "on the internal AUX1 header (radio settings: Serial port AUX1 = LUA). The radio reads "
+  "them itself, so no ezlap.lua. Telemetry: EasyLap text from a trackside ELRS receiver (the FM "
   "sensor). Lap button: the lap switch, or a trim set to Lap in Track keys: the first "
   "press starts the run, presses closer than the shortest lap are ignored. Auto: all of "
   "them, the AUX port first. The big timer on the Drive page shows Timer 1, the current "

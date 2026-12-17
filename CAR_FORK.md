@@ -33,9 +33,14 @@ every screen, is in the [README](README.md); how every function works is in the
   versions) and kept by Companion.
 - Laps: `lsr` (lap source: 0 Auto, 1 AUX port, 2 telemetry, 3 lap button). EasyLap text has
   two links with their own priming and repeat filter (`lapTextFrom()`): the FM sensor
-  (`carLapText()` from crossfire.cpp) and the AUX port, read in `carTimingTick()` through
-  `serialGetPortCtx()` / the driver's `getByte` of the port in `UART_MODE_LUA`, only while the
-  lap source takes the AUX port (otherwise a Lua script may use it). In Auto the FM text is only
+  (`carLapText()` from crossfire.cpp) and the AUX port. The AUX port is the MT12's AUX socket
+  (S pin = PB0, the servo-test port, which has no UART: EXTI0 times each edge with the DWT cycle
+  counter into a queue and `readAuxSocket()` rebuilds 115200 8N1 in `carTimingTick()`; a socket
+  line counts the second time in a row) and the internal AUX1 header (`serialGetPortCtx()` / the
+  driver's `getByte` of the port in `UART_MODE_LUA`, only while the lap source takes the AUX
+  port, otherwise a Lua script may use it). The socket is read whatever the lap source, so
+  SYS > TOOLS > PWM output (`radio_servo_pwm.cpp`) refuses while a lap receiver drives the pin
+  (`carAuxSocketPwm()`). In Auto the FM text is only
   noted while AUX lap text came in the last 3 s; a lap number already recorded with the same
   time is the other link's copy, not a new run.
 - Spoken messages: `carPromptNames` in `car.cpp` and `sdcard/car_prompts.csv` list the same
@@ -175,7 +180,8 @@ Conflicts are usually in the few EdgeTX files with `CAR_FORK` blocks: keep both 
 | 30 | Knobs pick their line when turned (Knobs, Racing mode); only real pots listed (MT12: S1, S2, also in Companion); setup wizard: a receiver step (verified by telemetry, bind from the screen, manual confirm with telemetry off, NO RECEIVER on the steps that need it) and a failsafe check that cuts the signal for 5 s with the radio on (link drop confirmed, back only at neutral) | Done |
 | 31 | Main screen pages per model: Laps, Telemetry and Channels can be hidden (CAR SETUP > Driver controls > Pages, also in Companion); the roller, PAGE keys and page dots skip them | Done |
 | 32 | Lap source per model: Auto, AUX port, telemetry or lap button. EasyLap `EZ <text>` lines read from the AUX port in LUA mode (115200), `EZ NOLINK` shown as no trackside link; in Auto the FM text only counts after 3 s without AUX laps, and a lap from both links counts once | Done |
-| 33 | Testing on a real MT12 and car; first release | To do |
-| 34 | Translated strings | Not planned for now |
+| 33 | EasyLap on the MT12's AUX socket: the S pin read in software (115200 8N1, no radio setting), a line counts the second time in a row, the ESP32 powered from the socket; SYS > TOOLS > PWM output keeps off a lap receiver | Done |
+| 34 | Testing on a real MT12 and car; first release | To do |
+| 35 | Translated strings | Not planned for now |
 
 Not planned: touch-screen features, motion steering, brand-specific servo/ESC programming.

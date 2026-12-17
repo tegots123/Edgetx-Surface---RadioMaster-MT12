@@ -48,6 +48,13 @@ void pwmOutputEnable(uint16_t) {}
 static constexpr uint8_t PWM_SOURCE_NONE = 0;
 static uint8_t pwmOutputSource;
 
+#if defined(CAR_FORK)
+#include "car/car.h"
+// edgetx-car: the AUX socket also brings EasyLap lap times; the tool leaves
+// it alone while a lap receiver is plugged in (both would drive the wire)
+static bool pwmBlocked = false;
+#endif
+
 enum {
   ITEM_PWM_SOURCE,
   ITEM_SERVO_PWM_MAX,
@@ -60,14 +67,33 @@ void menuServoPwmTool(event_t event)
   if (menuEvent == EVT_ENTRY_UP) {
     TRACE("stopping servo pwm...");
     pwmOutputDisable();
+#if defined(CAR_FORK)
+    carAuxSocketPwm(false);   // lap times may use the socket again
+#endif
     return;
   }
 
   if (event == EVT_ENTRY) {
     TRACE("starting servo pwm...");
     pwmOutputSource = PWM_SOURCE_NONE;
+#if defined(CAR_FORK)
+    pwmBlocked = !carAuxSocketPwm(true);
+    if (!pwmBlocked) pwmOutputInit();
+#else
     pwmOutputInit();
+#endif
   }
+
+#if defined(CAR_FORK)
+  if (pwmBlocked) {
+    coord_t y = MENU_HEADER_HEIGHT + 4;
+    lcdDrawText(0, y, "A lap receiver is on");
+    lcdDrawText(0, y + FH, "the AUX socket.");
+    lcdDrawText(0, y + 2 * FH + 4, "Unplug it to drive a");
+    lcdDrawText(0, y + 3 * FH + 4, "servo from here.");
+    return;
+  }
+#endif
 
   if (pwmOutputSource != PWM_SOURCE_NONE) {
     mixsrc_t chan = pwmOutputSource - 1;
