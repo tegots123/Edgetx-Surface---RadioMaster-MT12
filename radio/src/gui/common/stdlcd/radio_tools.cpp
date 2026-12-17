@@ -170,6 +170,10 @@ static uint8_t scanRadioTools()
 
 #if defined(SERVO_PWM)
   addRadioModuleToolHandler(index++, STR_PWM_OUTPUT, menuServoPwmTool, 0);
+#if defined(CAR_FORK) && !defined(SIMU)
+  extern void menuCarPnTest(event_t event);   // TEST BUILD
+  addRadioModuleToolHandler(index++, "PN servo test", menuCarPnTest, 0);
+#endif
 #endif
 
 #endif

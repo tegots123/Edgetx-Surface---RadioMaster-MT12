@@ -693,6 +693,17 @@ bool carAuxSocketPwm(bool on);   // the PWM output tool takes the socket / gives
 // (PWM output, PN servo) may drive it. Off: nothing touches it.
 enum CarAuxSocket : uint8_t { CAR_SOCKET_LAPS, CAR_SOCKET_SERVO, CAR_SOCKET_OFF };
 extern const char * const carAuxSocketNames[];   // "Laps", "Servo", "Off"
+// TEST BUILD: a PN Racing servo on the AUX socket (SYS > TOOLS > PN servo test)
+struct CarPnTest {
+  uint16_t polls, echoes, replies, bad, bytes;
+  uint8_t raw[14];    // what came after the last poll's own echo
+  uint8_t rawLen;
+  char version[8];    // "031201": firmware V031201
+};
+extern CarPnTest carPnTest;
+uint8_t carPnTestStart();   // 0 started, 1 the socket isn't set to Servo, 2 something sends on it
+void carPnTestStop();
+void carPnTestRun();
 void carLapsClear();
 // laps, pending lap events and the "first text" state (model load, tests)
 void carLapsReset();

@@ -148,3 +148,66 @@ void menuServoPwmTool(event_t event)
 
 #endif
 
+#if defined(CAR_FORK) && !defined(SIMU)
+// TEST BUILD: polls a PN Racing servo on the AUX socket, shows what comes back
+static uint8_t pnBlocked = 0;
+
+void menuCarPnTest(event_t event)
+{
+  SUBMENU("PN SERVO TEST", 0, {0});
+
+  if (menuEvent == EVT_ENTRY_UP) {
+    carPnTestStop();
+    return;
+  }
+  if (event == EVT_ENTRY) pnBlocked = carPnTestStart();
+  if (pnBlocked == 1 && event == EVT_KEY_BREAK(KEY_ENTER)) {
+    g_eeGeneral.carAuxSocket = CAR_SOCKET_SERVO;
+    storageDirty(EE_GENERAL);
+    pnBlocked = carPnTestStart();
+  }
+
+  coord_t y = MENU_HEADER_HEIGHT + 2;
+  if (pnBlocked == 1) {
+    lcdDrawText(0, y, "AUX socket: ");
+    lcdDrawText(lcdNextPos, y, carAuxSocketNames[g_eeGeneral.carAuxSocket < 3 ? g_eeGeneral.carAuxSocket : 2]);
+    lcdDrawText(0, y + FH, "(SYS > HARDWARE)");
+    lcdDrawText(0, y + 2 * FH + 4, "ENTER: use it for");
+    lcdDrawText(0, y + 3 * FH + 4, "servos instead");
+    return;
+  }
+  if (pnBlocked == 2) {
+    lcdDrawText(0, y, "Something sends on");
+    lcdDrawText(0, y + FH, "the AUX socket.");
+    lcdDrawText(0, y + 2 * FH + 4, "Unplug it first.");
+    return;
+  }
+
+  carPnTestRun();
+  const CarPnTest & t = carPnTest;
+  char buf[32];
+  if (t.replies) {
+    snprintf(buf, sizeof(buf), "SERVO V%s", t.version[0] ? t.version : "?");
+    lcdDrawText(0, y, buf, INVERS);
+  } else {
+    lcdDrawText(0, y, "Plug the servo in now");
+  }
+  y += FH + 1;
+  snprintf(buf, sizeof(buf), "Polls %u  echo %u", t.polls, t.echoes);
+  lcdDrawText(0, y, buf);
+  y += FH;
+  snprintf(buf, sizeof(buf), "Replies %u  bad %u", t.replies, t.bad);
+  lcdDrawText(0, y, buf);
+  y += FH;
+  snprintf(buf, sizeof(buf), "Bytes %u  after %u", t.bytes, t.rawLen);
+  lcdDrawText(0, y, buf);
+  y += FH;
+  for (uint8_t line = 0; line < 2 && line * 7 < t.rawLen; line++) {   // after the echo, in hex
+    char * p = buf;
+    for (uint8_t i = line * 7; i < t.rawLen && i < line * 7 + 7; i++)
+      p += snprintf(p, buf + sizeof(buf) - p, "%02X ", t.raw[i]);
+    lcdDrawText(0, y, buf, SMLSIZE);
+    y += FH - 1;
+  }
+}
+#endif

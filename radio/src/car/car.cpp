@@ -2946,6 +2946,8 @@ static uint8_t sockLevel = 1;     // the line since the last edge
 static uint16_t sockBits = 0;
 static uint32_t sockStart = 0;    // the start bit's falling edge
 static bool sockPwm = false;      // SYS > TOOLS > PWM output has the pin
+static bool sockPn = false;       // TEST: the PN servo test has the pin
+static void (*sockSink)(uint8_t) = nullptr;   // TEST: bytes to the PN test instead
 
 // the bits whose middle is before t were at sockLevel
 static void sockFill(uint32_t t, uint32_t now)
@@ -2958,7 +2960,7 @@ static void sockFill(uint32_t t, uint32_t now)
   if (sockNext < 10) return;
   sockActive = false;
   if (!(sockBits & 1u) && (sockBits & (1u << 9)))   // start 0, stop 1
-    sockByteIn((uint8_t)(sockBits >> 1), now);
+    sockSink ? sockSink((uint8_t)(sockBits >> 1)) : sockByteIn((uint8_t)(sockBits >> 1), now);
 }
 
 static void sockEdge(uint32_t t, uint8_t level, uint32_t now)
@@ -3027,7 +3029,7 @@ static void readAuxSocket(uint32_t now)
 {
 #if defined(CAR_AUX_SOCKET)
   const uint8_t mode = g_eeGeneral.carAuxSocket;
-  const bool watch = (mode == CAR_SOCKET_LAPS || mode == CAR_SOCKET_SERVO) && !sockPwm;
+  const bool watch = (mode == CAR_SOCKET_LAPS || mode == CAR_SOCKET_SERVO) && !sockPwm && !sockPn;
   __disable_irq();   // the PWM output tool may take the pin meanwhile
   if (watch && !sockOn) {
     sockR = sockW;
@@ -3090,6 +3092,149 @@ bool carAuxSocketPwm(bool on)
 #endif
   return true;
 }
+
+#if defined(CAR_AUX_SOCKET)
+// ---- TEST BUILD: a PN Racing servo on the AUX socket (pn-servo-programmer's
+// docs/PROTOCOL.md): the line is open drain, held low between requests;
+// every 300 ms it goes high for 5 ms, a poll goes out at 9600 8N2 and the
+// servo answers while the line is let go. Dynamixel 1.0 style frames.
+#include <FreeRTOS/include/FreeRTOS.h>
+#include <FreeRTOS/include/task.h>
+
+CarPnTest carPnTest;
+static uint8_t pnFrame[72];
+static uint8_t pnLen = 0;
+static uint8_t pnSinceTx = 0;
+static bool pnListening = false;
+static uint32_t pnStartAt = 0, pnPolledAt = 0;
+
+static void pnByteIn(uint8_t c)
+{
+  carPnTest.bytes++;
+  if (++pnSinceTx > 8 && carPnTest.rawLen < sizeof(carPnTest.raw))   // after the poll's own echo
+    carPnTest.raw[carPnTest.rawLen++] = c;
+  if (pnLen < 2) {   // FF FF
+    pnLen = (c == 0xFF) ? pnLen + 1 : 0;
+    if (pnLen) pnFrame[pnLen - 1] = c;
+    return;
+  }
+  if (pnLen == 2 && c == 0xFF) return;
+  pnFrame[pnLen++] = c;
+  if (pnLen >= 4 && pnLen == 4 + pnFrame[3]) {   // FF FF ID LEN, then LEN bytes
+    uint8_t sum = 0;
+    for (uint8_t i = 2; i < pnLen - 1; i++) sum += pnFrame[i];
+    if ((uint8_t)~sum != pnFrame[pnLen - 1]) {
+      carPnTest.bad++;
+    } else if (pnFrame[4] == 0x8A) {
+      carPnTest.echoes++;   // our own poll
+    } else if (pnFrame[4] == 0x00) {
+      carPnTest.replies++;
+      if (pnFrame[3] == 6)
+        snprintf(carPnTest.version, sizeof(carPnTest.version), "%02X%02X%02X",
+                 pnFrame[6], pnFrame[7], pnFrame[8]);
+    }
+    pnLen = 0;
+  } else if (pnLen >= sizeof(pnFrame) || (pnLen == 4 && pnFrame[3] > sizeof(pnFrame) - 4)) {
+    pnLen = 0;
+  }
+}
+
+// 5 ms high, then the bytes, open drain (0: pull low, 1: let go); the line
+// stays let go for the answer. The scheduler waits meanwhile (~15 ms).
+static void pnSend(const uint8_t * b, uint8_t n)
+{
+  const uint32_t bit = SystemCoreClock / 9600;
+  vTaskSuspendAll();
+  GPIOB->BSRR = 1u;
+  uint32_t t = DWT->CYCCNT + SystemCoreClock / 200;
+  while ((int32_t)(DWT->CYCCNT - t) < 0) {}
+  for (uint8_t i = 0; i < n; i++) {
+    const uint16_t f = (uint16_t)((b[i] << 1) | (3u << 9));   // start, 8 data, 2 stop
+    for (uint8_t k = 0; k < 11; k++) {
+      GPIOB->BSRR = ((f >> k) & 1u) ? 1u : (1u << 16);
+      t += bit;
+      while ((int32_t)(DWT->CYCCNT - t) < 0) {}
+    }
+  }
+  xTaskResumeAll();
+}
+
+// 0 started, 1 the socket isn't set to Servo, 2 something sends on it
+uint8_t carPnTestStart()
+{
+  if (g_eeGeneral.carAuxSocket != CAR_SOCKET_SERVO) return 1;
+  if (carAuxSocketBusy()) return 2;
+  __disable_irq();
+  sockPn = true;
+  if (sockOn) {
+    sockPinOff();
+    sockOn = false;
+  }
+  sockR = sockW;
+  sockActive = false;
+  sockLevel = 1;
+  sockBit = SystemCoreClock / 9600;
+  sockSink = pnByteIn;
+  RCC->AHB1ENR |= RCC_AHB1ENR_GPIOBEN;
+  RCC->APB2ENR |= RCC_APB2ENR_SYSCFGEN;
+  GPIOB->BSRR = 1u << 16;                       // held low
+  GPIOB->OTYPER |= 1u;                          // open drain
+  GPIOB->PUPDR = (GPIOB->PUPDR & ~3u) | 1u;     // weak pull-up (~40 kOhm) for the echo
+  GPIOB->MODER = (GPIOB->MODER & ~3u) | 1u;     // output
+  SYSCFG->EXTICR[0] = (SYSCFG->EXTICR[0] & ~0xFu) | 1u;
+  EXTI->RTSR |= 1u;
+  EXTI->FTSR |= 1u;
+  EXTI->PR = 1u;
+  EXTI->IMR |= 1u;
+  NVIC_SetPriority(EXTI0_IRQn, 2);
+  NVIC_EnableIRQ(EXTI0_IRQn);
+  __enable_irq();
+  memset(&carPnTest, 0, sizeof(carPnTest));
+  pnLen = 0;
+  pnListening = false;
+  pnStartAt = pnPolledAt = carClockMs();
+  return 0;
+}
+
+void carPnTestStop()
+{
+  if (!sockPn) return;
+  __disable_irq();
+  sockPinOff();
+  GPIOB->MODER &= ~3u;     // input again
+  GPIOB->OTYPER &= ~1u;
+  sockSink = nullptr;
+  sockPn = false;          // the timing tick watches the pin again
+  __enable_irq();
+}
+
+void carPnTestRun()
+{
+  if (!sockPn) return;
+  const uint32_t now = carClockMs();
+  const uint32_t t = DWT->CYCCNT;
+  while (sockR != sockW) {
+    const uint32_t e = sockQ[sockR];
+    if ((int32_t)((e & ~1u) - t) > 0) break;
+    sockR = (sockR + 1) & (SOCK_Q - 1);
+    sockEdge(e & ~1u, e & 1u, now);
+  }
+  if (sockActive) sockFill(t, now);
+  if (pnListening && now - pnPolledAt >= 40) {
+    GPIOB->BSRR = 1u << 16;   // held low until the next request
+    pnListening = false;
+  } else if (!pnListening && now - pnStartAt >= 1400 && now - pnPolledAt >= 300) {
+    static const uint8_t poll[] = {0xFF, 0xFF, 0x01, 0x04, 0x8A, 0x00, 0x04, 0x6C};
+    carPnTest.rawLen = 0;
+    pnSinceTx = 0;
+    pnLen = 0;
+    pnSend(poll, sizeof(poll));
+    carPnTest.polls++;
+    pnPolledAt = carClockMs();
+    pnListening = true;
+  }
+}
+#endif
 
 // carTimingTick: the lines that came in on the AUX1 header (only while the lap
 // source takes the AUX port: otherwise a Lua script may use it)
