@@ -340,7 +340,10 @@ ABS, traction, gyro gains and lap target. Everything else (channels, lights, aux
 
 ## Laps, race timer and run summary
 
-**Where laps come from** (CAR SETUP > Race & runs > Laps > **Lap source**):
+**Where laps come from** (CAR SETUP > Race & runs > Laps > **Lap source**). The EasyLap
+trackside (the laptop program and the XIAO ESP32 sketches) is the
+[EZLap](https://github.com/tegots123/Radiomaster-MT12-EZLap-Telemetry) project; its options A
+and B send the laps by ELRS telemetry, option C through the AUX port.
 
 - **Telemetry**: EasyLap text from a trackside ELRS receiver (`EZ WAIT`, `L0 START`,
   `L12 23.456` in the CRSF flight-mode sensor, FM). With ELRS on both modules, telemetry from the

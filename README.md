@@ -64,7 +64,7 @@ telemetry and spoken messages are there for race day.
 | **Drivetrain** | 4-wheel steering (front, counter, crab, rear), dual ESC (4WD, front, rear), gyro gain, brake mix on two channels, tank/skid-steer mix. |
 | **Accessories** | Four aux channels (switch, knob or trims; position, toggle or momentary; speed) and lights: front and rear steady or blinking, brake, reverse, turn signals, hazard. |
 | **Driver controls** | Track keys on the trims, knobs (turn one and its line is picked; only the radio's pots are listed): steering D/R and expo, forward and brake rate set right on EdgeTX's inputs (the knob becomes the input's weight or expo, as on MDL > Inputs), the other car functions between a Min and a Max with optional pickup (a knob takes over once it reaches the saved value, an arrow shows which way to turn), quick adjust (only settings that do something as the car is set), racing mode that closes and locks the menus and locks the trims and knobs you choose, three track profiles, each with a baseline: save the known-good tuning, restore it in one go (a value a knob sets comes back too and holds until the knob reaches it). |
-| **Laps and racing** | EasyLap built in, from telemetry (a trackside ELRS receiver) or from an ESP32 on the AUX port (the car keeps its own telemetry), or a lap key or lap switch; a lap source picks which (Auto takes all, the AUX port first). Lap target and lap voice, a race timer with calls, a run summary, lap and run logs with the chassis setup in use. |
+| **Laps and racing** | EasyLap built in, from telemetry (a trackside ELRS receiver) or from an ESP32 on the AUX port (the car keeps its own telemetry; the trackside parts are in [EZLap](#lap-times-from-easylap-ezlap)), or a lap key or lap switch; a lap source picks which (Auto takes all, the AUX port first). Lap target and lap voice, a race timer with calls, a run summary, lap and run logs with the chassis setup in use. |
 | **Telemetry** | Car battery with cell count and alarm, receiver supply alarm, a telemetry page (temperatures, rpm, speed, current, capacity), temperature alarm, speak on a switch, spoken messages. |
 | **Setup tools** | Setup wizard: the receiver (seen by itself, or bound from the screen), steering, throttle, ESC, and a failsafe check that cuts the signal for 5 s with the radio still on; each step remembers its state (pending, configured, verified). Car-type templates, copy settings from another model, model list sorted by car type, chassis setup sheets with history and gearing (Lua tool). |
 | **On the PC** | Windows Companion with the MT12 car simulator and a Car tab for every setting; a ready SD card zip with English voice messages. |
@@ -284,6 +284,23 @@ neutral.
 | ![Knob and trim markers](docs/car/knob-trim-tags.png) | ![A knob waiting for pickup](docs/car/knob-pickup-row.png) | ![Help, safety](docs/car/help-safety.png) |
 | S1 / T3 on a row: a knob or trim controls that setting. | With pickup, the S1 tag takes turns with the arrow until the knob reaches the saved value. | |
 
+### Lap times from EasyLap (EZLap)
+
+The trackside side lives in its own project,
+**[Radiomaster-MT12-EZLap-Telemetry](https://github.com/tegots123/Radiomaster-MT12-EZLap-Telemetry)**:
+`ezlap.exe` on a laptop reads the EasyLap decoder, a Seeed XIAO ESP32 next to it sends each lap
+on, and the radio gets it one of two ways. This firmware reads both by itself (no `ezlap.lua`);
+pick the way in CAR SETUP > Race & runs > Laps > **Lap source**:
+
+| How the laps reach the radio | EZLap parts | Lap source |
+|---|---|---|
+| ELRS telemetry: a trackside ELRS receiver on the MT12's external module, as the FM sensor (Options A and B) | `ezlap.exe`, `firmware/ezlap_trackside` + an EP2 receiver (or a USB-serial adapter) | **Telemetry** |
+| The AUX port: a second XIAO on the MT12's AUX port hears the trackside XIAO over ESP-NOW, so the car's own ELRS link keeps all its telemetry (Option C; SYS > Hardware > Serial port: AUX1 = LUA) | `ezlap.exe`, `firmware/ezlap_trackside`, `firmware/ezlap_radio` | **AUX port** |
+| No decoder: a lap switch or a trim set to Lap | none | **Lap button** |
+
+**Auto** takes all of them (the AUX port first; a lap that arrives both ways counts once). The
+EZLap README's section *5b* has the same steps from the trackside's point of view.
+
 ### Also in the fork
 
 - **Chassis Setup tool** (`SYS > TOOLS > Chassis Setup`, Lua): setup sheets per car with every
@@ -335,6 +352,8 @@ pull request. Merging stays a manual step.
 
 - [User guide](USER_GUIDE.md): how every screen and function works.
 - [Developer notes](CAR_FORK.md): how the fork is built, CI, releases and the roadmap.
+- [EZLap](https://github.com/tegots123/Radiomaster-MT12-EZLap-Telemetry): the EasyLap trackside
+  (laptop program and the XIAO sketches) that sends the lap times to the radio.
 
 ## Status
 
