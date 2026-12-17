@@ -63,6 +63,14 @@ every screen, is in the [README](README.md); how every function works is in the
   kept as an offset. Speeds use 1/256 positions so timing is exact at 1 kHz.
 - Channel ownership: `channelOrder()` lists every channel setting in priority order; a later
   function on a taken channel is off (`carChannelOwned`). Lights may share channels with lights.
+- Knob jobs on EdgeTX's inputs (steering D/R and expo, forward and brake rate): the inputs are
+  the only place they live. `carKnobJobSet()` writes the knob as the source of the steering
+  input's weight or expo, or of the throttle input's forward / brake line weight (splitting
+  the throttle line in two, joining it again when both are plain), and gives the line its own
+  value back when the job goes. `scanInputJobs()` (each `carPeriodic`, and on load / reset)
+  finds them, also when set by hand on MDL > Inputs; the mixer then keeps the car setting
+  behind each job neutral and `effective` shows the knob's value. Old `kn*Fn` values for these
+  jobs (earlier builds, Companion's Car tab) move onto the inputs at load.
 - Knobs (`applyKnobs`): with pickup on, a knob leaves the saved value alone until it reaches or
   crosses it (clamped to the knob's range), then writes what it sets back into `carSettings`,
   marked for saving 500 ms after the last change on the mixer's clock. Loading, a profile
@@ -144,7 +152,8 @@ Conflicts are usually in the few EdgeTX files with `CAR_FORK` blocks: keep both 
 | 26 | Channels page: pick any of the 32 channels (closer rows for 7-8, screens of eight with ENTER), picker with live outputs and the module's sent range; crawler page follows it and its configured steering channel; ENTER on the Channels page always opens the picker, the roller scrolls through more than eight; Servos list with all 32 channels | Done |
 | 27 | CAR SETUP in five groups with unused equipment hidden; a baseline per profile (save / restore the tuning, calibration kept apart); warnings on the top line over adjustment feedback (bottom strip); optional knob pickup with a direction arrow; resumable setup wizard (pending / configured / verified, Continue setup, failsafe check across a power cycle) | Done |
 | 28 | Fixes: copying another model's setup starts the setup checks over; a verified check is undone when what it checked changes later (sub-trim, reverse, end points, PPM centre, channel, the radio's failsafe); baselines hold the values the car uses and a restore holds knob-set values until the knob reaches them (also with pickup off); a knob's value saved half a second after it rests | Done |
-| 29 | Testing on a real MT12 and car; first release | To do |
-| 30 | Translated strings | Not planned for now |
+| 29 | Knobs on EdgeTX's inputs: steering D/R and expo, forward and brake rate become the input's weight or expo (as on MDL > Inputs, the whole knob travel), found there when set by hand; the other knob jobs stay car functions | Done |
+| 30 | Testing on a real MT12 and car; first release | To do |
+| 31 | Translated strings | Not planned for now |
 
 Not planned: touch-screen features, motion steering, brand-specific servo/ESC programming.

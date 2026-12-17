@@ -62,7 +62,7 @@ telemetry and spoken messages are there for race day.
 | **Grip** | ABS (optionally only with the wheel turned) and traction control (pulse or ramp). |
 | **Drivetrain** | 4-wheel steering (front, counter, crab, rear), dual ESC (4WD, front, rear), gyro gain, brake mix on two channels, tank/skid-steer mix. |
 | **Accessories** | Four aux channels (switch, knob or trims; position, toggle or momentary; speed) and lights: front and rear steady or blinking, brake, reverse, turn signals, hazard. |
-| **Driver controls** | Track keys on the trims, settings on the knobs (with optional pickup: a knob takes over once it reaches the saved value, an arrow shows which way to turn), quick adjust (only settings that do something as the car is set), racing mode that closes and locks the menus and locks the trims and knobs you choose, three track profiles, each with a baseline: save the known-good tuning, restore it in one go (a value a knob sets comes back too and holds until the knob reaches it). |
+| **Driver controls** | Track keys on the trims, knobs: steering D/R and expo, forward and brake rate set right on EdgeTX's inputs (the knob becomes the input's weight or expo, as on MDL > Inputs), the other car functions between a Min and a Max with optional pickup (a knob takes over once it reaches the saved value, an arrow shows which way to turn), quick adjust (only settings that do something as the car is set), racing mode that closes and locks the menus and locks the trims and knobs you choose, three track profiles, each with a baseline: save the known-good tuning, restore it in one go (a value a knob sets comes back too and holds until the knob reaches it). |
 | **Laps and racing** | EasyLap built in, a lap key or lap switch, lap target and lap voice, a race timer with calls, a run summary, lap and run logs with the chassis setup in use. |
 | **Telemetry** | Car battery with cell count and alarm, receiver supply alarm, a telemetry page (temperatures, rpm, speed, current, capacity), temperature alarm, speak on a switch, spoken messages. |
 | **Setup tools** | Setup wizard that remembers each step (pending, configured, verified) and comes back for the failsafe check after the radio is switched off and on, car-type templates, copy settings from another model, model list sorted by car type, chassis setup sheets with history and gearing (Lua tool). |
@@ -192,13 +192,16 @@ each does now on the right, in the order the car type uses them most.
 | Track keys | Knobs | Quick adjust items |
 |---|---|---|
 | ![Track keys](docs/car/track-keys.png) | ![Knobs](docs/car/knobs.png) | ![Quick adjust items](docs/car/quick-adjust-setup.png) |
-| What each trim adjusts while driving, with beeps or voice. | What each knob sets, between a min and a max. | The six items of the Drive page's quick list. |
+| What each trim adjusts while driving, with beeps or voice. | Each knob's job: on EdgeTX's inputs (D/R, expo, rates) or a car function between a min and a max. | The six items of the Drive page's quick list. |
 | **Racing mode** | **Profiles** | **Editing profile 2** |
 | ![Racing mode](docs/car/racing-mode.png) | ![Profiles](docs/car/profiles.png) | ![Steering in profile 2](docs/car/steering-p2.png) |
 | Racing switch, and which trims and knobs it locks. | Profile switch, active profile, what P2 and P3 change. | The title shows the profile you are editing. |
 | **Baseline of a profile** | **Knob waiting (pickup)** | **Pickup** |
 | ![Profile baseline](docs/car/profiles-baseline.png) | ![Knob waiting for pickup](docs/car/knobs-pickup.png) | ![Pickup per knob](docs/car/knobs-pickup-list.png) |
 | Which profile the baseline belongs to and when it was saved; Save, and Restore with the changes since. | The knob's position, a mark where it picks up the saved value, and the arrow. | Pickup on or off; each knob waiting (turn which way) or set. |
+| **S2 on the steering input** | **Below the middle** | **Steering with S2** |
+| ![S2 is the steering input's weight](docs/car/knobs-input.png) | ![The knob below the middle: reversed](docs/car/knobs-reversed.png) | ![Dual rate set by S2 on the input](docs/car/steering-knob-input.png) |
+| ST D/R on S2: the steering input's weight is S2 (MDL > Inputs shows it). | The whole knob counts, as in EdgeTX: below the middle the steering reverses. | The car's own D/R stays neutral; its row shows S2 and the knob's value. |
 | **Channels page** | | |
 | ![Channels page](docs/car/channels-pick.png) | | |
 | Which of the 32 channels the Channels page shows (ENTER on a line), each with its output live; the title shows what the RF module sends. ENTER on the Channels page opens it. | | |

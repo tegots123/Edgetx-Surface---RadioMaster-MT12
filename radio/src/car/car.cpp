@@ -16,6 +16,7 @@
 #include "hal/adc_driver.h"
 #include "ff.h"
 #include "car/car.h"
+#include "tasks/mixer_task.h"
 #include "telemetry/sensor_names.h"
 
 #if defined(CAR_FORK)
@@ -71,6 +72,9 @@ static void knobPickupRearm();   // knobs: pick up the (new) saved values again
 static void knobPickupForce();   // knobs hold restored values, also with pickup off
 static void knobForceClear();
 static bool knobHolds(int8_t knob);   // a restored value until the knob reaches it
+static int8_t inputJobOfField(const int16_t * field);   // a knob does it on the inputs
+static void knobJobsLoaded();                          // earlier knob jobs onto the inputs
+static void knobJobsRescan();                          // the model's inputs changed
 
 static int16_t & profField(CarSettings & c, uint8_t i)
 {
@@ -198,6 +202,7 @@ uint32_t carBaselineStamp(uint8_t p) { return p < 3 ? baseStamp[p] : 0; }
 static int16_t profInUse(uint8_t i)
 {
   const int16_t * stored = &profField(carSettings, i);
+  if (inputJobOfField(stored) >= 0) return *stored;   // the input's knob: not in baselines
   const int8_t knob = carKnobFor(stored);
   if (knob < 0 || carSettings.knobPick || knobHolds(knob)) return *stored;
   return *(const int16_t *)((const char *)&carEffectiveSettings() + profOffsets[i]);
@@ -443,7 +448,10 @@ void carSettingsLoad(bool fromModelFile)
   carWarningsClear();
 
   UserData * ud = g_model.getUserData("car");
-  if (!ud) return;
+  if (!ud) {
+    knobJobsLoaded();   // knobs set by hand on the inputs
+    return;
+  }
 
   int oldLeft = -1, oldRight = -1;   // "stl" / "str" of the first version
 
@@ -516,6 +524,7 @@ void carSettingsLoad(bool fromModelFile)
     if (fromModelFile) migrateSteeringEnds(oldLeft, oldRight);
     carSettingsChanged();   // saved again without the old keys
   }
+  knobJobsLoaded();
   carResetState();
 }
 
@@ -890,6 +899,7 @@ void carResetState()
   knobPickupRearm();
   knobForce = 0;
   for (uint8_t i = 0; i < 4; i++) knobDir[i] = 0;
+  knobJobsRescan();
 }
 
 int8_t carKnobPickupDir(uint8_t knob) { return knob < 4 ? knobDir[knob] : 0; }
@@ -916,8 +926,6 @@ static int16_t * knobTarget(CarSettings & e, int16_t fn, int & mn, int & mx)
   mn = 0;
   mx = 100;
   switch (fn) {
-    case CAR_KNOB_FWD_RATE: return &e.thFwdRate;
-    case CAR_KNOB_BRK_RATE: return &e.thBrkRate;
     case CAR_KNOB_PUNCH: mx = 30; return &e.thPunch;
     case CAR_KNOB_NEUT_BRAKE: mx = 50; return &e.thNeutBrk;
     case CAR_KNOB_GYRO:
@@ -926,9 +934,7 @@ static int16_t * knobTarget(CarSettings & e, int16_t fn, int & mn, int & mx)
     case CAR_KNOB_ESC_RATE: return &e.escRate;
     case CAR_KNOB_ABS_RELEASE: return &e.absRelease;
     case CAR_KNOB_TC_CUT: return &e.tcCut;
-    case CAR_KNOB_ST_DR: return &e.stDr;
-    case CAR_KNOB_ST_EXPO: mn = -100; return &e.stExpo;
-    default: return nullptr;
+    default: return nullptr;   // and the jobs on the inputs (D/R, expo, rates)
   }
 }
 
@@ -1017,6 +1023,294 @@ static void applyKnobs(CarSettings & e, uint32_t now)
   if (knobSavePending && (int32_t)(now - knobChangedAt) >= 500) {
     knobSavePending = false;
     carSettingsChanged();
+  }
+}
+
+// ================================================================ knob jobs on the inputs
+//
+// Steering D/R and expo, forward and brake rate on a knob, EdgeTX's own way:
+// the knob is the source of the steering input's weight or expo, or of the
+// throttle input's forward or brake line weight (MDL > Inputs), as set by
+// hand there: the whole knob travel, -100 % to +100 %. The inputs are what
+// counts (a knob set there by hand shows too). Meanwhile the car setting
+// behind the job stays neutral, so the knob alone decides.
+
+enum CarInputJob : uint8_t { IJ_ST_DR, IJ_ST_EXPO, IJ_FWD, IJ_BRK, IJ_COUNT };
+static const int16_t inputJobFn[IJ_COUNT] = {CAR_KNOB_ST_DR, CAR_KNOB_ST_EXPO,
+                                             CAR_KNOB_FWD_RATE, CAR_KNOB_BRK_RATE};
+static volatile uint8_t ijKnob[IJ_COUNT];    // the knob + 1 doing each job now (0: none)
+static volatile int16_t ijValue[IJ_COUNT];   // its value now (weight or expo, %)
+static uint16_t ijMemo[IJ_COUNT];            // a field as it was before a knob took it
+static uint8_t ijMemoSet = 0;                // (this model, this power-on)
+
+int32_t getSourceNumFieldValue(int16_t val, int16_t min, int16_t max);   // mixer.cpp
+static void showPopupNum(const char * label, int v, const char * unit);
+static int16_t ijShown[IJ_COUNT];            // the value last shown on the strip
+static uint8_t ijShownKnob[IJ_COUNT];        // (for that knob)
+
+static int8_t inputJobIndex(int16_t fn)
+{
+  for (uint8_t j = 0; j < IJ_COUNT; j++)
+    if (inputJobFn[j] == fn) return j;
+  return -1;
+}
+
+bool carKnobIsInputJob(int16_t fn) { return inputJobIndex(fn) >= 0; }
+
+static int16_t * knobFnField(uint8_t knob)
+{
+  int16_t * const f[4] = {&carSettings.kn1Fn, &carSettings.kn2Fn, &carSettings.kn3Fn, &carSettings.kn4Fn};
+  return f[knob & 3];
+}
+
+static mixsrc_t wheelSource() { return MIXSRC_FIRST_STICK + ADC_MAIN_ST; }
+static mixsrc_t triggerSource() { return MIXSRC_FIRST_STICK + ADC_MAIN_TH; }
+
+// the input the wheel (or trigger) feeds: the first one, -1 = none
+static int8_t inputOf(mixsrc_t src)
+{
+  for (uint8_t i = 0; i < MAX_EXPOS; i++) {
+    const ExpoData * ed = expoAddress(i);
+    if (!EXPO_VALID(ed)) break;
+    if ((mixsrc_t)abs(ed->srcRaw) == src) return ed->chn;
+  }
+  return -1;
+}
+
+// a line a job sets: the steering input's lines fed by the wheel; the
+// throttle input's line for the forward side (trigger pulled) or the brake
+// side (an inverted trigger swaps the sides)
+static bool jobLine(const ExpoData * ed, uint8_t job, int8_t stIn, int8_t thIn)
+{
+  const mixsrc_t src = abs(ed->srcRaw);
+  if (job <= IJ_ST_EXPO) return ed->chn == stIn && src == wheelSource();
+  if (ed->chn != thIn || src != triggerSource()) return false;
+  const uint8_t fwdMode = ed->srcRaw < 0 ? 1 : 2;   // 2: x > 0, 1: x < 0
+  return ed->mode == (job == IJ_FWD ? fwdMode : 3 - fwdMode);
+}
+
+// the job's field of a line: the weight, or the expo
+static uint16_t jobFieldGet(const ExpoData * ed, uint8_t job)
+{
+  if (job == IJ_ST_EXPO) return ed->curve.type == CURVE_REF_EXPO ? ed->curve.value : 0;
+  return ed->weight;
+}
+
+static void jobFieldSet(ExpoData * ed, uint8_t job, uint16_t raw)
+{
+  if (job == IJ_ST_EXPO) {
+    ed->curve.type = CURVE_REF_EXPO;
+    ed->curve.value = raw;
+  } else {
+    ed->weight = raw;
+  }
+}
+
+// the knob (0..3) a field takes its value from, -1: a number or another source
+static int8_t fieldKnob(uint16_t raw)
+{
+  SourceNumVal v;
+  v.rawValue = raw;
+  if (!v.isSource) return -1;
+  const int src = abs((int)v.value);
+  if (src < MIXSRC_FIRST_POT || src >= MIXSRC_FIRST_POT + min<int>(4, MAX_POTS)) return -1;
+  return src - MIXSRC_FIRST_POT;
+}
+
+// which knob does each job, and the value it gives (UI task, each loop)
+static void scanInputJobs()
+{
+  const int8_t stIn = inputOf(wheelSource()), thIn = inputOf(triggerSource());
+  uint8_t knob[IJ_COUNT] = {};
+  int16_t value[IJ_COUNT] = {};
+  for (uint8_t i = 0; i < MAX_EXPOS; i++) {
+    const ExpoData * ed = expoAddress(i);
+    if (!EXPO_VALID(ed)) break;
+    for (uint8_t j = 0; j < IJ_COUNT; j++) {
+      if (knob[j] || !jobLine(ed, j, stIn, thIn)) continue;
+      const uint16_t raw = jobFieldGet(ed, j);
+      const int8_t k = fieldKnob(raw);
+      if (k < 0 || !carKnobUsable(k)) continue;
+      knob[j] = k + 1;
+      value[j] = getSourceNumFieldValue(raw, -100, 100) / 10;
+    }
+  }
+  for (uint8_t j = 0; j < IJ_COUNT; j++) {
+    ijKnob[j] = knob[j];
+    ijValue[j] = value[j];
+    // turned: its value on the strip, as for the car's own knob jobs (not
+    // when the knob just got the job, or the model was just loaded)
+    if (knob[j] && ijShownKnob[j] == knob[j] && abs(value[j] - ijShown[j]) >= 3) {
+      showPopupNum(carKnobNames[inputJobFn[j]], value[j], "%");
+      ijShown[j] = value[j];
+    } else if (ijShownKnob[j] != knob[j]) {
+      ijShownKnob[j] = knob[j];
+      ijShown[j] = value[j];
+    }
+  }
+}
+
+static int8_t inputJobOfField(const int16_t * field)
+{
+  const int8_t j = field == &carSettings.stDr ? IJ_ST_DR
+                 : field == &carSettings.stExpo ? IJ_ST_EXPO
+                 : field == &carSettings.thFwdRate ? IJ_FWD
+                 : field == &carSettings.thBrkRate ? IJ_BRK : -1;
+  return j >= 0 && ijKnob[j] ? j : -1;
+}
+
+// the throttle input as a forward and a brake line, so each side has its
+// own weight: a line for both sides becomes two (false: no room)
+static bool splitThrottle(int8_t thIn)
+{
+  for (uint8_t i = 0; i < MAX_EXPOS; i++) {
+    ExpoData * ed = expoAddress(i);
+    if (!EXPO_VALID(ed)) break;
+    if (ed->chn != thIn || (mixsrc_t)abs(ed->srcRaw) != triggerSource() || ed->mode != 3) continue;
+    if (EXPO_VALID(expoAddress(MAX_EXPOS - 1))) return false;   // the list is full
+    memmove(ed + 1, ed, (MAX_EXPOS - i - 1) * sizeof(ExpoData));
+    const uint8_t fwdMode = ed->srcRaw < 0 ? 1 : 2;
+    ed->mode = fwdMode;
+    (ed + 1)->mode = 3 - fwdMode;
+  }
+  return true;
+}
+
+// forward and brake lines that are the same again: one line for both sides
+static void mergeThrottle(int8_t thIn)
+{
+  for (uint8_t i = 0; i + 1 < MAX_EXPOS; i++) {
+    ExpoData * a = expoAddress(i);
+    ExpoData * b = a + 1;
+    if (!EXPO_VALID(a) || !EXPO_VALID(b)) break;
+    if (a->chn != thIn || (mixsrc_t)abs(a->srcRaw) != triggerSource()) continue;
+    if (a->mode == 3 || b->mode != 3 - a->mode) continue;
+    ExpoData same = *b;
+    same.mode = a->mode;
+    if (memcmp(&same, a, sizeof(ExpoData))) continue;
+    a->mode = 3;
+    memmove(b, b + 1, (MAX_EXPOS - i - 2) * sizeof(ExpoData));
+    memset(expoAddress(MAX_EXPOS - 1), 0, sizeof(ExpoData));
+  }
+}
+
+// the job's lines take the knob as their source
+static bool inputJobTake(uint8_t job, uint8_t knob)
+{
+  const int8_t stIn = inputOf(wheelSource()), thIn = inputOf(triggerSource());
+  if ((job <= IJ_ST_EXPO ? stIn : thIn) < 0) return false;   // no such input
+  const bool running = mixerTaskRunning();
+  if (running) mixerTaskStop();
+  uint8_t lines = 0;
+  if (job <= IJ_ST_EXPO || splitThrottle(thIn)) {
+    for (uint8_t i = 0; i < MAX_EXPOS; i++) {
+      ExpoData * ed = expoAddress(i);
+      if (!EXPO_VALID(ed)) break;
+      if (!jobLine(ed, job, stIn, thIn)) continue;
+      if (fieldKnob(jobFieldGet(ed, job)) < 0 && !(ijMemoSet & (1 << job))) {
+        // its own value, for when the knob leaves it again
+        ijMemo[job] = job == IJ_ST_EXPO ? (ed->curve.type << 12) | ed->curve.value : ed->weight;
+        ijMemoSet |= 1 << job;
+      }
+      jobFieldSet(ed, job, makeSourceNumVal(MIXSRC_FIRST_POT + knob, true));
+      lines++;
+    }
+  }
+  if (running) mixerTaskStart();
+  if (lines) storageDirty(EE_MODEL);
+  return lines > 0;
+}
+
+// the job leaves the knob: its lines get their own value back (from before
+// the knob took them), else 100 % / no expo
+static void inputJobRelease(uint8_t job, uint8_t knob)
+{
+  const int8_t stIn = inputOf(wheelSource()), thIn = inputOf(triggerSource());
+  const bool running = mixerTaskRunning();
+  if (running) mixerTaskStop();
+  const bool memo = ijMemoSet & (1 << job);
+  for (uint8_t i = 0; i < MAX_EXPOS; i++) {
+    ExpoData * ed = expoAddress(i);
+    if (!EXPO_VALID(ed)) break;
+    if (!jobLine(ed, job, stIn, thIn) || fieldKnob(jobFieldGet(ed, job)) != knob) continue;
+    if (job == IJ_ST_EXPO) {
+      ed->curve.type = memo ? ijMemo[job] >> 12 : CURVE_REF_EXPO;
+      ed->curve.value = memo ? ijMemo[job] & 0x0fff : makeSourceNumVal(0);
+    } else {
+      ed->weight = memo ? ijMemo[job] : makeSourceNumVal(100);
+    }
+  }
+  ijMemoSet &= ~(1 << job);
+  if (job >= IJ_FWD && thIn >= 0) mergeThrottle(thIn);
+  if (running) mixerTaskStart();
+  storageDirty(EE_MODEL);
+}
+
+bool carKnobInputJobPossible(int16_t fn)
+{
+  const int8_t job = inputJobIndex(fn);
+  if (job < 0) return false;
+  return inputOf(job <= IJ_ST_EXPO ? wheelSource() : triggerSource()) >= 0;
+}
+
+int16_t carKnobJob(uint8_t knob)
+{
+  if (knob >= 4) return CAR_KNOB_NONE;
+  const int16_t fn = *knobFnField(knob);
+  if (fn && !carKnobIsInputJob(fn)) return fn;
+  for (uint8_t j = 0; j < IJ_COUNT; j++)
+    if (ijKnob[j] == knob + 1) return inputJobFn[j];
+  return CAR_KNOB_NONE;
+}
+
+int16_t carKnobInputJobValue(int16_t fn)
+{
+  const int8_t job = inputJobIndex(fn);
+  return job >= 0 && ijKnob[job] ? ijValue[job] : 0;
+}
+
+bool carKnobJobSet(uint8_t knob, int16_t fn)
+{
+  if (knob >= 4 || fn < 0 || fn >= CAR_KNOB_COUNT) return false;
+  scanInputJobs();
+  const int8_t job = inputJobIndex(fn);
+  // what the knob did on the inputs is undone
+  for (uint8_t j = 0; j < IJ_COUNT; j++)
+    if (ijKnob[j] == knob + 1 && j != job) inputJobRelease(j, knob);
+  bool ok = true;
+  int16_t * stored = knobFnField(knob);
+  if (job >= 0) {
+    // another knob on the job is replaced by this one
+    if (ijKnob[job] != knob + 1) ok = inputJobTake(job, knob);
+    if (ok) *stored = CAR_KNOB_NONE;   // input jobs live on the inputs
+  } else {
+    *stored = fn;
+  }
+  carSettingsChanged();
+  scanInputJobs();
+  return ok;
+}
+
+// another model, or the car state reset: the jobs as its inputs have them
+// (no strip for the values found)
+static void knobJobsRescan()
+{
+  for (uint8_t j = 0; j < IJ_COUNT; j++) ijShownKnob[j] = 0;
+  scanInputJobs();
+}
+
+// knob jobs on the inputs kept as car settings (earlier versions, Companion's
+// Car tab): onto the inputs now
+static void knobJobsLoaded()
+{
+  ijMemoSet = 0;
+  knobJobsRescan();
+  for (uint8_t k = 0; k < 4; k++) {
+    int16_t * f = knobFnField(k);
+    if (!carKnobIsInputJob(*f)) continue;
+    const int16_t fn = *f;
+    *f = CAR_KNOB_NONE;
+    if (carKnobUsable(k)) carKnobJobSet(k, fn);
   }
 }
 
@@ -1492,7 +1786,18 @@ void carApplyFunctionsAt(int32_t * q, uint8_t count, uint32_t now, int32_t wheel
   CarSettings & e = mixSettings;
   e = carSettings;
   applyKnobs(e, now);
+  // knobs on the inputs (D/R, expo, rates): the input does it, the car
+  // setting behind it stays neutral
+  if (ijKnob[IJ_ST_DR]) e.stDr = 100;
+  if (ijKnob[IJ_ST_EXPO]) e.stExpo = 0;
+  if (ijKnob[IJ_FWD]) e.thFwdRate = 100;
+  if (ijKnob[IJ_BRK]) e.thBrkRate = 100;
   effective = e;
+  // the screens show what the knob gives on the input
+  if (ijKnob[IJ_ST_DR]) effective.stDr = ijValue[IJ_ST_DR];
+  if (ijKnob[IJ_ST_EXPO]) effective.stExpo = ijValue[IJ_ST_EXPO];
+  if (ijKnob[IJ_FWD]) effective.thFwdRate = ijValue[IJ_FWD];
+  if (ijKnob[IJ_BRK]) effective.thBrkRate = ijValue[IJ_BRK];
   const CarSettings & c = e;
   wheelNow = wheel;
 
@@ -2654,7 +2959,9 @@ int8_t carKnobFor(const int16_t * field)
     int mn, mx;
     if (fn[i] && knobTarget(carSettings, fn[i], mn, mx) == field) return i;
   }
-  return -1;
+  // a knob on the inputs for this setting (D/R, expo, rates)
+  const int8_t job = inputJobOfField(field);
+  return job >= 0 ? ijKnob[job] - 1 : -1;
 }
 
 int8_t carKeyFor(uint8_t keyFunction)
@@ -3129,6 +3436,7 @@ void carPeriodic()
 {
   uint32_t now = carClockMs();
 
+  scanInputJobs();   // knobs on the inputs: set here or by hand on MDL > Inputs
   checkWizardSteps();
   if (carSettingsDirty) {
     carSettingsDirty = false;

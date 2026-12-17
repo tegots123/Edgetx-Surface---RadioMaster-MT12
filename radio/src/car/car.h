@@ -515,7 +515,9 @@ uint8_t carLightsOn();
 extern const char * const carKeyNames[CAR_KEY_COUNT];
 
 // knob functions: the knob sets the value live (between the knob's min and
-// max); the stored setting is used again when the knob is unassigned
+// max); the stored setting is used again when the knob is unassigned.
+// Steering D/R and expo, forward and brake rate are jobs on EdgeTX's inputs
+// instead (see carKnobJobSet).
 enum CarKnobFunction {
   CAR_KNOB_NONE,
   CAR_KNOB_FWD_RATE,
@@ -532,6 +534,26 @@ enum CarKnobFunction {
   CAR_KNOB_COUNT
 };
 extern const char * const carKnobNames[CAR_KNOB_COUNT];
+
+// ---- knob jobs on EdgeTX's inputs: steering D/R and expo, forward and
+// brake rate. The knob becomes the source of the steering input's weight or
+// expo, or of the throttle input's forward or brake line weight (MDL >
+// Inputs), as set by hand there: the whole knob travel, -100 % to +100 %
+// (below the middle a weight is negative: reversed). The inputs are what
+// counts, so a knob set there by hand shows as its job too. While a knob has
+// such a job, the car setting behind it (D/R, expo, rate) stays neutral and
+// its rows show the knob's value; no Min/Max, pickup or baseline for it.
+bool carKnobIsInputJob(int16_t fn);
+// the job a knob has: its car function, else its job on the inputs
+int16_t carKnobJob(uint8_t knob);
+// gives a knob a job (CAR_KNOB_NONE: none). Car jobs are car settings; an
+// input job sets the input's lines (the throttle input is split into a
+// forward and a brake line for it, and joined again when both are plain).
+// What the knob did before is undone: the input's own weight or expo comes
+// back (the one before the knob took it, else 100 % / no expo).
+bool carKnobJobSet(uint8_t knob, int16_t fn);
+bool carKnobInputJobPossible(int16_t fn);   // the model has that input
+int16_t carKnobInputJobValue(int16_t fn);   // what the knob gives on it now
 extern const char * const carBigTimerNames[4];
 
 // launch control state, for the main screen

@@ -233,19 +233,34 @@ share a channel with each other, and the brightest wins.
   **Feedback**: beeps (a beep per step, on/off tones, mode = that many beeps) or voice (also
   says the value once the key is still; `/SOUNDS/<lang>/car/abs_on.wav` etc. are played if you
   add them).
-- **Knobs**: each pot can set forward rate, brake rate, punch, neutral brake, gyro gain, 4WS
-  rate, ESC rate, ABS release, traction cut, steering D/R or steering expo, between a min and
-  a max. Only inputs that are pots or sliders can be knobs (on the MT12: S1 and S2). Two knobs
-  can't share a function; a trim switch on a setting a knob controls says **KNOB S1**. A trim
-  or knob on a setting that does nothing as the car is set says why instead of a value:
-  **5-PT ON** (steering or throttle expo while the 5-point curve is in use), **NO CH** (4WS or
-  ESC mode, gyro gain without its channel), **CH BUSY**, **NO SWITCH** (gyro gain 2),
-  **ABS OFF**, **TC OFF**, **RAMP ON** / **PULSE ON** (the other traction mode's values).
-- **Knob pickup** (CAR SETUP > Knobs > Pickup). Off: the knob decides the value at once, as
-  soon as it is assigned. On: after loading the model, changing the profile, restoring a
+- **Knobs** (CAR SETUP > Driver controls > Knobs): each pot gets one job. Only inputs that are
+  pots or sliders can be knobs (on the MT12: S1 and S2), and two knobs can't share a job.
+  - **ST D/R, ST expo, Fwd rate, Brake rate** are set up on EdgeTX's own inputs, as you would
+    on MDL > Inputs by hand: the knob becomes the steering input's **weight** (D/R) or
+    **expo**, or the weight of the throttle input's forward or brake line (the throttle input
+    is split into a line for each side of the trigger for that, and joined again when both
+    are plain). Anyone who knows EdgeTX sees it on the Inputs page; nobody else has to.
+    The whole knob travel counts, -100 % to +100 %, as in EdgeTX: **at the middle the weight
+    is 0 % (no steering or throttle), below the middle it is negative and the steering or
+    throttle reverses**; the Knobs screen shows the value and REVERSED. A knob you set on the
+    Inputs page by hand shows on the Knobs page too. While a knob has one of these jobs, the
+    car's own setting behind it (Steering > Dual rate, Expo; Throttle > Fwd rate, Brake rate)
+    stays neutral, so the knob alone decides; its row shows S1/S2 and the knob's value. Taking
+    the job off gives the input its own weight or expo back. Min, Max, pickup and baselines
+    don't apply to these.
+  - **The other jobs are car functions**: punch, neutral brake, gyro gain, 4WS rate, ESC rate,
+    ABS release, traction cut, set live between the knob's **Min** and **Max**.
+
+  A trim switch on a setting a knob controls says **KNOB S1**. A trim or knob on a setting
+  that does nothing as the car is set says why instead of a value: **5-PT ON** (steering or
+  throttle expo while the 5-point curve is in use), **NO CH** (4WS or ESC mode, gyro gain
+  without its channel), **CH BUSY**, **NO SWITCH** (gyro gain 2), **ABS OFF**, **TC OFF**,
+  **RAMP ON** / **PULSE ON** (the other traction mode's values).
+- **Knob pickup** (CAR SETUP > Knobs > Pickup), for the car-function knobs. Off: the knob
+  decides the value at once, as soon as it is assigned. On: after loading the model, changing the profile, restoring a
   baseline or racing mode letting the knob go, the **saved value stays** until the knob
   reaches it. Turning the knob shows the saved value and an arrow on the bottom strip
-  (`Brake rate 80% ->`: turn it up); once the knob gets there (or passes it) it takes over,
+  (`Gyro gain 80% ->`: turn it up); once the knob gets there (or passes it) it takes over,
   and the value you leave it at is saved with the model. A saved value the knob's Min..Max
   can't reach is picked up at the knob's end. The Knobs screen shows the knob's position with
   a mark where it picks up, and on the Pickup line which knobs still wait. After **Restore
@@ -270,8 +285,10 @@ share a channel with each other, and the brightest wins.
 | Quick adjust | Quick adjust, crawler | Knob pickup |
 |---|---|---|
 | ![Quick adjust](docs/car/quick-adjust.png) | ![Quick adjust, crawler](docs/car/quick-adjust-crawler.png) | ![Knob pickup](docs/car/knob-pickup-drive.png) |
-| **Knobs: a knob waiting** | **Knobs: pickup** | |
-| ![Knob waiting](docs/car/knobs-pickup.png) | ![Pickup per knob](docs/car/knobs-pickup-list.png) | |
+| **Knobs: a knob waiting** | **Knobs: pickup** | **S2 on the steering input** |
+| ![Knob waiting](docs/car/knobs-pickup.png) | ![Pickup per knob](docs/car/knobs-pickup-list.png) | ![S2 is the steering input's weight](docs/car/knobs-input.png) |
+| **Below the middle: reversed** | **Steering with S2 on the input** | **Turning S2** |
+| ![The knob below the middle](docs/car/knobs-reversed.png) | ![Dual rate set by S2](docs/car/steering-knob-input.png) | ![S2 on the strip](docs/car/knob-input-drive.png) |
 
 ---
 

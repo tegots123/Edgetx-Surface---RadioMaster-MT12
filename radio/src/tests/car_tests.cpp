@@ -410,9 +410,9 @@ TEST_F(CarTest, KnobAndKeyLookup)
   carSettings.kn2Fn = CAR_KNOB_PUNCH;
   EXPECT_EQ(carKnobFor(&carSettings.thPunch), 1);
   // S3 is not a pot on the MT12 (nothing fitted): it sets nothing
-  carSettings.kn3Fn = CAR_KNOB_BRK_RATE;
+  carSettings.kn3Fn = CAR_KNOB_TC_CUT;
   EXPECT_FALSE(carKnobUsable(2));
-  EXPECT_EQ(carKnobFor(&carSettings.thBrkRate), -1);
+  EXPECT_EQ(carKnobFor(&carSettings.tcCut), -1);
   carSettings.kn1Fn = CAR_KNOB_GYRO;
   EXPECT_EQ(carKnobFor(&carSettings.gyroGain2), 0);
   EXPECT_EQ(carKeyFor(CAR_KEY_ABS), -1);
@@ -564,16 +564,201 @@ TEST_F(CarTest, SteeringExpoSoftensCentre)
   EXPECT_EQ(out(0), -1024);        // ends stay
 }
 
-TEST_F(CarTest, KnobSetsSteeringDualRate)
+// ---- knobs on EdgeTX's inputs: steering D/R and expo, forward and brake rate
+
+static std::vector<ExpoData *> inputLinesOf(mixsrc_t src)
 {
-  carSettings.kn1Fn = CAR_KNOB_ST_DR;
-  carSettings.kn1Min = 60;
-  carSettings.kn1Max = 60;         // the knob's whole travel gives 60 %
-  run(1000, 1024, 0);
-  EXPECT_EQ(carEffectiveSettings().stDr, 60);
-  EXPECT_EQ(out(0), 614);
-  EXPECT_EQ(carKnobFor(&carSettings.stDr), 0);
+  std::vector<ExpoData *> v;
+  for (uint8_t i = 0; i < MAX_EXPOS; i++) {
+    ExpoData * ed = expoAddress(i);
+    if (!EXPO_VALID(ed)) break;
+    if ((mixsrc_t)abs(ed->srcRaw) == src) v.push_back(ed);
+  }
+  return v;
 }
+static const mixsrc_t WHEEL_SRC = MIXSRC_FIRST_STICK + ADC_MAIN_ST;
+static const mixsrc_t TRIGGER_SRC = MIXSRC_FIRST_STICK + ADC_MAIN_TH;
+static uint16_t knobSource(int k) { return makeSourceNumVal(MIXSRC_FIRST_POT + k, true); }
+
+TEST_F(CarTest, KnobOnSteeringDualRateIsTheInputWeight)
+{
+  ASSERT_TRUE(carKnobUsable(1));
+  auto st = inputLinesOf(WHEEL_SRC);
+  ASSERT_EQ(st.size(), 1u);
+  st[0]->weight = makeSourceNumVal(80);           // the input's own weight
+  carSettings.stDr = 60;                          // and the car's D/R
+  ASSERT_TRUE(carKnobInputJobPossible(CAR_KNOB_ST_DR));
+  ASSERT_TRUE(carKnobJobSet(1, CAR_KNOB_ST_DR));   // Knobs: S2 = ST D/R
+  EXPECT_EQ(st[0]->weight, knobSource(1));         // MDL > Inputs: the weight is S2
+  EXPECT_EQ(carKnobJob(1), CAR_KNOB_ST_DR);
+  EXPECT_EQ(carSettings.kn2Fn, CAR_KNOB_NONE);     // it lives on the input
+  EXPECT_EQ(carKnobFor(&carSettings.stDr), 1);     // the D/R row: S2, read-only
+
+  // after the mixer the car's D/R stays neutral: the knob alone decides
+  int16_t & pot2 = calibratedAnalogs[adcGetInputOffset(ADC_INPUT_FLEX) + 1];
+  pot2 = 512;                                     // S2 at 50 %
+  carPeriodic();
+  run(1000, 1024, 0);
+  EXPECT_EQ(out(0), 1024);
+  EXPECT_EQ(carEffectiveSettings().stDr, 50);      // the screens show the knob's 50 %
+  EXPECT_EQ(carKnobInputJobValue(CAR_KNOB_ST_DR), 50);
+  carPopupHide();
+  pot2 = 1024;                                    // turned: on the strip
+  carPeriodic();
+  EXPECT_STREQ(carPopupLabel(), "ST D/R");
+  EXPECT_STREQ(carPopupValue(), "100%");
+  pot2 = -410;                                    // below the middle: the whole knob counts
+  carPeriodic();
+  EXPECT_EQ(carKnobInputJobValue(CAR_KNOB_ST_DR), -40);
+
+  // a track key on the D/R: the knob decides
+  carSettings.key3 = CAR_KEY_ST_DR;
+  carTrackKey(2, true, true);
+  EXPECT_STREQ(carPopupValue(), "KNOB S2");
+  EXPECT_EQ(carSettings.stDr, 60);
+
+  // the job off again: the input's own weight comes back, the car's D/R counts
+  ASSERT_TRUE(carKnobJobSet(1, CAR_KNOB_NONE));
+  EXPECT_EQ(st[0]->weight, makeSourceNumVal(80));
+  EXPECT_EQ(carKnobFor(&carSettings.stDr), -1);
+  EXPECT_EQ(carKnobJob(1), CAR_KNOB_NONE);
+  run(1010, 1024, 0);
+  EXPECT_EQ(out(0), 614);                         // 60 %
+  pot2 = 0;
+}
+
+TEST_F(CarTest, KnobOnTheSteeringInputScalesTheWheel)
+{
+  // the whole way: wheel -> steering input (weight S2) -> CH1
+  ASSERT_TRUE(carKnobJobSet(1, CAR_KNOB_ST_DR));
+  carSettings.stDr = 60;                          // neutral while S2 has the job
+  anaSetFiltered(ADC_MAIN_ST, 1024);
+  anaSetFiltered(adcGetInputOffset(ADC_INPUT_FLEX) + 1, 512);   // S2 at 50 %
+  evalMixes(1);
+  carPeriodic();
+  evalMixes(1);
+  EXPECT_NEAR(channelOutputs[0], 512, 6);
+  anaSetFiltered(adcGetInputOffset(ADC_INPUT_FLEX) + 1, -512);  // below the middle
+  evalMixes(1);
+  EXPECT_NEAR(channelOutputs[0], -512, 6);        // reversed, as EdgeTX does
+  anaSetFiltered(ADC_MAIN_ST, 0);
+  anaSetFiltered(adcGetInputOffset(ADC_INPUT_FLEX) + 1, 0);
+}
+
+TEST_F(CarTest, KnobSetByHandOnTheInputsShows)
+{
+  // S2 put on the steering input's weight on MDL > Inputs, by hand
+  auto st = inputLinesOf(WHEEL_SRC);
+  ASSERT_EQ(st.size(), 1u);
+  st[0]->weight = knobSource(1);
+  carPeriodic();
+  EXPECT_EQ(carKnobJob(1), CAR_KNOB_ST_DR);       // the Knobs page shows it
+  EXPECT_EQ(carKnobFor(&carSettings.stDr), 1);
+  // an inverted source (-S1) on the expo counts too
+  st[0]->curve.type = CURVE_REF_EXPO;
+  st[0]->curve.value = makeSourceNumVal(-(MIXSRC_FIRST_POT + 0), true);
+  carPeriodic();
+  EXPECT_EQ(carKnobJob(0), CAR_KNOB_ST_EXPO);
+  EXPECT_EQ(carKnobFor(&carSettings.stExpo), 0);
+  // gone from the input: gone here
+  st[0]->weight = makeSourceNumVal(100);
+  carPeriodic();
+  EXPECT_EQ(carKnobJob(1), CAR_KNOB_NONE);
+  EXPECT_EQ(carKnobFor(&carSettings.stDr), -1);
+}
+
+TEST_F(CarTest, KnobOnSteeringExpoIsTheInputExpo)
+{
+  auto st = inputLinesOf(WHEEL_SRC);
+  ASSERT_EQ(st.size(), 1u);
+  ASSERT_TRUE(carKnobJobSet(0, CAR_KNOB_ST_EXPO));
+  EXPECT_EQ(st[0]->curve.type, CURVE_REF_EXPO);
+  EXPECT_EQ(st[0]->curve.value, knobSource(0));
+  EXPECT_EQ(carKnobFor(&carSettings.stExpo), 0);
+  carSettings.stExpo = 30;                        // neutral while S1 has the job
+  int16_t & pot = calibratedAnalogs[adcGetInputOffset(ADC_INPUT_FLEX)];
+  pot = 205;                                      // 20 %
+  carPeriodic();
+  run(1000, 512, 0);
+  EXPECT_EQ(out(0), 512);                         // no car expo on top
+  EXPECT_EQ(carEffectiveSettings().stExpo, 20);
+  ASSERT_TRUE(carKnobJobSet(0, CAR_KNOB_NONE));
+  EXPECT_EQ(st[0]->curve.value, makeSourceNumVal(0));   // no expo (it had none)
+  pot = 0;
+}
+
+TEST_F(CarTest, KnobsOnForwardAndBrakeSplitTheThrottleInput)
+{
+  auto th = inputLinesOf(TRIGGER_SRC);
+  ASSERT_EQ(th.size(), 1u);
+  const ExpoData before = *th[0];
+  const auto st = inputLinesOf(WHEEL_SRC);
+  ASSERT_EQ(st.size(), 1u);
+  const ExpoData steer = *st[0];
+
+  ASSERT_TRUE(carKnobJobSet(0, CAR_KNOB_FWD_RATE));
+  th = inputLinesOf(TRIGGER_SRC);
+  ASSERT_EQ(th.size(), 2u);                       // a forward and a brake line
+  EXPECT_EQ(th[0]->mode, 2);                      // x > 0: trigger pulled
+  EXPECT_EQ(th[0]->weight, knobSource(0));
+  EXPECT_EQ(th[1]->mode, 1);                      // x < 0: brake
+  EXPECT_EQ(th[1]->weight, makeSourceNumVal(100));
+  EXPECT_EQ(th[0]->chn, th[1]->chn);
+  EXPECT_EQ(carKnobFor(&carSettings.thFwdRate), 0);
+  EXPECT_EQ(carKnobFor(&carSettings.thBrkRate), -1);
+  EXPECT_EQ(memcmp(inputLinesOf(WHEEL_SRC)[0], &steer, sizeof(ExpoData)), 0);  // untouched
+
+  ASSERT_TRUE(carKnobJobSet(1, CAR_KNOB_BRK_RATE));
+  th = inputLinesOf(TRIGGER_SRC);
+  ASSERT_EQ(th.size(), 2u);                       // still two
+  EXPECT_EQ(th[1]->weight, knobSource(1));
+  EXPECT_EQ(carKnobFor(&carSettings.thBrkRate), 1);
+  carSettings.thFwdRate = 70;                     // both neutral while knobs have them
+  carSettings.thBrkRate = 70;
+  carPeriodic();
+  run(1000, 0, 1024);
+  EXPECT_EQ(out(1), 1024);
+  run(1010, 0, -1024);
+  EXPECT_EQ(out(1), -1024);
+
+  // the forward job to S2: S1 has nothing, the brake line is back to 100 %
+  ASSERT_TRUE(carKnobJobSet(1, CAR_KNOB_FWD_RATE));
+  th = inputLinesOf(TRIGGER_SRC);
+  ASSERT_EQ(th.size(), 2u);
+  EXPECT_EQ(th[0]->weight, knobSource(1));
+  EXPECT_EQ(th[1]->weight, makeSourceNumVal(100));
+  EXPECT_EQ(carKnobJob(0), CAR_KNOB_NONE);
+  EXPECT_EQ(carKnobJob(1), CAR_KNOB_FWD_RATE);
+
+  // off: one line for both sides again, as it was
+  ASSERT_TRUE(carKnobJobSet(1, CAR_KNOB_NONE));
+  th = inputLinesOf(TRIGGER_SRC);
+  ASSERT_EQ(th.size(), 1u);
+  EXPECT_EQ(memcmp(th[0], &before, sizeof(ExpoData)), 0);
+}
+
+TEST_F(CarTest, EarlierKnobJobsMoveToTheInputs)
+{
+  // S1 on ST D/R and S2 on the brake rate, kept as car settings by an earlier
+  // version (or Companion's Car tab)
+  g_model.setUserData("car", "n1f=10;n1a=50;n2f=2;");
+  carSettingsLoad();
+  EXPECT_EQ(carSettings.kn1Fn, CAR_KNOB_NONE);
+  EXPECT_EQ(carSettings.kn2Fn, CAR_KNOB_NONE);
+  EXPECT_EQ(inputLinesOf(WHEEL_SRC)[0]->weight, knobSource(0));
+  const auto th = inputLinesOf(TRIGGER_SRC);
+  ASSERT_EQ(th.size(), 2u);
+  EXPECT_EQ(th[1]->weight, knobSource(1));
+  EXPECT_EQ(carKnobJob(0), CAR_KNOB_ST_DR);
+  EXPECT_EQ(carKnobJob(1), CAR_KNOB_BRK_RATE);
+  carPeriodic();                                  // saved without them
+  UserData * ud = g_model.getUserData("car");
+  ASSERT_NE(ud, nullptr);
+  EXPECT_EQ(ud->value.find("n1f="), std::string::npos);
+  EXPECT_EQ(ud->value.find("n2f="), std::string::npos);
+  g_model.deleteUserData("car");
+}
+
 
 TEST_F(CarTest, TrackKeyStepsSteeringDualRate)
 {
@@ -835,7 +1020,7 @@ extern void carSetupRunAux(int n, event_t event);
 
 TEST_F(CarTest, KnobAndKeyFunctionsSurviveSaveAndLoad)
 {
-  carSettings.kn1Fn = CAR_KNOB_ST_EXPO;        // the last knob function
+  carSettings.kn1Fn = CAR_KNOB_TC_CUT;         // the last car knob function
   carSettings.key1 = CAR_KEY_COUNT - 1;        // the last key function
   carSettings.a1Src = CAR_AUX_SRC_KEY;
   carSettings.lFrSw = SWSRC_ON;
@@ -843,7 +1028,7 @@ TEST_F(CarTest, KnobAndKeyFunctionsSurviveSaveAndLoad)
   carSettingsChanged();
   carPeriodic();
   carSettingsLoad();
-  EXPECT_EQ(carSettings.kn1Fn, CAR_KNOB_ST_EXPO);
+  EXPECT_EQ(carSettings.kn1Fn, CAR_KNOB_TC_CUT);
   EXPECT_EQ(carSettings.key1, CAR_KEY_COUNT - 1);
   EXPECT_EQ(memcmp(&saved, &carSettings, sizeof(saved)), 0);
 }
@@ -858,6 +1043,8 @@ TEST_F(CarTest, EverySettingChangedStillSaves)
 #define CAR_SW(f, k, mn, mx, d) if ((mn) == -512 && (mx) == 512) carSettings.f = SWSRC_ON;
   CAR_SETTINGS(CAR_SW)
 #undef CAR_SW
+  // knobs on car functions (a job on EdgeTX's inputs moves to the inputs)
+  carSettings.kn1Fn = carSettings.kn2Fn = carSettings.kn3Fn = carSettings.kn4Fn = CAR_KNOB_TC_CUT;
   CarSettings saved = carSettings;
   carSettingsChanged();
   carPeriodic();
@@ -1608,7 +1795,7 @@ TEST_F(CarTest, SetupScreenEditing)
 
   // a row set by a knob can't be edited: the knob decides
   carSettingsDefaults();
-  carSettings.kn1Fn = CAR_KNOB_FWD_RATE;
+  ASSERT_TRUE(carKnobJobSet(0, CAR_KNOB_FWD_RATE));   // S1 on the throttle input
   menuVerticalPosition = 0;
   s_editMode = 0;
   carSetupRunItem(THR, EVT_ENTRY);
@@ -1926,16 +2113,16 @@ TEST_F(CarTest, KeysAndKnobsSayWhenASettingDoesNothing)
   EXPECT_EQ(c.ws4Mode, mode);
   EXPECT_STREQ(carPopupValue(), "NO CH");
 
-  // a knob on steering expo: the popup says why instead of a value
+  // a knob on ABS release with ABS off: the strip says why instead of a value
   ASSERT_TRUE(carKnobUsable(0));
-  c.kn1Fn = CAR_KNOB_ST_EXPO;
+  c.kn1Fn = CAR_KNOB_ABS_RELEASE;
   int16_t & pot = calibratedAnalogs[adcGetInputOffset(ADC_INPUT_FLEX)];
   pot = 0;
   run(1000, 0, 0);                                // the knob's first position
   carPopupHide();
   pot = 600;                                      // turned
   run(1010, 0, 0);
-  EXPECT_STREQ(carPopupValue(), "5-PT ON");
+  EXPECT_STREQ(carPopupValue(), "ABS OFF");
   pot = 0;
 
   // the reasons
@@ -2070,11 +2257,19 @@ TEST_F(CarTest, DensestSetupSurvivesSaveAndLoad)
 
   carSettingsDefaults();
   carSettingsLoad();
-  EXPECT_EQ(memcmp(&p1, &carSettings, sizeof(p1)), 0);
+  // the longest knob function is a job on EdgeTX's inputs: it moved there
+  auto loaded = [](CarSettings c) {
+    c.kn1Fn = c.kn2Fn = c.kn3Fn = c.kn4Fn = CAR_KNOB_NONE;
+    return c;
+  };
+  EXPECT_TRUE(carKnobIsInputJob(p1.kn1Fn));
+  EXPECT_EQ(carKnobJob(1), p1.kn2Fn);             // S2 has it now, on the input
+  CarSettings e1 = loaded(p1), e2 = loaded(p2), e3 = loaded(p3);
+  EXPECT_EQ(memcmp(&e1, &carSettings, sizeof(e1)), 0);
   carProfileSelect(1);
-  EXPECT_EQ(memcmp(&p2, &carSettings, sizeof(p2)), 0);
+  EXPECT_EQ(memcmp(&e2, &carSettings, sizeof(e2)), 0);
   carProfileSelect(2);
-  EXPECT_EQ(memcmp(&p3, &carSettings, sizeof(p3)), 0);
+  EXPECT_EQ(memcmp(&e3, &carSettings, sizeof(e3)), 0);
   carProfileSelect(0);
   for (uint8_t p = 0; p < 3; p++) {
     EXPECT_TRUE(carBaselineSaved(p));
@@ -2178,65 +2373,66 @@ TEST_F(CarTest, KnobPickupWaitsForTheKnob)
 {
   ASSERT_TRUE(carKnobUsable(0));
   int16_t & pot = calibratedAnalogs[adcGetInputOffset(ADC_INPUT_FLEX)];
-  carSettings.kn1Fn = CAR_KNOB_BRK_RATE;
+  carSettings.kn1Fn = CAR_KNOB_GYRO;
   carSettings.kn1Min = 0;
   carSettings.kn1Max = 100;
-  carSettings.thBrkRate = 80;                     // saved
+  carSettings.gyroGain1 = 80;                     // saved
   carSettings.knobPick = 1;
+  carSettings.gyroCh = 3;                         // a gyro to set the gain of
 
   pot = -614;                                     // the knob at 20 %
   run(1000, 0, 0);
-  EXPECT_EQ(carEffectiveSettings().thBrkRate, 80);
+  EXPECT_EQ(carEffectiveSettings().gyroGain1, 80);
   EXPECT_EQ(carKnobPickupDir(0), 1);              // turn it up
   pot = 0;                                        // 50 %: not there yet
   run(1010, 0, 0);
-  EXPECT_EQ(carEffectiveSettings().thBrkRate, 80);
+  EXPECT_EQ(carEffectiveSettings().gyroGain1, 80);
   EXPECT_EQ(carKnobPickupDir(0), 1);
-  EXPECT_STREQ(carPopupLabel(), carKnobNames[CAR_KNOB_BRK_RATE]);
+  EXPECT_STREQ(carPopupLabel(), carKnobNames[CAR_KNOB_GYRO]);
   EXPECT_STREQ(carPopupValue(), "80% " CHAR_RIGHT);
   pot = 615;                                      // 80 %: picked up
   run(1020, 0, 0);
   EXPECT_EQ(carKnobPickupDir(0), 0);
-  EXPECT_EQ(carEffectiveSettings().thBrkRate, 80);
+  EXPECT_EQ(carEffectiveSettings().gyroGain1, 80);
   pot = 1024;                                     // the knob sets it now...
   run(1030, 0, 0);
-  EXPECT_EQ(carEffectiveSettings().thBrkRate, 100);
-  EXPECT_EQ(carSettings.thBrkRate, 100);          // ...and the model keeps it
+  EXPECT_EQ(carEffectiveSettings().gyroGain1, 100);
+  EXPECT_EQ(carSettings.gyroGain1, 100);          // ...and the model keeps it
 
   // passing the saved value in one jump also picks it up
-  carSettings.thBrkRate = 30;
+  carSettings.gyroGain1 = 30;
   carProfileSelect(1);                            // another profile: picked up again
-  carSettings.thBrkRate = 40;
+  carSettings.gyroGain1 = 40;
   run(1040, 0, 0);
-  EXPECT_EQ(carEffectiveSettings().thBrkRate, 40);
+  EXPECT_EQ(carEffectiveSettings().gyroGain1, 40);
   EXPECT_EQ(carKnobPickupDir(0), -1);             // turn it down
   pot = -1024;                                    // 0 %: crossed 40
   run(1050, 0, 0);
   EXPECT_EQ(carKnobPickupDir(0), 0);
-  EXPECT_EQ(carEffectiveSettings().thBrkRate, 0);
+  EXPECT_EQ(carEffectiveSettings().gyroGain1, 0);
   carProfileSelect(0);
 
   // a saved value out of the knob's range: picked up at the knob's end
   carSettings.kn1Max = 20;
-  carSettings.thBrkRate = 80;
+  carSettings.gyroGain1 = 80;
   pot = 0;
   run(1052, 0, 0);
-  EXPECT_EQ(carEffectiveSettings().thBrkRate, 80);
+  EXPECT_EQ(carEffectiveSettings().gyroGain1, 80);
   EXPECT_EQ(carKnobPickupDir(0), 1);
   pot = 1024;                                     // the knob's top: 20 %
   run(1054, 0, 0);
   EXPECT_EQ(carKnobPickupDir(0), 0);
-  EXPECT_EQ(carEffectiveSettings().thBrkRate, 20);
+  EXPECT_EQ(carEffectiveSettings().gyroGain1, 20);
   carSettings.kn1Max = 100;
 
   // pickup off: the knob decides at once, the saved value is left alone
   carSettings.knobPick = 0;
-  carSettings.thBrkRate = 80;
+  carSettings.gyroGain1 = 80;
   pot = -614;
   run(1060, 0, 0);
-  EXPECT_EQ(carEffectiveSettings().thBrkRate, 20);
+  EXPECT_EQ(carEffectiveSettings().gyroGain1, 20);
   EXPECT_EQ(carKnobPickupDir(0), 0);
-  EXPECT_EQ(carSettings.thBrkRate, 80);
+  EXPECT_EQ(carSettings.gyroGain1, 80);
   pot = 0;
 }
 
@@ -2669,46 +2865,47 @@ TEST_F(CarTest, BaselineRestoreHoldsKnobValues)
 {
   ASSERT_TRUE(carKnobUsable(0));
   int16_t & pot = calibratedAnalogs[adcGetInputOffset(ADC_INPUT_FLEX)];
-  carSettings.kn1Fn = CAR_KNOB_BRK_RATE;
+  carSettings.kn1Fn = CAR_KNOB_GYRO;
   carSettings.kn1Min = 0;
   carSettings.kn1Max = 100;
   carSettings.knobPick = 0;                       // the knob decides at once
-  carSettings.thBrkRate = 60;                     // saved, overridden by the knob
+  carSettings.gyroCh = 3;
+  carSettings.gyroGain1 = 60;                     // saved, overridden by the knob
   pot = 615;                                      // 80 %
   run(1000, 0, 0);
-  EXPECT_EQ(carEffectiveSettings().thBrkRate, 80);
+  EXPECT_EQ(carEffectiveSettings().gyroGain1, 80);
   carBaselineSave();                              // what the car uses: the knob's 80
   EXPECT_EQ(carBaselineChanges(0), 0);
 
   pot = 1024;                                     // 100 %
   run(1010, 0, 0);
-  EXPECT_EQ(carEffectiveSettings().thBrkRate, 100);
+  EXPECT_EQ(carEffectiveSettings().gyroGain1, 100);
   EXPECT_EQ(carBaselineChanges(0), 1);            // the knob turned away: a change
 
   EXPECT_TRUE(carBaselineRestore());
   run(1020, 0, 0);
-  EXPECT_EQ(carEffectiveSettings().thBrkRate, 80);   // back, and held (pickup off too)
+  EXPECT_EQ(carEffectiveSettings().gyroGain1, 80);   // back, and held (pickup off too)
   EXPECT_EQ(carKnobPickupDir(0), -1);             // the knob: turn it down to 80
   EXPECT_EQ(carBaselineChanges(0), 0);            // what is shown is what the car uses
   pot = 820;                                      // 90 %: still held
   run(1030, 0, 0);
-  EXPECT_EQ(carEffectiveSettings().thBrkRate, 80);
+  EXPECT_EQ(carEffectiveSettings().gyroGain1, 80);
   EXPECT_STREQ(carPopupValue(), "80% " CHAR_LEFT);
   pot = 615;                                      // 80 %: the knob takes over
   run(1040, 0, 0);
   EXPECT_EQ(carKnobPickupDir(0), 0);
   pot = 0;                                        // and decides again (pickup off)
   run(1050, 0, 0);
-  EXPECT_EQ(carEffectiveSettings().thBrkRate, 50);
+  EXPECT_EQ(carEffectiveSettings().gyroGain1, 50);
   EXPECT_EQ(carBaselineChanges(0), 1);
 
   // the hold belongs to the restore's profile: in another one the knob decides
   EXPECT_TRUE(carBaselineRestore());
   run(1060, 0, 0);
-  EXPECT_EQ(carEffectiveSettings().thBrkRate, 80);
+  EXPECT_EQ(carEffectiveSettings().gyroGain1, 80);
   carProfileSelect(1);
   run(1070, 0, 0);
-  EXPECT_EQ(carEffectiveSettings().thBrkRate, 50);
+  EXPECT_EQ(carEffectiveSettings().gyroGain1, 50);
   EXPECT_EQ(carKnobPickupDir(0), 0);
   carProfileSelect(0);
 
@@ -2718,12 +2915,12 @@ TEST_F(CarTest, BaselineRestoreHoldsKnobValues)
   run(1080, 0, 0);
   EXPECT_TRUE(carBaselineRestore());
   run(1090, 0, 0);
-  EXPECT_EQ(carEffectiveSettings().thBrkRate, 80);
+  EXPECT_EQ(carEffectiveSettings().gyroGain1, 80);
   EXPECT_EQ(carBaselineChanges(0), 0);
   pot = 0;                                        // crossed 80: taken over
   run(1100, 0, 0);
-  EXPECT_EQ(carEffectiveSettings().thBrkRate, 50);
-  EXPECT_EQ(carSettings.thBrkRate, 50);
+  EXPECT_EQ(carEffectiveSettings().gyroGain1, 50);
+  EXPECT_EQ(carSettings.gyroGain1, 50);
   EXPECT_EQ(carBaselineChanges(0), 1);
   pot = 0;
 }
@@ -2734,12 +2931,13 @@ TEST_F(CarTest, KnobValueSavedOnceTheKnobRests)
 {
   ASSERT_TRUE(carKnobUsable(0));
   int16_t & pot = calibratedAnalogs[adcGetInputOffset(ADC_INPUT_FLEX)];
-  carSettings.kn1Fn = CAR_KNOB_BRK_RATE;
+  carSettings.kn1Fn = CAR_KNOB_GYRO;
   carSettings.kn1Min = 0;
   carSettings.kn1Max = 100;
   carSettings.knobPick = 1;
-  carSettings.thBrkRate = 50;
-  pot = 0;                                        // at 50 %: picked up
+  carSettings.gyroCh = 3;
+  carSettings.gyroGain1 = 40;
+  pot = -205;                                     // at 40 %: picked up
   run(1000, 0, 0);
   carSettingsChanged();
   carPeriodic();                                  // the model as it is
@@ -2747,20 +2945,20 @@ TEST_F(CarTest, KnobValueSavedOnceTheKnobRests)
     UserData * ud = g_model.getUserData("car");
     return ud ? std::string(ud->value) : std::string();
   };
-  ASSERT_NE(text().find("tbr=50;"), std::string::npos);
+  ASSERT_NE(text().find("gy1=40;"), std::string::npos);
 
   pot = 820;                                      // 90 %, at an even time
   run(2000, 0, 0);
-  EXPECT_EQ(carSettings.thBrkRate, 90);           // the knob sets it...
+  EXPECT_EQ(carSettings.gyroGain1, 90);           // the knob sets it...
   carPeriodic();
-  EXPECT_NE(text().find("tbr=50;"), std::string::npos);   // ...not saved yet
+  EXPECT_NE(text().find("gy1=40;"), std::string::npos);   // ...not saved yet
   run(2001, 0, 0);
   run(2300, 0, 0);
   carPeriodic();
-  EXPECT_NE(text().find("tbr=50;"), std::string::npos);
+  EXPECT_NE(text().find("gy1=40;"), std::string::npos);
   run(2500, 0, 0);                                // half a second after the last change
   carPeriodic();
-  EXPECT_NE(text().find("tbr=90;"), std::string::npos);
+  EXPECT_NE(text().find("gy1=90;"), std::string::npos);
 
   // still turning: the half second starts again at each change
   pot = 1024;                                     // 100 %
@@ -2770,10 +2968,10 @@ TEST_F(CarTest, KnobValueSavedOnceTheKnobRests)
   carPeriodic();
   run(3600, 0, 0);                                // 0.6 s after the first, 0.2 s after the last
   carPeriodic();
-  EXPECT_NE(text().find("tbr=90;"), std::string::npos);
+  EXPECT_NE(text().find("gy1=90;"), std::string::npos);
   run(3900, 0, 0);
   carPeriodic();
-  EXPECT_NE(text().find("tbr=80;"), std::string::npos);
+  EXPECT_NE(text().find("gy1=80;"), std::string::npos);
   pot = 0;
   g_model.deleteUserData("car");
 }
@@ -3050,19 +3248,20 @@ TEST_F(CarTest, Screenshots)
   carSetupDrawGroupHelp(1);
   shot(dir, "help_group_Equipment");
 
-  // knob pickup: S1 waits for the knob (the arrow: turn it up)
+  // knob pickup: S1 on the gyro gain waits for the knob (the arrow: turn it up)
   {
     int16_t & pot = calibratedAnalogs[adcGetInputOffset(ADC_INPUT_FLEX)];
-    carSettings.kn1Fn = CAR_KNOB_BRK_RATE;
+    const int16_t gain = carSettings.gyroGain1;
+    carSettings.kn1Fn = CAR_KNOB_GYRO;
     carSettings.kn1Min = 0;
     carSettings.kn1Max = 100;
-    carSettings.thBrkRate = 80;
+    carSettings.gyroGain1 = 80;
     carSettings.knobPick = 1;
     pot = -614;
     carResetState();
     run(5006, 0, 0);
     for (int k = 1; k < carSetupItemCount(); k++) {
-      if (strcmp(carSetupItemLabel(k), "Throttle")) continue;
+      if (strcmp(carSetupItemLabel(k), "Gyro")) continue;
       lcdClear();
       menuVerticalPosition = 0;
       menuVerticalOffset = 0;
@@ -3070,7 +3269,7 @@ TEST_F(CarTest, Screenshots)
       carSetupRunItem(k, EVT_ENTRY);
       lcdClear();
       carSetupRunItem(k, 0);
-      shot(dir, "setup_throttle_pickup");
+      shot(dir, "setup_gyro_pickup");
     }
     pot = 0;
     run(5007, 0, 0);
@@ -3089,18 +3288,70 @@ TEST_F(CarTest, Screenshots)
       carSetupRunItem(k, 0);
       shot(dir, "setup_knobs_waiting");
       lcdClear();
-      menuVerticalPosition = 12;
-      menuVerticalOffset = 12 - (NUM_BODY_LINES - 1);
+      menuVerticalPosition = 6;                    // Pickup (S2-S4 without Min / Max)
+      menuVerticalOffset = 0;
       carSetupRunItem(k, 0);
       shot(dir, "setup_knobs_pickup");
     }
     carSettings.kn1Fn = 0;
-    carSettings.thBrkRate = 100;
+    carSettings.gyroGain1 = gain;
     carSettings.knobPick = 0;
     carResetState();
     run(5008, 0, 0);
+    pot = 0;
     menuVerticalPosition = 0;
     menuVerticalOffset = 0;
+  }
+
+  // S2 on ST D/R: the steering input's weight (MDL > Inputs), the whole knob
+  {
+    int16_t & pot2 = calibratedAnalogs[adcGetInputOffset(ADC_INPUT_FLEX) + 1];
+    EXPECT_TRUE(carKnobJobSet(1, CAR_KNOB_ST_DR));
+    pot2 = 614;                                    // 60 %
+    carPeriodic();
+    carPopupHide();
+    run(5009, 0, 0);
+    for (int k = 1; k < carSetupItemCount(); k++) {
+      if (!strcmp(carSetupItemLabel(k), "Knobs")) {
+        lcdClear();
+        menuVerticalPosition = 1;                  // S2 (S1 has no job: no Min / Max)
+        menuVerticalOffset = 0;
+        s_editMode = 0;
+        carSetupRunItem(k, 0);
+        shot(dir, "setup_knobs_input");
+        pot2 = -410;                               // below the middle: -40 %
+        carPeriodic();
+        run(5010, 0, 0);
+        lcdClear();
+        carSetupRunItem(k, 0);
+        shot(dir, "setup_knobs_reversed");
+        pot2 = 614;
+        carPeriodic();
+        run(5011, 0, 0);
+      }
+      if (!strcmp(carSetupItemLabel(k), "Steering")) {
+        lcdClear();
+        menuVerticalPosition = 0;
+        menuVerticalOffset = 0;
+        s_editMode = 0;
+        carSetupRunItem(k, EVT_ENTRY);
+        lcdClear();
+        carSetupRunItem(k, 0);
+        shot(dir, "setup_steering_input");
+      }
+    }
+    pot2 = 820;                                    // turned to 80 %: on the strip
+    carPeriodic();
+    run(5012, 0, 0);
+    lcdClear();
+    drawCarMainView(CAR_VIEW_DRIVE);
+    shot(dir, "main_Race_input");
+    carPopupHide();
+    EXPECT_TRUE(carKnobJobSet(1, CAR_KNOB_NONE));
+    pot2 = 0;
+    carPeriodic();
+    run(5013, 0, 0);
+    menuVerticalPosition = 0;
   }
 
   // value being edited (blinks), a knob-set row (S1) and a trim-set row (T2)

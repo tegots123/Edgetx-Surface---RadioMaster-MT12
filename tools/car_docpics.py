@@ -76,7 +76,9 @@ MAP = {
   "lights-2": "setup_lights_2", "lights-3": "setup_lights_3", "profiles": "setup_profiles",
   "telemetry-setup": "setup_telemetry", "telemetry-setup-2": "setup_telemetry_3",
   "knob-trim-tags": "setup_throttle_editing", "help": "help_Launch", "help-car-type": "help_Car_type",
-  "help-safety": "help_Safety", "knob-pickup-row": "setup_throttle_pickup",
+  "help-safety": "help_Safety", "knob-pickup-row": "setup_gyro_pickup", "knobs-input": "setup_knobs_input",
+  "knobs-reversed": "setup_knobs_reversed", "steering-knob-input": "setup_steering_input",
+  "knob-input-drive": "main_Race_input",
   "knobs-pickup": "setup_knobs_waiting", "knobs-pickup-list": "setup_knobs_pickup",
   "profiles-baseline": "setup_profiles_baseline",
   # setup wizard

@@ -54,6 +54,7 @@ enum CarRowType : uint8_t {
   ROW_SENSOR,   // a voltage telemetry sensor (0 = zero text)
   ROW_TIME,     // a time in 15 s steps, shown m:ss (0 = zero text)
   ROW_AUXSRC,   // an aux channel source (switch, knob, keys)
+  ROW_KNOBJOB,  // knob min's job: a car function or a job on EdgeTX's inputs
 };
 
 struct CarRow {
@@ -390,12 +391,21 @@ static void previewKnob()
   const int16_t hi[4] = {c.kn1Max, c.kn2Max, c.kn3Max, c.kn4Max};
   char buf[16];
 
-  // Pickup: each knob in use, waiting (the way to turn) or set by the knob
-  if (menuVerticalPosition - HEADER_LINE >= 12) {
+  // Pickup: each knob on a car function, waiting (the way to turn) or set
+  const int i = knobRowIndex();
+  if (i < 0) {
     lcdDrawText(PV_X + 2, PV_Y + 2, "Pickup", SMLSIZE);
     coord_t y = PV_Y + 12;
     for (uint8_t k = 0; k < 4; k++) {
-      if (!carKnobUsable(k) || !fn[k]) continue;
+      const int16_t job = carKnobJob(k);
+      if (!carKnobUsable(k) || !job) continue;
+      if (carKnobIsInputJob(job)) {   // EdgeTX's input: no pickup
+        snprintf(buf, sizeof(buf), "S%d", k + 1);
+        lcdDrawText(PV_X + 2, y, buf, SMLSIZE | INVERS);
+        lcdDrawText(PV_X + 13, y, "Inputs", SMLSIZE);
+        y += 9;
+        continue;
+      }
       snprintf(buf, sizeof(buf), "S%d", k + 1);
       lcdDrawText(PV_X + 2, y, buf, SMLSIZE | INVERS);
       // waiting (pickup, or holding a restored baseline): which way to turn
@@ -409,7 +419,32 @@ static void previewKnob()
     return;
   }
 
-  const int i = knobRowIndex();
+  // a job on EdgeTX's input: the knob is the input's weight or expo
+  const int16_t job = carKnobJob(i);
+  if (carKnobIsInputJob(job)) {
+    snprintf(buf, sizeof(buf), "S%d", i + 1);
+    lcdDrawText(PV_X + 2, PV_Y + 2, buf, SMLSIZE | INVERS);
+    lcdDrawText(PV_X + PV_W - 1, PV_Y + 2, "INPUT", SMLSIZE | RIGHT);
+    const int v = carKnobPercent(i);
+    const coord_t bx = PV_X + 2, by = PV_Y + 12, bw = PV_W - 4;
+    lcdDrawRect(bx, by, bw, 6);
+    lcdDrawSolidVerticalLine(bx + bw / 2, by - 2, 10);      // the middle: 0 %
+    lcdDrawSolidFilledRect(bx + 1, by + 1, (v + 100) * (bw - 2) / 200, 4);
+    const int value = carKnobInputJobValue(job);
+    snprintf(buf, sizeof(buf), "%d%%", value);
+    lcdDrawText(PV_X + PV_W / 2, PV_Y + 22, buf, MIDSIZE | CENTERED);
+    const bool weight = job != CAR_KNOB_ST_EXPO;
+    static const char * const what[] = {"TH fwd weight", "TH brk weight", "ST weight", "ST expo"};
+    const char * name = job == CAR_KNOB_FWD_RATE ? what[0] : job == CAR_KNOB_BRK_RATE ? what[1]
+                      : job == CAR_KNOB_ST_DR ? what[2] : what[3];
+    lcdDrawText(PV_X + PV_W / 2, PV_Y + 36, name, SMLSIZE | CENTERED);
+    if (weight && value < 0)
+      lcdDrawText(PV_X + PV_W / 2, PV_Y + 44, "REVERSED", SMLSIZE | CENTERED | INVERS);
+    else if (weight && value == 0)
+      lcdDrawText(PV_X + PV_W / 2, PV_Y + 44, "nothing", SMLSIZE | CENTERED);
+    return;
+  }
+
   const int8_t d = fn[i] ? carKnobPickupDir(i) : 0;
   snprintf(buf, sizeof(buf), "S%d%s", i + 1, d > 0 ? CHAR_RIGHT : d < 0 ? CHAR_LEFT : "");
   lcdDrawText(PV_X + 2, PV_Y + 2, buf, SMLSIZE | INVERS);
@@ -869,20 +904,38 @@ static const CarRow rowsKeys[] = {
 };
 
 static const CarRow rowsKnobs[] = {
-  {ROW_CHOICE, "S1", C(kn1Fn), 0, CAR_KNOB_COUNT - 1, 0, nullptr, nullptr, carKnobNames},
-  {ROW_NUM,    " Min", C(kn1Min), -100, 100, 0, "%"},
-  {ROW_NUM,    " Max", C(kn1Max), -100, 100, 0, "%"},
-  {ROW_CHOICE, "S2", C(kn2Fn), 0, CAR_KNOB_COUNT - 1, 0, nullptr, nullptr, carKnobNames},
-  {ROW_NUM,    " Min", C(kn2Min), -100, 100, 0, "%"},
-  {ROW_NUM,    " Max", C(kn2Max), -100, 100, 0, "%"},
-  {ROW_CHOICE, "S3", C(kn3Fn), 0, CAR_KNOB_COUNT - 1, 0, nullptr, nullptr, carKnobNames},
-  {ROW_NUM,    " Min", C(kn3Min), -100, 100, 0, "%"},
-  {ROW_NUM,    " Max", C(kn3Max), -100, 100, 0, "%"},
-  {ROW_CHOICE, "S4", C(kn4Fn), 0, CAR_KNOB_COUNT - 1, 0, nullptr, nullptr, carKnobNames},
-  {ROW_NUM,    " Min", C(kn4Min), -100, 100, 0, "%"},
-  {ROW_NUM,    " Max", C(kn4Max), -100, 100, 0, "%"},
-  {ROW_ONOFF,  "Pickup", C(knobPick), 0, 1},
+  {ROW_KNOBJOB, "S1", nullptr, 0, CAR_KNOB_COUNT - 1},
+  {ROW_NUM,     " Min", C(kn1Min), -100, 100, 0, "%"},
+  {ROW_NUM,     " Max", C(kn1Max), -100, 100, 0, "%"},
+  {ROW_KNOBJOB, "S2", nullptr, 1, CAR_KNOB_COUNT - 1},
+  {ROW_NUM,     " Min", C(kn2Min), -100, 100, 0, "%"},
+  {ROW_NUM,     " Max", C(kn2Max), -100, 100, 0, "%"},
+  {ROW_KNOBJOB, "S3", nullptr, 2, CAR_KNOB_COUNT - 1},
+  {ROW_NUM,     " Min", C(kn3Min), -100, 100, 0, "%"},
+  {ROW_NUM,     " Max", C(kn3Max), -100, 100, 0, "%"},
+  {ROW_KNOBJOB, "S4", nullptr, 3, CAR_KNOB_COUNT - 1},
+  {ROW_NUM,     " Min", C(kn4Min), -100, 100, 0, "%"},
+  {ROW_NUM,     " Max", C(kn4Max), -100, 100, 0, "%"},
+  {ROW_ONOFF,   "Pickup", C(knobPick), 0, 1},
 };
+
+// the knob a Knobs screen row belongs to (its job, Min or Max), -1: Pickup
+static int8_t knobOfRow(const CarRow & r)
+{
+  if (r.type == ROW_KNOBJOB) return r.min;
+  const int16_t * mins[4] = {C(kn1Min), C(kn2Min), C(kn3Min), C(kn4Min)};
+  for (int8_t k = 0; k < 4; k++)
+    if (r.field == mins[k] || r.field == mins[k] + 1) return k;   // Min, then Max
+  return -1;
+}
+
+// Min / Max only for a car job: a job on the inputs takes the whole knob
+static bool knobsFilter(const CarRow & r)
+{
+  if (r.type != ROW_NUM) return true;
+  const int16_t job = carKnobJob(knobOfRow(r));
+  return job != CAR_KNOB_NONE && !carKnobIsInputJob(job);
+}
 
 static const CarRow rowsLaps[] = {
   {ROW_NUM,    "Lap target", C(lapTarget), 0, 9999, 2, "s", "OFF"},
@@ -1153,13 +1206,18 @@ SCREEN(scrKeys, "TRACK KEYS", rowsKeys, false, nullptr, nullptr, nullptr, nullpt
        "value pops up on the screen. Rows set by a trim show T1..T5 on their screen. Feedback: "
        "Beeps gives a beep per step and on/off tones; Voice also speaks the value once the key "
        "is still (and plays /SOUNDS/<lang>/car/abs_on.wav etc. if you add such files).");
-SCREEN(scrKnobs, "KNOBS", rowsKnobs, true, previewKnob, nullptr, nullptr, nullptr,
-       "A knob sets a car setting between its Min and Max. The setting shows S1..S4 and the "
-       "knob's value on its screen. Pickup OFF: the knob decides the value at once. Pickup ON: "
-       "after a model load, a profile change or racing mode letting the knob go, the saved "
-       "value stays until the knob reaches it (an arrow shows which way to turn); then the "
-       "knob sets it and the model keeps it. After Restore baseline every knob holds the "
-       "restored value until it reaches it, with pickup ON or OFF.");
+SCREEN(scrKnobs, "KNOBS", rowsKnobs, true, previewKnob, nullptr, knobsFilter, nullptr,
+       "ST D/R, ST expo, Fwd rate and Brake rate set EdgeTX's own input (MDL > Inputs): the knob "
+       "becomes the steering input's weight or expo, or the weight of the throttle input's "
+       "forward or brake line (split in two for it), as you would set it there by hand. The "
+       "whole knob travel counts, -100 % to +100 %: below the middle a weight is negative and "
+       "the steering or throttle REVERSES. A knob set there by hand shows here too. The other "
+       "jobs are car functions: the knob sets them between Min and Max, and the setting shows "
+       "S1..S4 and the knob's value on its screen. Pickup (car functions): OFF, the knob decides "
+       "at once; ON, after a model load, a profile change or racing mode letting the knob go, "
+       "the saved value stays until the knob reaches it (an arrow shows which way to turn). "
+       "After Restore baseline every car-function knob holds the restored value until it "
+       "reaches it.");
 SCREEN(scrLaps, "LAPS", rowsLaps, false, nullptr, nullptr, nullptr, nullptr,
        "Laps come from EasyLap telemetry. Without EasyLap, a lap switch (or a trim set to Lap "
        "in Track keys) marks each lap: the first press starts the run, presses closer than "
@@ -1424,7 +1482,8 @@ static int knobRowIndex()
 {
   int sub = menuVerticalPosition - HEADER_LINE;
   if (sub < 0) sub = 0;
-  return limit(0, sub / 3, 3);
+  if (sub >= visibleCount) return 0;
+  return knobOfRow(*visibleRows[sub]);   // -1: the Pickup line
 }
 
 // ---- what can be picked: a channel no other car function uses, a knob
@@ -1457,6 +1516,19 @@ static int8_t knobWithFunction(int fn, int8_t self)
   for (int8_t i = 0; i < 4; i++)
     if (i != self && k[i] == fn && carKnobUsable(i)) return i;
   return -1;
+}
+
+static int8_t knobPicking = 0;   // the knob whose job is being picked
+
+// a job no other knob has; a job on the inputs only if the model has that input
+static bool isKnobJobFree(int fn)
+{
+  if (fn == CAR_KNOB_NONE) return true;
+  if (!carKnobUsable(knobPicking)) return false;
+  if (carKnobIsInputJob(fn) && !carKnobInputJobPossible(fn)) return false;
+  for (uint8_t k = 0; k < 4; k++)
+    if (k != knobPicking && carKnobUsable(k) && carKnobJob(k) == fn) return false;
+  return true;
 }
 
 static bool isKnobFunctionFree(int fn)
@@ -1539,7 +1611,7 @@ static bool rowHasSetting(const CarRow & r)
     case ROW_NUM: case ROW_CH: case ROW_SW: case ROW_ONOFF: case ROW_CHOICE:
     case ROW_SENSOR: case ROW_BIT: case ROW_TIME: case ROW_AUXSRC:
       return r.field != nullptr;
-    case ROW_LIM_END: case ROW_LIM_SUB: case ROW_LIM_REV:
+    case ROW_LIM_END: case ROW_LIM_SUB: case ROW_LIM_REV: case ROW_KNOBJOB:
       return true;
     default:
       return false;
@@ -1549,6 +1621,8 @@ static bool rowHasSetting(const CarRow & r)
 static bool rowChanged(const CarRow & r)
 {
   switch (r.type) {
+    case ROW_KNOBJOB:
+      return carKnobJob(r.min) != CAR_KNOB_NONE;
     case ROW_BIT:
       return ((*r.field ^ defaultOf(r.field)) >> r.min) & 1;
     case ROW_LIM_END: {
@@ -1580,6 +1654,8 @@ static void resetRows(const CarScreen & s)
       *r.field = (*r.field & ~(1 << r.min)) | (d & (1 << r.min));
     } else if (r.type == ROW_LIM_END || r.type == ROW_LIM_SUB || r.type == ROW_LIM_REV) {
       limResetRow(r);
+    } else if (r.type == ROW_KNOBJOB) {
+      carKnobJobSet(r.min, CAR_KNOB_NONE);   // also off EdgeTX's input
     } else {
       *r.field = defaultOf(r.field);
     }
@@ -1659,6 +1735,23 @@ static void drawRowValue(const CarRow & r, coord_t xr, coord_t y, LcdFlags font,
         CHECK_INCDEC_MODELVAR(event, v, r.min, r.max);
       }
       break;
+
+    case ROW_KNOBJOB: {
+      const uint8_t knob = r.min;
+      int job = carKnobJob(knob);
+      if (!carKnobUsable(knob)) {
+        snprintf(buf, sizeof(buf), "no pot");
+        break;
+      }
+      if (attr & INVERS) {
+        knobPicking = knob;
+        const int before = job;
+        CHECK_INCDEC_MODELVAR_CHECK(event, job, 0, CAR_KNOB_COUNT - 1, isKnobJobFree);
+        if (job != before) carKnobJobSet(knob, job);
+      }
+      snprintf(buf, sizeof(buf), "%s", carKnobNames[limit<int>(0, job, CAR_KNOB_COUNT - 1)]);
+      break;
+    }
 
     case ROW_LIM_END: {
       LimitData * ld = limOf(limChannel(r));
@@ -1850,7 +1943,11 @@ static void runCarScreen(event_t event, const CarScreen & s)
     if (knob >= 0) {
       // knob pickup: the way to turn until the knob reaches the saved value
       // (small rows: in turn with the knob's name)
-      const int8_t dir = carKnobPickupDir(knob);
+      int8_t dir = carKnobPickupDir(knob);
+      // the gyro knob waits on the gain in use only (the other has no arrow)
+      if ((r.field == C(gyroGain1) || r.field == C(gyroGain2)) &&
+          r.field != (carGyroGain2(carSettings) ? C(gyroGain2) : C(gyroGain1)))
+        dir = 0;
       const char * arrow = dir > 0 ? CHAR_RIGHT : dir < 0 ? CHAR_LEFT : "";
       if (dir && s.compact && !BLINK_ON_PHASE) snprintf(tag, sizeof(tag), "%s%d", arrow, knob + 1);
       else if (dir && !s.compact) snprintf(tag, sizeof(tag), "S%d%s", knob + 1, arrow);
@@ -2905,7 +3002,7 @@ static void sumKeys(char * b, size_t n)
 
 static void sumKnobs(char * b, size_t n)
 {
-  const int16_t k[4] = {carSettings.kn1Fn, carSettings.kn2Fn, carSettings.kn3Fn, carSettings.kn4Fn};
+  const int16_t k[4] = {carKnobJob(0), carKnobJob(1), carKnobJob(2), carKnobJob(3)};
   int count = 0, last = -1;
   for (int i = 0; i < 4; i++)
     if (k[i]) count++, last = i;

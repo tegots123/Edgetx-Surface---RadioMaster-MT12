@@ -53,9 +53,10 @@ static const QStringList blinkNames = {"No", "Yes", "By the blink switch"};
 static const QStringList reverseNames = {"Brake twice (ESC with brake, then reverse)",
                                          "Direct (forward/reverse ESC)"};
 static const QStringList auxModeNames = {"Position", "Toggle", "Momentary"};
+// "(Inputs)": a job on EdgeTX's inputs (the radio moves it there, see the help)
 static const QStringList knobNames = {
-  "---", "Fwd rate", "Brake rate", "Punch", "Neut brk", "Gyro gain",
-  "4WS rate", "ESC rate", "ABS release", "TC cut", "ST D/R", "ST expo"};
+  "---", "Fwd rate (Inputs)", "Brake rate (Inputs)", "Punch", "Neut brk", "Gyro gain",
+  "4WS rate", "ESC rate", "ABS release", "TC cut", "ST D/R (Inputs)", "ST expo (Inputs)"};
 static const QStringList ws4Names = {"Front", "Counter", "Crab", "Rear"};
 static const QStringList escNames = {"4WD", "Front", "Rear"};
 static const QStringList tcNames = {"Pulse", "Ramp"};
@@ -150,11 +151,16 @@ static const char * const sectionHelp[S_COUNT] = {
   "main screen. Feedback: Beeps gives a beep per step and on/off tones; Voice also "
   "speaks the value once the key is still. Lap: each press is a lap (laps without "
   "EasyLap).",
-  "Pots S1..S4 can set a car function live, between the Min and Max values. Pickup off: "
-  "the knob sets the value at once. Pickup on: after a model load, a profile change or "
-  "racing mode letting the knob go, the saved value stays until the knob reaches it (the "
-  "radio shows an arrow: which way to turn); then the knob sets it, and the model keeps "
-  "it.",
+  "ST D/R, ST expo, Fwd rate and Brake rate (Inputs) are jobs on EdgeTX's own inputs: the "
+  "knob becomes the steering input's weight or expo, or the weight of the throttle input's "
+  "forward or brake line, as on the Inputs tab (weight = S1, for example). Picked here, the "
+  "radio moves them onto the Inputs when it loads the model; a knob you set on the Inputs "
+  "tab shows on the radio's Knobs page too. The whole knob travel counts, -100 % to "
+  "+100 %: below the middle the steering or throttle reverses; Min, Max and pickup don't "
+  "apply. The other jobs are car functions, set live between Min and Max. Pickup off: the "
+  "knob sets the value at once. Pickup on: after a model load, a profile change or racing "
+  "mode letting the knob go, the saved value stays until the knob reaches it (the radio "
+  "shows an arrow: which way to turn); then the knob sets it, and the model keeps it.",
   "Three track profiles (dry, wet, practice...), each with its own steering, throttle, "
   "brake, ABS, traction, gyro gains and lap target. The switch's position picks P1, P2 or "
   "P3; without a switch, pick it here (or with a trim set to Profile). This tab edits P1; "
