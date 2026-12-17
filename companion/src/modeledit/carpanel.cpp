@@ -160,7 +160,8 @@ static const char * const sectionHelp[S_COUNT] = {
   "apply. The other jobs are car functions, set live between Min and Max. Pickup off: the "
   "knob sets the value at once. Pickup on: after a model load, a profile change or racing "
   "mode letting the knob go, the saved value stays until the knob reaches it (the radio "
-  "shows an arrow: which way to turn); then the knob sets it, and the model keeps it.",
+  "shows an arrow: which way to turn); then the knob sets it, and the model keeps it. Only "
+  "the radio's pots are listed (MT12: S1 and S2); on the radio, turning a knob picks its line.",
   "Three track profiles (dry, wet, practice...), each with its own steering, throttle, "
   "brake, ABS, traction, gyro gains and lap target. The switch's position picks P1, P2 or "
   "P3; without a switch, pick it here (or with a trim set to Profile). This tab edits P1; "
@@ -737,6 +738,17 @@ CarPanel::~CarPanel()
   delete switchModel;
 }
 
+// the knob (0 = S1) of a knob field (its function, min, max, racing lock), -1: none
+static int knobOfField(const CarPanel::Field & f)
+{
+  const char * k = f.key;
+  if (k[0] == 'n' && k[1] >= '1' && k[1] <= '4' && (k[2] == 'f' || k[2] == 'a' || k[2] == 'b') &&
+      !k[3])
+    return k[1] - '1';
+  if (!strcmp(k, "rls")) return f.min;
+  return -1;
+}
+
 QWidget * CarPanel::buildSection(int section)
 {
   auto * page = new QWidget(this);
@@ -757,10 +769,20 @@ QWidget * CarPanel::buildSection(int section)
     v->addLayout(grid);
   }
 
+  // only the knobs that are pots (or sliders) in the radio's hardware settings are listed,
+  // as on the radio (MT12: S1 and S2; S3 and S4 are spare inputs, NONE unless modded)
+  const Board::Type board = firmware->getBoard();
+  auto knobUsable = [this, board](int k) {
+    const int in = Boards::getInputPotIndex(k + 1, board);   // "P1" is S1
+    return in >= 0 && !generalSettings.isInputMultiPosPot(in) &&
+           (generalSettings.isInputPot(in) || generalSettings.isInputSlider(in));
+  };
   const QList<Field> & all = fields();
   for (int idx = 0; idx < all.size(); idx++) {
     const Field & f = all[idx];
     if (f.section != section) continue;
+    const int knob = knobOfField(f);
+    if (knob >= 0 && !knobUsable(knob)) continue;
     QWidget * w = nullptr;
 
     switch (f.kind) {

@@ -245,10 +245,12 @@
   /* CAR SETUP > Equipment: the items hidden from the list, a bit each: */ \
   /* 4WS, dual ESC, gyro, brake mix, tank mix, lights, aux (in use: shown) */ \
   X(eqHide,     "eqh", 0, 255, 0)               \
-  /* setup wizard: 2 bits a step (0 pending, 1 configured, 2 verified); */ \
-  /* flags: 1 left half way, 2 the failsafe check waits for a power cycle */ \
+  /* setup wizard: 2 bits a step (0 pending, 1 configured, 2 verified), */ \
+  /* the receiver step on its own; flags: 1 left half way, 4 receiver */ \
+  /* confirmed by the driver (no telemetry) */ \
   X(wizState,   "wzs", 0, 16383, 0)             \
-  X(wizFlags,   "wzf", 0, 3, 0)                 \
+  X(wizRx,      "wzr", 0, 2, 0)                 \
+  X(wizFlags,   "wzf", 0, 7, 0)                 \
   /* what each verified step checked, as a number (0 = not verified); */ \
   /* when the channel or its output changes, the step is undone */ \
   X(wizSig1,    "wg1", 0, 32767, 0)             \
@@ -257,7 +259,8 @@
   X(wizSig4,    "wg4", 0, 32767, 0)             \
   X(wizSig5,    "wg5", 0, 32767, 0)             \
   X(wizSig6,    "wg6", 0, 32767, 0)             \
-  X(wizSig7,    "wg7", 0, 32767, 0)
+  X(wizSig7,    "wg7", 0, 32767, 0)             \
+  X(wizSig8,    "wg8", 0, 32767, 0)
 
 struct CarSettings {
 #define CAR_FIELD(f, k, mn, mx, d) int16_t f;
@@ -352,26 +355,46 @@ uint8_t carBaselineChanges(uint8_t profile);  // settings that differ from it
 void carBaselineSave();                       // the active profile
 bool carBaselineRestore();                    // the active profile
 
-// ---- setup wizard progress (settings wizState / wizFlags / wizSig1..7)
+// ---- setup wizard progress (settings wizState / wizRx / wizFlags / wizSig1..8)
 enum CarWizardFlag {
-  CAR_WIZ_RUNNING = 1,    // left half way: CAR SETUP offers Continue setup
-  CAR_WIZ_FAILSAFE = 2,   // the failsafe check waits for the radio off and on
+  CAR_WIZ_RUNNING = 1,      // left half way: CAR SETUP offers Continue setup
+  CAR_WIZ_OLD_FAILSAFE = 2, // earlier builds (failsafe check by a power cycle): dropped at load
+  CAR_WIZ_RX_BY_HAND = 4,   // the receiver confirmed by the driver: the radio sees no telemetry
 };
-// the steps that keep a state, in the order of wizState
+// the steps that keep a state: the first seven in the order of wizState,
+// the receiver (the wizard's first step) in wizRx
 enum CarWizardStep {
   CAR_WIZ_ST_DIR, CAR_WIZ_ST_CENTRE, CAR_WIZ_ST_LEFT, CAR_WIZ_ST_RIGHT,
-  CAR_WIZ_TH_DIR, CAR_WIZ_ESC, CAR_WIZ_FAILSAFE_CHECK, CAR_WIZ_STEPS
+  CAR_WIZ_TH_DIR, CAR_WIZ_ESC, CAR_WIZ_FAILSAFE_CHECK, CAR_WIZ_RECEIVER, CAR_WIZ_STEPS
 };
 enum CarWizardState { CAR_WIZ_PENDING, CAR_WIZ_CONFIGURED, CAR_WIZ_VERIFIED };
 uint8_t carWizardState(uint8_t step);
 // Verified also remembers what the driver checked: the step's channel and
 // what its output depends on (reverse, sub-trim, end points, PPM centre,
 // output curve; for the failsafe the throttle's neutral and the radio's own
-// failsafe settings). When that changes later, wherever it is changed
-// (Servos, Outputs, Companion, another channel in Channels), the step is
-// configured again and CAR SETUP offers Continue setup (carPeriodic).
+// failsafe settings; for the receiver the RF modules' type, protocol and
+// receiver number). When that changes later, wherever it is changed
+// (Servos, Outputs, Model setup, Companion, another channel in Channels),
+// the step is configured again and CAR SETUP offers Continue setup
+// (carPeriodic). The receiver step is also verified by itself whenever the
+// radio gets telemetry from the receiver.
 void carWizardSetState(uint8_t step, uint8_t state);
 void carWizardRestart();   // every step pending, nothing remembered or offered
+
+// ---- the signal off, for the setup wizard's failsafe check (RAM only)
+// The RF modules stop sending and are powered down, as with Internal RF OFF
+// in Model setup, so the receiver loses the link and goes to its failsafe.
+// Off for at most 15 s; the signal comes back only with the trigger at
+// neutral, so the car does not drive off when the link returns.
+enum CarRfState { CAR_RF_ON, CAR_RF_OFF, CAR_RF_RETURN };
+void carRfOff();
+void carRfReturn();          // back on now if the trigger is at neutral, else once it is
+uint8_t carRfState();
+bool carRfSilenced();        // pulses: no protocol (modules off) while true
+bool carTriggerAtNeutral();  // the trigger at rest (the car's neutral band)
+#if defined(SIMU)
+void carRfReset();           // unit tests: the signal on
+#endif
 
 // another model's car setup copied in (CAR SETUP > Copy from model): its car
 // type and its settings text. Its setup checks belonged to that car, so this

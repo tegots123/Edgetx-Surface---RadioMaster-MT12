@@ -929,11 +929,14 @@ static int8_t knobOfRow(const CarRow & r)
   return -1;
 }
 
-// Min / Max only for a car job: a job on the inputs takes the whole knob
+// a knob that is no pot on this radio (MT12: S3, S4) is not listed; Min /
+// Max only for a car job (a job on the inputs takes the whole knob)
 static bool knobsFilter(const CarRow & r)
 {
+  const int8_t k = knobOfRow(r);
+  if (k >= 0 && !carKnobUsable(k)) return false;
   if (r.type != ROW_NUM) return true;
-  const int16_t job = carKnobJob(knobOfRow(r));
+  const int16_t job = carKnobJob(k);
   return job != CAR_KNOB_NONE && !carKnobIsInputJob(job);
 }
 
@@ -1123,7 +1126,8 @@ SCREEN(scrRacing, "RACING MODE", rowsRacing, false, nullptr, racingStatus, racin
        "While the racing switch is on, menus and main-screen pages are locked: a menu that is "
        "open when racing mode comes on closes, back to the Drive page. Choose which trims and "
        "knobs are locked too: a locked knob keeps the value it had when racing mode came on, a "
-       "locked trim does nothing. Leave free the ones you adjust while driving.");
+       "locked trim does nothing. Leave free the ones you adjust while driving. Turn a knob: "
+       "its line is selected.");
 SCREEN(scrThrottle, "THROTTLE", rowsThrottle, true, previewThrottle, nullptr, throttleFilter, nullptr,
        "Rates scale forward and brake. Full fwd/brk at: the trigger travel where full throttle or "
        "full brake is reached. Curve: Expo softens around neutral; 5-pt sets the output at 25, "
@@ -1207,6 +1211,8 @@ SCREEN(scrKeys, "TRACK KEYS", rowsKeys, false, nullptr, nullptr, nullptr, nullpt
        "Beeps gives a beep per step and on/off tones; Voice also speaks the value once the key "
        "is still (and plays /SOUNDS/<lang>/car/abs_on.wav etc. if you add such files).");
 SCREEN(scrKnobs, "KNOBS", rowsKnobs, true, previewKnob, nullptr, knobsFilter, nullptr,
+       "Turn a knob: its line is selected (not while you edit a value). Only the radio's pots "
+       "are listed (MT12: S1, S2). "
        "ST D/R, ST expo, Fwd rate and Brake rate set EdgeTX's own input (MDL > Inputs): the knob "
        "becomes the steering input's weight or expo, or the weight of the throttle input's "
        "forward or brake line (split in two for it), as you would set it there by hand. The "
@@ -2056,13 +2062,63 @@ SCREEN_MENU(menuCarEsc, scrEsc)
 SCREEN_MENU(menuCarGyro, scrGyro)
 SCREEN_MENU(menuCarBrakeMix, scrBrakeMix)
 SCREEN_MENU(menuCarKeys, scrKeys)
-SCREEN_MENU(menuCarKnobs, scrKnobs)
 SCREEN_MENU(menuCarLaps, scrLaps)
 SCREEN_MENU(menuCarSafety, scrSafety)
 SCREEN_MENU(menuCarChannels, scrChannels)
 SCREEN_MENU(menuCarTemplate, scrTemplate)
 SCREEN_MENU(menuCarServo, scrServo)
-SCREEN_MENU(menuCarRacing, scrRacing)
+
+// ---- moving a knob selects its line (Knobs and Racing mode): a turn of more
+// than 5 % since the screen opened, or since the knob last moved that far.
+// Not while a value is being edited; the knob still does its job meanwhile.
+static int8_t knobRef[4];   // where each knob was, %
+
+static void followKnobs(event_t event, const CarScreen & s, int8_t (*knobOf)(const CarRow &))
+{
+  const bool entry = event == EVT_ENTRY || event == EVT_ENTRY_UP;
+  int8_t turned = -1;
+  int most = 5;   // a smaller move is jitter
+  for (uint8_t k = 0; k < 4; k++) {
+    if (!carKnobUsable(k)) continue;
+    const int v = carKnobPercent(k);
+    const int d = abs(v - knobRef[k]);
+    if (!entry && d <= 5) continue;
+    knobRef[k] = v;
+    if (!entry && d > most) {
+      most = d;
+      turned = k;
+    }
+  }
+  if (turned < 0 || s_editMode > 0 || popupMenuItemsCount || warningText) return;
+  collectRows(s);
+  const int sub = menuVerticalPosition - HEADER_LINE;
+  if (sub >= 0 && sub < visibleCount && knobOf(*visibleRows[sub]) == turned) return;   // on its lines
+  for (uint8_t i = 0; i < visibleCount; i++) {
+    if (knobOf(*visibleRows[i]) != turned) continue;
+    menuVerticalPosition = HEADER_LINE + i;   // its first line, scrolled into view
+    if (i < menuVerticalOffset) menuVerticalOffset = i;
+    else if (i >= menuVerticalOffset + NUM_BODY_LINES) menuVerticalOffset = i - NUM_BODY_LINES + 1;
+    armedRow = -1;
+    return;
+  }
+}
+
+static void menuCarKnobs(event_t event)
+{
+  followKnobs(event, scrKnobs, knobOfRow);
+  runCarScreen(event, scrKnobs);
+}
+
+static int8_t racingKnobOf(const CarRow & r)
+{
+  return r.type == ROW_BIT && r.field == C(raceLockS) ? r.min : -1;
+}
+
+static void menuCarRacing(event_t event)
+{
+  followKnobs(event, scrRacing, racingKnobOf);
+  runCarScreen(event, scrRacing);
+}
 
 // ---- Servos: list of output channels; ENTER opens one channel's screen
 static constexpr uint8_t SERVO_LIST_CHANNELS = MAX_OUTPUT_CHANNELS;
@@ -2326,57 +2382,98 @@ SCREEN_MENU(menuCarQuickSetup, scrQuickSetup)
 
 // ================================================================ setup wizard
 //
-// After "Create model" (and from CAR SETUP): steering direction, centre and
-// end points, throttle direction, ESC calibration and the failsafe check.
-// Each step remembers how far it got: pending, configured (set here, not
-// checked yet) or verified (the driver saw it work). Left half way, CAR SETUP
-// offers "Continue setup"; the failsafe check (the radio off and on) comes
-// back by itself once the radio is on again.
+// After "Create model" (and from CAR SETUP): the receiver, steering
+// direction, centre and end points, throttle direction, ESC calibration and
+// the failsafe check. Each step remembers how far it got: pending,
+// configured (set here, not checked yet) or verified (the driver saw it
+// work; the receiver: the radio gets its telemetry). Left half way, CAR
+// SETUP offers "Continue setup". The failsafe check takes the signal off for
+// a few seconds (carRfOff) while the driver watches the wheels: the radio
+// and this screen stay on.
 
 enum WizardStep {
-  WZ_INTRO, WZ_ST_DIR, WZ_ST_CENTRE, WZ_ST_LEFT, WZ_ST_RIGHT, WZ_TH_DIR, WZ_ESC,
+  WZ_INTRO, WZ_RECEIVER, WZ_ST_DIR, WZ_ST_CENTRE, WZ_ST_LEFT, WZ_ST_RIGHT, WZ_TH_DIR, WZ_ESC,
   WZ_FAILSAFE, WZ_DONE, WZ_COUNT
 };
-#define WZ_FIRST WZ_ST_DIR
-#define WZ_STEPS (WZ_FAILSAFE - WZ_ST_DIR + 1)   // the steps that keep a state
-static_assert(WZ_STEPS == CAR_WIZ_STEPS && WZ_FAILSAFE - WZ_FIRST == CAR_WIZ_FAILSAFE_CHECK,
+#define WZ_FIRST WZ_RECEIVER
+#define WZ_STEPS (WZ_FAILSAFE - WZ_FIRST + 1)   // the steps that keep a state
+static_assert(WZ_STEPS == CAR_WIZ_STEPS && WZ_FAILSAFE - WZ_ST_DIR == CAR_WIZ_FAILSAFE_CHECK,
               "the wizard's steps are the car layer's");
+
+// the car layer's number for a step (the receiver, added later, comes last there)
+static uint8_t carStepOf(uint8_t step)
+{
+  return step == WZ_RECEIVER ? CAR_WIZ_RECEIVER : step - WZ_ST_DIR;
+}
 
 // how far each step got (the car layer keeps it, with what was checked)
 enum WizardState { WS_PENDING = CAR_WIZ_PENDING, WS_CONFIGURED = CAR_WIZ_CONFIGURED,
                    WS_VERIFIED = CAR_WIZ_VERIFIED };
-#define WZF_RUNNING  CAR_WIZ_RUNNING    // left before the end: CAR SETUP offers Continue setup
-#define WZF_FAILSAFE CAR_WIZ_FAILSAFE   // the failsafe check waits for the radio off and on
+#define WZF_RUNNING    CAR_WIZ_RUNNING      // left before the end: CAR SETUP offers Continue setup
+#define WZF_RX_BY_HAND CAR_WIZ_RX_BY_HAND   // the receiver works, the radio gets no telemetry
 
 static const char * const wizStepNames[WZ_STEPS] = {
-  "ST direction", "ST centre", "ST end left", "ST end right", "TH direction",
+  "Receiver", "ST direction", "ST centre", "ST end left", "ST end right", "TH direction",
   "ESC calibrate", "Failsafe"};
 static const char * const wizStateNames[] = {"pending", "configured", "verified"};
 
 static const char * const wizardHelp =
-  "Step by step: steering direction, centre and end points, throttle direction, ESC "
-  "calibration and failsafe. It starts after Create model. Each step shows pending, "
-  "configured (set, not checked yet) or verified (you saw it work). EXIT keeps what is "
-  "done: Continue setup in CAR SETUP comes back to it, ENTER on a step does it and then the "
-  "ones still to do. A verified step is configured again when what it checked changes "
-  "later (the channel, its reverse, sub-trim, end points or PPM centre, in Servos, Outputs "
-  "or Companion). The failsafe check needs the radio off and on: after switching on, its "
-  "question comes back by itself. Start over: every step pending again (settings stay).";
+  "Step by step: receiver, steering direction, centre and end points, throttle direction, "
+  "ESC calibration and failsafe. It starts after Create model. Each step shows pending, "
+  "configured (set, not checked yet) or verified (you saw it work). EXIT keeps what is done: "
+  "Continue setup in CAR SETUP comes back to it, ENTER on a step does it and then the ones "
+  "still to do. RECEIVER: verified by itself once the radio gets its telemetry. Not bound: "
+  "power the receiver on and off 3 times (its LED blinks twice), then Bind (ExpressLRS 3.4 "
+  "or later; else Bind in Model setup or the ExpressLRS Lua), or give both the same binding "
+  "phrase. Telemetry off (ExpressLRS Telem Ratio Off): the radio can't see the receiver, so "
+  "pick Wheels move once they respond to the wheel. NO RECEIVER on a step: the wheels can't "
+  "move yet. "
+  "FAILSAFE: Check now, then pull a little throttle: the signal goes off for 5 s (the RF "
+  "module powers down, as with RF OFF) and the wheels must stop. The signal comes back once "
+  "the trigger is at neutral. A verified step is configured again when what it checked "
+  "changes later (the channel, its reverse, sub-trim, end points or PPM centre, in Servos, "
+  "Outputs or Companion; the RF module or receiver number in Model setup). Start over: every "
+  "step pending again (settings stay).";
 
 static uint8_t wizStep = WZ_INTRO;
 static uint8_t wizChoice = 0;        // the answer picked (0 = the first)
 static bool wizOverview = false;     // the list of steps (coming back to the wizard)
 static bool wizArmed = false;        // Start over: ENTER again
 static bool wizRecheck = false;      // reversed: check the direction again
-static bool wizNoStop = false;       // failsafe: the motor did not stop
-static bool wizBack = false;         // opened again after the radio was off
-static int8_t wizOfferedModel = -1;  // the failsafe question came back for it
+static bool wizLinkShown = false;    // receiver: connected shown since wizLinkAt
+static uint32_t wizLinkAt = 0;
+static bool wizBindSent = false;     // receiver: Bind sent
 
-static uint8_t wizStateOf(uint8_t step) { return carWizardState(step - WZ_FIRST); }
+// the failsafe check
+enum FailsafePhase : uint8_t {
+  FS_ASK,          // Check now / Later
+  FS_ARM,          // pull a little throttle: the signal goes off in 3 s
+  FS_OFF,          // no signal for 5 s: the wheels must stop
+  FS_RETURN,       // the signal waits for the trigger at neutral
+  FS_RECONNECT,    // the signal on: the receiver connects again
+  FS_QUESTION,     // did the wheels stop?
+  FS_NO_THROTTLE,  // no throttle when the signal went off: the check showed nothing
+  FS_NO_DROP,      // the receiver kept its link: the check did not work
+  FS_FIX,          // the wheels did not stop: set the receiver's failsafe
+};
+static uint8_t fsPhase = FS_ASK;
+static uint32_t fsAt = 0;            // when the phase began
+static bool fsLink = false;          // the radio saw the receiver when the signal went off
+static bool fsDropped = false;       // ...and lost it meanwhile
+static uint8_t fsThrottle = 0;       // the trigger when the signal went off, %
+static constexpr uint32_t FS_ARM_MS = 3000;
+static constexpr uint32_t FS_OFF_MS = 5000;
+static constexpr uint32_t FS_SETTLE_MS = 2000;      // no telemetry: the receiver's time back
+static constexpr uint32_t FS_RECONNECT_MS = 8000;   // the longest wait for the receiver
+static constexpr uint8_t FS_MIN_THROTTLE = 10;      // %: the wheels spin
+
+static bool fsChecking() { return fsPhase >= FS_ARM && fsPhase <= FS_RECONNECT; }
+
+static uint8_t wizStateOf(uint8_t step) { return carWizardState(carStepOf(step)); }
 
 // verified: the car layer also remembers what was checked; a later change
 // (Servos, Outputs, Companion...) makes the step configured again
-static void wizSetState(uint8_t step, uint8_t state) { carWizardSetState(step - WZ_FIRST, state); }
+static void wizSetState(uint8_t step, uint8_t state) { carWizardSetState(carStepOf(step), state); }
 
 static void wizSetFlags(uint8_t flags)
 {
@@ -2384,6 +2481,10 @@ static void wizSetFlags(uint8_t flags)
   carSettings.wizFlags = flags;
   carSettingsChanged();
 }
+
+// the receiver works: the radio gets its telemetry, or the driver saw the
+// wheels respond (telemetry off)
+static bool wizRxOk() { return TELEMETRY_STREAMING() || (carSettings.wizFlags & WZF_RX_BY_HAND); }
 
 static uint8_t wizVerified()
 {
@@ -2400,15 +2501,20 @@ static uint8_t wizNextFrom(uint8_t from)
   return WZ_DONE;
 }
 
-// a step done: on to the next one still to do
-static void wizAdvance()
+// a step's page, from its start
+static void wizGo(uint8_t step)
 {
   wizChoice = 0;
   wizRecheck = false;
-  wizNoStop = false;
-  wizStep = wizNextFrom(wizStep + 1);
+  wizLinkShown = false;
+  wizBindSent = false;
+  fsPhase = FS_ASK;
+  wizStep = step;
   if (wizStep == WZ_DONE) wizSetFlags(carSettings.wizFlags & ~WZF_RUNNING);
 }
+
+// a step done: on to the next one still to do
+static void wizAdvance() { wizGo(wizNextFrom(wizStep + 1)); }
 
 static uint8_t wizText(coord_t y, const char * text)
 {
@@ -2427,15 +2533,50 @@ static void wizBar(coord_t y, int16_t ch)
   lcdDrawSolidVerticalLine(mid, y - 1, 8);
 }
 
-// the answers side by side, the roller picks one (inverted)
+// the answers side by side, the roller picks one (inverted); closer
+// together when long
 static void wizAnswers(coord_t y, const char * const * names, uint8_t count, int dir)
 {
   if (dir) wizChoice = limit<int>(0, wizChoice + dir, count - 1);
+  coord_t width = 0;
+  for (uint8_t i = 0; i < count; i++) width += getTextWidth(names[i], 0, 0);
+  const coord_t gap = count > 1 ? limit<coord_t>(4, (LCD_W - 6 - width) / (count - 1), 10) : 0;
   coord_t x = 4;
   for (uint8_t i = 0; i < count; i++) {
     lcdDrawText(x, y, names[i], wizChoice == i ? INVERS : 0);
-    x = lcdNextPos + 10;
+    x = lcdNextPos + gap;
   }
+}
+
+static int wizTrigger() { return getValue(MIXSRC_FIRST_STICK + ADC_MAIN_TH) * 100 / RESX; }
+
+static void wizTriggerLine(coord_t y)
+{
+  char buf[20];
+  snprintf(buf, sizeof(buf), "Trigger %d%%", wizTrigger());
+  lcdDrawText(LCD_W / 2, y, buf, CENTERED);
+}
+
+// the RF module the wizard can bind from here (ExpressLRS 3.4 or later), -1: none
+static int8_t wizBindModule()
+{
+#if defined(CROSSFIRE)
+  for (uint8_t m = 0; m < NUM_MODULES; m++)
+    if (isModuleCrossfire(m) && isModuleBindRangeAvailable(m)) return m;
+#endif
+  return -1;
+}
+
+// the link as the radio sees it: link quality (ExpressLRS, Crossfire) or RSSI
+static void wizDrawLink(coord_t y)
+{
+  bool crsf = false;
+#if defined(CROSSFIRE)
+  for (uint8_t m = 0; m < NUM_MODULES; m++) crsf = crsf || isModuleCrossfire(m);
+#endif
+  char buf[16];
+  snprintf(buf, sizeof(buf), crsf ? "LQ %d%%" : "RSSI %d", TELEMETRY_RSSI());
+  lcdDrawText(LCD_W / 2, y, buf, MIDSIZE | CENTERED);
 }
 
 // coming back: every step with its state, the cursor on the first one to do
@@ -2448,6 +2589,8 @@ static void wizardOverview(event_t event)
     const uint8_t s = wizNextFrom(WZ_FIRST);
     menuVerticalPosition = HEADER_LINE + (s == WZ_DONE ? 0 : s - WZ_FIRST);
     menuVerticalOffset = 0;
+    if (menuVerticalPosition - HEADER_LINE >= NUM_BODY_LINES)
+      menuVerticalOffset = menuVerticalPosition - HEADER_LINE - NUM_BODY_LINES + 1;
   }
 
   char t[8];
@@ -2457,7 +2600,6 @@ static void wizardOverview(event_t event)
   lcdDrawText(LCD_W - 1, 0, t, INVERS | RIGHT);
 
   const int sub = menuVerticalPosition - HEADER_LINE;
-  if (sub != WZ_STEPS) wizArmed = false;
   for (uint8_t i = 0; i < NUM_BODY_LINES; i++) {
     const int k = i + menuVerticalOffset;
     if (k > WZ_STEPS) break;
@@ -2466,15 +2608,12 @@ static void wizardOverview(event_t event)
     const bool enter = sub == k && event == EVT_KEY_BREAK(KEY_ENTER);
     if (k < WZ_STEPS) {
       const uint8_t step = WZ_FIRST + k;
-      const bool waiting = step == WZ_FAILSAFE && (carSettings.wizFlags & WZF_FAILSAFE);
       lcdDrawText(0, y, wizStepNames[k], attr);
-      lcdDrawText(LCD_W - 1, y + 1, waiting ? "waiting" : wizStateNames[wizStateOf(step)],
-                  SMLSIZE | RIGHT);
+      lcdDrawText(LCD_W - 1, y + 1, wizStateNames[wizStateOf(step)], SMLSIZE | RIGHT);
       if (enter) {   // this step, then the ones still to do
         s_editMode = 0;
         wizOverview = false;
-        wizStep = step;
-        wizChoice = 0;
+        wizGo(step);
         wizSetFlags(carSettings.wizFlags | WZF_RUNNING);
       }
     } else {
@@ -2489,36 +2628,205 @@ static void wizardOverview(event_t event)
           wizArmed = false;
           carWizardRestart();
           wizOverview = false;
-          wizStep = WZ_INTRO;
-          wizChoice = 0;
+          wizGo(WZ_INTRO);
         }
       }
     }
   }
 }
 
+// ---- the receiver: connected (the radio gets its telemetry), else binding
+static void wizReceiver(bool next, int dir)
+{
+  if (TELEMETRY_STREAMING()) {
+    // connected: verified (carPeriodic does it too); on after a moment
+    wizSetState(WZ_RECEIVER, WS_VERIFIED);
+    if (!wizLinkShown) {
+      wizLinkShown = true;
+      wizLinkAt = carClockMs();
+    }
+    wizText(10, "Receiver connected: the radio gets its telemetry.");
+    wizDrawLink(26);
+    lcdDrawText(1, 56, "ENTER: next", SMLSIZE);
+    if (next || carClockMs() - wizLinkAt >= 1500) wizAdvance();
+    return;
+  }
+  wizLinkShown = false;
+
+  // not seen: switched off, not bound, or telemetry off (Wheels move). No
+  // Later here: every other step needs the receiver (EXIT leaves for later)
+  const int8_t bindModule = wizBindModule();
+  static const char * const bindAnswers[] = {"Bind", "Wheels move"};
+  const uint8_t first = bindModule >= 0 ? 0 : 1;   // no Bind: Wheels move only
+  if (wizBindSent)
+    wizText(10, "Bind sent: once bound, the receiver's LED stays on and this moves on. "
+                "Not yet? Bind mode again, then Bind.");
+  else if (bindModule >= 0)
+    wizText(10, "No receiver yet: switch the car on. Not bound? Power it on and off 3 times "
+                "(LED blinks twice), then Bind.");
+  else
+    wizText(10, "No receiver yet: switch the car on. Not bound? Bind it in Model setup or "
+                "the ExpressLRS Lua.");
+  wizAnswers(46, bindAnswers + first, 2 - first, dir);
+  if (next) {
+    if (wizChoice + first == 0) {   // ExpressLRS: one bind frame
+      moduleState[bindModule].mode = MODULE_MODE_BIND;
+      AUDIO_PLAY(AU_SPECIAL_SOUND_CHEEP);
+      wizBindSent = true;
+    } else {                        // the wheels respond: the radio gets no telemetry
+      wizSetFlags(carSettings.wizFlags | WZF_RX_BY_HAND);
+      wizSetState(WZ_RECEIVER, WS_VERIFIED);
+      wizAdvance();
+    }
+  }
+}
+
+// ---- the failsafe check: the signal off for 5 s, the wheels must stop
+static void fsTo(uint8_t phase)
+{
+  fsPhase = phase;
+  fsAt = carClockMs();
+  wizChoice = 0;
+}
+
+static void wizFailsafe(bool next, int dir)
+{
+  static const char * const checkAnswers[] = {"Check now", "Later"};
+  static const char * const rxAnswers[] = {"Receiver", "Later"};
+  static const char * const againAnswers[] = {"Check again", "Later"};
+  static const char * const stopAnswers[] = {"Yes", "No", "Later"};
+  const uint32_t since = carClockMs() - fsAt;
+  char buf[20];
+
+  switch (fsPhase) {
+    case FS_ARM:   // the driver pulls a little throttle: the wheels spin
+      wizText(10, "Pull a little throttle and hold it: the wheels spin.");
+      snprintf(buf, sizeof(buf), "Signal off in %d",
+               (int)((FS_ARM_MS - min(since, FS_ARM_MS) + 999) / 1000));
+      lcdDrawText(LCD_W / 2, 27, buf, CENTERED);
+      wizTriggerLine(42);
+      if (since >= FS_ARM_MS) {
+        fsThrottle = min(100, abs(wizTrigger()));
+        fsLink = TELEMETRY_STREAMING();
+        fsDropped = false;
+        carRfOff();
+        fsTo(FS_OFF);
+      }
+      break;
+
+    case FS_OFF:   // no signal: the receiver must go to its failsafe
+      if (fsLink && !TELEMETRY_STREAMING()) fsDropped = true;
+      lcdDrawSolidFilledRect(0, 10, LCD_W, 16);
+      lcdDrawText(4, 12, "NO SIGNAL", MIDSIZE | INVERS);
+      snprintf(buf, sizeof(buf), "%d", (int)((FS_OFF_MS - min(since, FS_OFF_MS) + 999) / 1000));
+      lcdDrawText(LCD_W - 5, 12, buf, MIDSIZE | INVERS | RIGHT);
+      wizText(30, "Watch the wheels: they must stop now.");
+      lcdDrawText(1, 56, fsLink ? (fsDropped ? "Link lost" : "Link still up...") : "",
+                  SMLSIZE);
+      if (since >= FS_OFF_MS) {
+        carRfReturn();   // back now if the trigger is at rest
+        fsTo(FS_RETURN);
+      }
+      break;
+
+    case FS_RETURN:   // the signal waits for the trigger at neutral
+      if (carRfState() == CAR_RF_ON) {
+        fsTo(fsLink && !fsDropped ? FS_NO_DROP
+             : fsThrottle < FS_MIN_THROTTLE ? FS_NO_THROTTLE : FS_RECONNECT);
+        break;
+      }
+      wizText(10, "Let go of the trigger: the signal comes back once it is at neutral.");
+      wizTriggerLine(36);
+      break;
+
+    case FS_RECONNECT:   // the receiver connects again
+      if (fsLink ? (TELEMETRY_STREAMING() || since >= FS_RECONNECT_MS) : since >= FS_SETTLE_MS) {
+        fsTo(FS_QUESTION);
+        break;
+      }
+      wizText(10, "Signal on again. Waiting for the receiver...");
+      break;
+
+    case FS_QUESTION:
+      wizText(10, "Did the wheels stop while there was no signal?");
+      if (fsLink && !TELEMETRY_STREAMING())
+        lcdDrawText(1, 36, "(the receiver has no link yet)", SMLSIZE);
+      wizAnswers(46, stopAnswers, 3, dir);
+      if (next) {
+        if (wizChoice == 1) {   // they did not: set the receiver's failsafe
+          fsTo(FS_FIX);
+        } else {
+          if (wizChoice == 0) wizSetState(WZ_FAILSAFE, WS_VERIFIED);
+          wizAdvance();
+        }
+      }
+      break;
+
+    case FS_NO_THROTTLE:
+    case FS_NO_DROP:
+    case FS_FIX:
+      wizText(10, fsPhase == FS_NO_THROTTLE
+                    ? "No throttle when the signal went off, so the check showed nothing. "
+                      "Pull a little throttle during the countdown."
+                  : fsPhase == FS_NO_DROP
+                    ? "The receiver kept its link, so the check did not work. Check again."
+                    : "Set the receiver's failsafe so the motor stops (ExpressLRS: its web "
+                      "page or Lua), then check again.");
+      wizAnswers(46, againAnswers, 2, dir);
+      if (next) {
+        if (wizChoice == 0) {
+          if (fsPhase == FS_FIX) wizSetState(WZ_FAILSAFE, WS_CONFIGURED);   // set: to check
+          fsTo(FS_ASK);
+        } else {
+          wizAdvance();
+        }
+      }
+      break;
+
+    default:   // FS_ASK
+      if (!wizRxOk()) {   // nothing to cut yet: the receiver first
+        wizText(10, "The failsafe check needs the receiver: switch the car on. Not bound "
+                    "yet? Pick Receiver.");
+        wizAnswers(46, rxAnswers, 2, dir);
+        if (next) {
+          if (wizChoice == 0) wizGo(WZ_RECEIVER);
+          else wizAdvance();
+        }
+        break;
+      }
+      wizText(10, "Failsafe: with no signal the motor must stop. Wheels up, motor on: Check "
+                  "now, then pull a little throttle.");
+      wizAnswers(46, checkAnswers, 2, dir);
+      if (next) {
+        if (wizChoice == 0) fsTo(FS_ARM);
+        else wizAdvance();
+      }
+      break;
+  }
+}
+
 void menuCarWizard(event_t event)
 {
   if (event == EVT_ENTRY) {
+    if (fsChecking()) carRfReturn();
     wizChoice = 0;
     wizArmed = false;
     wizRecheck = false;
-    wizNoStop = false;
-    if (carSettings.wizFlags & WZF_FAILSAFE) {   // the failsafe question first
-      wizOverview = false;
-      wizStep = WZ_FAILSAFE;
-    } else {
-      wizOverview = carSettings.wizState != 0 || carSettings.wizFlags != 0;
-      wizStep = WZ_INTRO;
-    }
+    wizLinkShown = false;
+    wizBindSent = false;
+    fsPhase = FS_ASK;
+    wizOverview = carSettings.wizState != 0 || carSettings.wizFlags != 0;
+    wizStep = WZ_INTRO;
   }
   if (event == EVT_KEY_BREAK(KEY_EXIT)) {   // later: what is set and verified stays
+    if (fsChecking()) carRfReturn();        // the check stops: the signal back at neutral
+    fsPhase = FS_ASK;
     popMenu();
     return;
   }
-  if (event == EVT_KEY_LONG(KEY_ENTER)) {   // help
+  if (event == EVT_KEY_LONG(KEY_ENTER)) {   // help (not during the failsafe check)
     killEvents(event);
-    openHelp("SETUP WIZARD", wizardHelp);
+    if (!(wizStep == WZ_FAILSAFE && fsChecking())) openHelp("SETUP WIZARD", wizardHelp);
     return;
   }
   if (wizOverview) {
@@ -2532,24 +2840,34 @@ void menuCarWizard(event_t event)
   const bool next = event == EVT_KEY_BREAK(KEY_ENTER);
   const int dir = IS_NEXT_EVENT(event) ? 1 : (IS_PREVIOUS_EVENT(event) ? -1 : 0);
 
+  // title: the page; right, EXIT (or no receiver: the wheels can't move)
   char title[20];
   snprintf(title, sizeof(title), "SETUP %d/%d", wizStep + 1, (int)WZ_COUNT);
   lcdDrawSolidFilledRect(0, 0, LCD_W, FH - 1);
   lcdDrawText(1, 0, title, INVERS);
-  lcdDrawText(LCD_W - 1, 0, "EXIT=later", INVERS | RIGHT);
+  if (wizStep == WZ_FAILSAFE && fsChecking())
+    lcdDrawText(LCD_W - 1, 0, "EXIT=stop", INVERS | RIGHT);
+  else if (wizStep >= WZ_ST_DIR && wizStep <= WZ_ESC && !wizRxOk())
+    lcdDrawText(LCD_W - 1, 1, "NO RECEIVER", SMLSIZE | INVERS | RIGHT);
+  else
+    lcdDrawText(LCD_W - 1, 0, "EXIT=later", INVERS | RIGHT);
 
   static const char * const reverseAnswers[] = {"Yes", "No, reverse"};
   char buf[120];
   switch (wizStep) {
     case WZ_INTRO:
-      wizText(10, "Let's set up the steering and throttle. Wheels off the ground, car on.");
+      wizText(10, "Let's set up the receiver, steering, throttle and failsafe. Wheels off "
+                  "the ground, car on.");
       lcdDrawText(1, 49, "ENTER: start", SMLSIZE);
       lcdDrawText(LCD_W - 1, 49, carTypeNames[g_model.carType], SMLSIZE | RIGHT);
       if (next) {
         wizSetFlags(carSettings.wizFlags | WZF_RUNNING);
-        wizChoice = 0;
-        wizStep = wizNextFrom(WZ_FIRST);
+        wizGo(wizNextFrom(WZ_FIRST));
       }
+      break;
+
+    case WZ_RECEIVER:
+      wizReceiver(next, dir);
       break;
 
     case WZ_ST_DIR:
@@ -2626,8 +2944,7 @@ void menuCarWizard(event_t event)
     case WZ_ESC: {
       static const char * const escAnswers[] = {"Done", "No need", "Later"};
       wizText(10, "Calibrate the ESC now if its manual asks (neutral, full, brake).");
-      int trig = getValue(MIXSRC_FIRST_STICK + ADC_MAIN_TH) * 100 / RESX;
-      snprintf(buf, sizeof(buf), "Trigger %d%%", trig);
+      snprintf(buf, sizeof(buf), "Trigger %d%%", wizTrigger());
       lcdDrawText(LCD_W / 2, 34, buf, CENTERED);
       wizAnswers(46, escAnswers, 3, dir);
       if (next) {
@@ -2637,57 +2954,9 @@ void menuCarWizard(event_t event)
       break;
     }
 
-    case WZ_FAILSAFE: {
-      const bool waiting = carSettings.wizFlags & WZF_FAILSAFE;
-      if (wizNoStop) {
-        static const char * const fixAnswers[] = {"Check again", "Later"};
-        wizText(10, "Set the failsafe in the receiver (ELRS Lua) so the motor stops, then "
-                    "check again.");
-        wizAnswers(46, fixAnswers, 2, dir);
-        if (next) {
-          if (wizChoice == 0) {      // set in the receiver: the radio off and on again
-            wizSetState(wizStep, WS_CONFIGURED);
-            wizNoStop = false;
-            wizChoice = 0;
-          } else {
-            wizSetFlags(carSettings.wizFlags & ~WZF_FAILSAFE);
-            wizAdvance();
-          }
-        }
-      } else if (waiting) {
-        static const char * const stopAnswers[] = {"Yes", "No", "Later"};
-        wizText(10, wizBack ? "While the radio was off, did the motor stop?"
-                            : "Radio off now, watch the motor. After switching on, this comes "
-                              "back. Did the motor stop?");
-        wizAnswers(46, stopAnswers, 3, dir);
-        if (next) {
-          if (wizChoice == 1) {      // it did not: set failsafe first
-            wizNoStop = true;
-            wizChoice = 0;
-          } else {
-            if (wizChoice == 0) wizSetState(wizStep, WS_VERIFIED);
-            wizSetFlags(carSettings.wizFlags & ~WZF_FAILSAFE);
-            wizAdvance();
-          }
-        }
-      } else {
-        static const char * const checkAnswers[] = {"Check now", "Later"};
-        wizText(10, "Failsafe: wheels up, motor on. With the radio off, the motor must stop. "
-                    "Check it now?");
-        wizAnswers(46, checkAnswers, 2, dir);
-        if (next) {
-          if (wizChoice == 0) {      // waits for the radio off and on
-            wizSetFlags(carSettings.wizFlags | WZF_FAILSAFE);
-            wizOfferedModel = g_eeGeneral.currModel;
-            wizBack = false;
-            wizChoice = 0;
-          } else {
-            wizAdvance();
-          }
-        }
-      }
+    case WZ_FAILSAFE:
+      wizFailsafe(next, dir);
       break;
-    }
 
     default: {   // the end: what is verified, what is still to do
       const uint8_t ok = wizVerified();
@@ -2712,27 +2981,11 @@ void menuCarWizard(event_t event)
   }
 }
 
-// the radio was switched off for the failsafe check: the question comes back
-// when it is on again (once a power-on for each model, on the Drive page)
-void carWizardResume()
-{
-  if (!(carSettings.wizFlags & WZF_FAILSAFE)) return;
-  if (wizOfferedModel == (int8_t)g_eeGeneral.currModel) return;
-  if (menuLevel != 0 || warningText || popupMenuItemsCount || carRacingMode()) return;
-  wizOfferedModel = g_eeGeneral.currModel;
-  wizBack = true;
-  pushMenu(menuCarWizard);
-}
-
 #if defined(SIMU)
-// unit tests: as after switching the radio on
-void carWizardPowerOn()
-{
-  wizOfferedModel = -1;
-}
+// unit tests: a step's state by the car layer's number (CAR_WIZ_...)
 const char * carWizardStateText(int step)
 {
-  return wizStateNames[wizStateOf(WZ_FIRST + step)];
+  return wizStateNames[carWizardState(step)];
 }
 int carWizardStep() { return wizOverview ? -1 : wizStep; }
 #endif
@@ -3091,8 +3344,7 @@ static void sumQuick(char * b, size_t n)
 static void sumWizard(char * b, size_t n)
 {
   const uint8_t ok = wizVerified();
-  if (carSettings.wizFlags & WZF_FAILSAFE) snprintf(b, n, "failsafe?");
-  else if (ok == WZ_STEPS) snprintf(b, n, "verified");
+  if (ok == WZ_STEPS) snprintf(b, n, "verified");
   else if (carSettings.wizState || carSettings.wizFlags) snprintf(b, n, "%d/%d verified", ok, (int)WZ_STEPS);
   else snprintf(b, n, "ENTER");
 }
@@ -3221,8 +3473,8 @@ static const HubItem hubItems[H_COUNT] = {
    "Copies another model's car type and CAR SETUP settings to this model (not its servo "
    "reverse, sub-trim, end points or mixes). ENTER twice on the model to copy from. The "
    "setup checks were the other car's: the setup wizard's steps start over as pending, and "
-   "CAR SETUP offers Continue setup to check this car's steering, throttle, ESC and "
-   "failsafe."},
+   "CAR SETUP offers Continue setup to check this car's receiver, steering, throttle, ESC "
+   "and failsafe."},
   {"Race timer", sumRace, menuCarRace, &scrRace},
   {"Tank mix", sumTank, menuCarTank, &scrTank},
   {"Aux channels", sumAux, menuCarAuxList, nullptr,
@@ -3306,8 +3558,7 @@ static void sumGroupRace(char * b, size_t n)
 static void sumGroupTools(char * b, size_t n)
 {
   const uint8_t ok = wizVerified();
-  if (carSettings.wizFlags & WZF_FAILSAFE) snprintf(b, n, "failsafe?");
-  else if ((carSettings.wizState || carSettings.wizFlags) && ok < WZ_STEPS)
+  if ((carSettings.wizState || carSettings.wizFlags) && ok < WZ_STEPS)
     snprintf(b, n, "setup %d/%d", ok, (int)WZ_STEPS);
   else sumChannels(b, n);
 }
@@ -3430,16 +3681,15 @@ static uint8_t hubTopRows(uint8_t * rows)
 {
   uint8_t n = 0;
   rows[n++] = TOP_TYPE;
-  if (carSettings.wizFlags) rows[n++] = TOP_CONTINUE;
+  if (carSettings.wizFlags & WZF_RUNNING) rows[n++] = TOP_CONTINUE;
   for (uint8_t g = 0; g < G_COUNT; g++) rows[n++] = TOP_GROUP + g;
   return n;
 }
 
-// "4/7", "failsafe?"
+// "4/8"
 static void sumContinue(char * b, size_t n)
 {
-  if (carSettings.wizFlags & WZF_FAILSAFE) snprintf(b, n, "failsafe?");
-  else snprintf(b, n, "%d/%d", wizVerified(), (int)WZ_STEPS);
+  snprintf(b, n, "%d/%d", wizVerified(), (int)WZ_STEPS);
 }
 
 void menuModelCarSetup(event_t event)
@@ -3586,6 +3836,11 @@ void carSetupDrawGroupHelp(int g)
   helpTitle = hubGroups[g].title;
   helpBody = hubGroups[g].help;
   menuCarHelp(EVT_ENTRY);
+}
+// the rows the last setup screen showed, Reset screen included ("" past the last one)
+const char * carSetupRowLabel(int i)
+{
+  return i >= 0 && i < visibleCount ? visibleRows[i]->label : "";
 }
 // the rows Quick adjust shows now ("" past the last one)
 const char * carQuickLabel(int i)

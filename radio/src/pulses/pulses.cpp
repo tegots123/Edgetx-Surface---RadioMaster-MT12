@@ -28,6 +28,9 @@
 #include "os/sleep.h"
 #include "tasks/mixer_task.h"
 #include "os/async.h"
+#if defined(CAR_FORK)
+#include "car/car.h"
+#endif
 
 #include "pulses/pxx2.h"
 #include "pulses/flysky.h"
@@ -265,6 +268,12 @@ uint8_t getModuleType(uint8_t module)
 //
 uint8_t getRequiredProtocol(uint8_t module)
 {
+#if defined(CAR_FORK)
+  // car: the setup wizard's failsafe check takes the signal off (the
+  // modules power down as with RF OFF; the model is not changed)
+  if (carRfSilenced()) return PROTOCOL_CHANNELS_NONE;
+#endif
+
   uint8_t protocol = PROTOCOL_CHANNELS_UNINITIALIZED;
 
   switch (getModuleType(module)) {

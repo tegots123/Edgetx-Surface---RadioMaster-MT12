@@ -81,12 +81,15 @@ MAP = {
   "knob-input-drive": "main_Race_input",
   "knobs-pickup": "setup_knobs_waiting", "knobs-pickup-list": "setup_knobs_pickup",
   "profiles-baseline": "setup_profiles_baseline",
-  # setup wizard
-  "wizard-1": "wizard_1", "wizard-2": "wizard_2", "wizard-3": "wizard_3", "wizard-4": "wizard_4",
-  "wizard-5": "wizard_5", "wizard-6": "wizard_6", "wizard-7": "wizard_7", "wizard-8": "wizard_8",
-  "wizard-9": "wizard_9", "wizard-8-check": "wizard_8_check", "wizard-8-back": "wizard_8_back",
-  "wizard-8-fix": "wizard_8_fix", "wizard-overview": "wizard_overview",
-  "wizard-9-left": "wizard_9_left",
+  # setup wizard: receiver, steering, throttle, ESC, failsafe check (the signal off)
+  "wizard-1": "wizard_1", "wizard-2": "wizard_2", "wizard-2-bind": "wizard_2_bind",
+  "wizard-2-ok": "wizard_2_ok", "wizard-3": "wizard_3", "wizard-3-norx": "wizard_3_norx",
+  "wizard-4": "wizard_4", "wizard-5": "wizard_5", "wizard-6": "wizard_6", "wizard-7": "wizard_7",
+  "wizard-8": "wizard_8", "wizard-9": "wizard_9", "wizard-9-arm": "wizard_9_arm",
+  "wizard-9-off": "wizard_9_off", "wizard-9-return": "wizard_9_return",
+  "wizard-9-question": "wizard_9_question", "wizard-9-fix": "wizard_9_fix",
+  "wizard-9-norx": "wizard_9_norx", "wizard-10": "wizard_10", "wizard-10-left": "wizard_10_left",
+  "wizard-overview": "wizard_overview", "nosignal-drive": "main_Race_nosignal",
 }
 for out, src in MAP.items():
     pic(src, out)

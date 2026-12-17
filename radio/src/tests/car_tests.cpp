@@ -43,6 +43,8 @@ class CarTest : public EdgeTxTest
     carSettingsDefaults();
     carResetState();
     carLapsReset();
+    carRfReset();
+    telemetryStreaming = 0;
   }
 
   // the car settings are global: put back the power-on state (all zero,
@@ -53,6 +55,8 @@ class CarTest : public EdgeTxTest
     carResetState();
     carLapsClear();
     carPopupHide();
+    carRfReset();
+    telemetryStreaming = 0;
     g_model.carType = 0;
     EdgeTxTest::TearDown();
   }
@@ -1045,6 +1049,10 @@ TEST_F(CarTest, EverySettingChangedStillSaves)
 #undef CAR_SW
   // knobs on car functions (a job on EdgeTX's inputs moves to the inputs)
   carSettings.kn1Fn = carSettings.kn2Fn = carSettings.kn3Fn = carSettings.kn4Fn = CAR_KNOB_TC_CUT;
+  // the wizard: the receiver step configured (verified, with no signature of
+  // its own here, would be undone), no flag of earlier builds
+  carSettings.wizRx = CAR_WIZ_CONFIGURED;
+  carSettings.wizFlags = CAR_WIZ_RUNNING | CAR_WIZ_RX_BY_HAND;
   CarSettings saved = carSettings;
   carSettingsChanged();
   carPeriodic();
@@ -2227,6 +2235,9 @@ TEST_F(CarTest, DensestSetupSurvivesSaveAndLoad)
   if ((mn) == -512 && (mx) == 512) carSettings.f = -SWSRC_TELEMETRY_STREAMING;
   CAR_SETTINGS(CAR_SW)
 #undef CAR_SW
+  // the wizard (as long as text): the receiver configured, no earlier build's flag
+  carSettings.wizRx = CAR_WIZ_CONFIGURED;
+  carSettings.wizFlags = CAR_WIZ_RUNNING | CAR_WIZ_RX_BY_HAND;
   const CarSettings p1 = carSettings;
   carProfileSelect(1);
 #define CAR_P2(f, k, mn, mx, d) \
@@ -2592,32 +2603,47 @@ TEST_F(CarTest, SetupGroupsAndHiddenEquipment)
   g_model.carType = 0;
 }
 
-// ---- the setup wizard remembers its steps; the failsafe check comes back
+// ---- the setup wizard remembers its steps
 
-extern void carWizardPowerOn();
 extern const char * carWizardStateText(int step);
 extern int carWizardStep();
 
-TEST_F(CarTest, SetupWizardResumesAndComesBackForFailsafe)
+static int16_t & carTestTrigger()
+{
+  return calibratedAnalogs[inputMappingConvertMode(ADC_MAIN_TH)];
+}
+
+TEST_F(CarTest, SetupWizardRemembersItsSteps)
 {
   carSettings.stCh = 1;
   carSettings.thCh = 2;
+  carTestClockMs = 1000;
   auto wiz = [](event_t e) { menuCarWizard(e); };
   const event_t enter = EVT_KEY_BREAK(KEY_ENTER);
 
   wiz(EVT_ENTRY);                                  // a new model: from the start
   EXPECT_EQ(carWizardStep(), 0);
-  wiz(enter);                                      // steering direction
+  wiz(enter);                                      // the receiver: the car is off
   EXPECT_EQ(carWizardStep(), 1);
   EXPECT_STREQ(carSetupTopLabel(1), "Continue setup");
+  carTestClockMs += 5000;
+  wiz(0);
+  EXPECT_EQ(carWizardStep(), 1);                   // it waits
+  telemetryStreaming = TELEMETRY_TIMEOUT10ms;      // the car on: connected
+  wiz(0);
+  EXPECT_STREQ(carWizardStateText(CAR_WIZ_RECEIVER), "verified");
+  EXPECT_EQ(carWizardStep(), 1);                   // shown a moment...
+  carTestClockMs += 1500;
+  wiz(0);
+  EXPECT_EQ(carWizardStep(), 2);                   // ...then on by itself: steering direction
   wiz(EVT_ROTARY_RIGHT);                           // "No, reverse"
   wiz(enter);
   EXPECT_EQ(g_model.limitData[0].revert, 1);
   EXPECT_STREQ(carWizardStateText(0), "configured");
-  EXPECT_EQ(carWizardStep(), 1);                   // check it again
+  EXPECT_EQ(carWizardStep(), 2);                   // check it again
   wiz(enter);                                      // "Yes" now
   EXPECT_STREQ(carWizardStateText(0), "verified");
-  EXPECT_EQ(carWizardStep(), 2);                   // centre
+  EXPECT_EQ(carWizardStep(), 3);                   // centre
   wiz(EVT_ROTARY_RIGHT);                           // a sub-trim click
   EXPECT_STREQ(carWizardStateText(1), "configured");
   // the driver leaves here
@@ -2625,76 +2651,314 @@ TEST_F(CarTest, SetupWizardResumesAndComesBackForFailsafe)
   // back later: the steps with their state, the cursor on the first to do
   wiz(EVT_ENTRY);
   EXPECT_EQ(carWizardStep(), -1);
-  EXPECT_EQ(menuVerticalPosition, HEADER_LINE + 1);
+  EXPECT_EQ(menuVerticalPosition, HEADER_LINE + 2);
   EXPECT_STREQ(carWizardStateText(2), "pending");
   wiz(enter);                                      // continue: the centre
-  EXPECT_EQ(carWizardStep(), 2);
+  EXPECT_EQ(carWizardStep(), 3);
   wiz(enter);                                      // centred
   wiz(enter);                                      // end left
   wiz(enter);                                      // end right
-  EXPECT_EQ(carWizardStep(), 5);                   // throttle direction
+  EXPECT_EQ(carWizardStep(), 6);                   // throttle direction
   wiz(enter);
-  EXPECT_EQ(carWizardStep(), 6);                   // ESC
+  EXPECT_EQ(carWizardStep(), 7);                   // ESC
   wiz(EVT_ROTARY_RIGHT);
   wiz(EVT_ROTARY_RIGHT);                           // "Later"
   wiz(enter);
   EXPECT_STREQ(carWizardStateText(5), "pending");
-  EXPECT_EQ(carWizardStep(), 7);                   // failsafe
-  wiz(enter);                                      // "Check now"
-  EXPECT_EQ(carSettings.wizFlags & 2, 2);
-  EXPECT_EQ(carWizardStep(), 7);                   // its question, for after the radio is on again
+  EXPECT_EQ(carWizardStep(), 8);                   // failsafe
+  wiz(EVT_ROTARY_RIGHT);                           // "Later" too
+  wiz(enter);
+  EXPECT_EQ(carWizardStep(), 9);                   // the end: two still to do
+  EXPECT_EQ(carSettings.wizFlags, 0);
+  EXPECT_STREQ(carSetupTopLabel(1), "Steering & throttle");   // no Continue setup now
 
-  // the radio off and on: the model keeps the progress, the question comes back
+  // kept by the model
   carSettingsChanged();
   carPeriodic();
   carSettingsDefaults();
   carSettingsLoad();
   EXPECT_STREQ(carWizardStateText(0), "verified");
   EXPECT_STREQ(carWizardStateText(5), "pending");
-  EXPECT_EQ(carSettings.wizFlags & 2, 2);
-  carWizardPowerOn();
-  ASSERT_EQ(menuLevel, 0);
-  carWizardResume();
-  ASSERT_EQ(menuLevel, 1);
-  EXPECT_EQ(menuHandlers[1], menuCarWizard);
-  popMenu();
-  carWizardResume();                               // once a power-on
-  EXPECT_EQ(menuLevel, 0);
-  wiz(EVT_ENTRY);
-  EXPECT_EQ(carWizardStep(), 7);
-  wiz(EVT_ROTARY_RIGHT);                           // "No": it did not stop
-  wiz(enter);
-  EXPECT_EQ(carWizardStep(), 7);
-  wiz(enter);                                      // set in the receiver: check again
-  EXPECT_STREQ(carWizardStateText(6), "configured");
-  wiz(enter);                                      // "Yes"
-  EXPECT_STREQ(carWizardStateText(6), "verified");
-  EXPECT_EQ(carSettings.wizFlags, 0);              // ESC still to do: listed at the end
-  EXPECT_EQ(carWizardStep(), 8);
-  EXPECT_STREQ(carSetupTopLabel(1), "Steering & throttle");   // no Continue setup now
+  EXPECT_STREQ(carWizardStateText(CAR_WIZ_RECEIVER), "verified");
 
-  // the setup wizard again: on the ESC, the one still pending
+  // the setup wizard again: on the ESC, the first still pending
   wiz(EVT_ENTRY);
   EXPECT_EQ(carWizardStep(), -1);
-  EXPECT_EQ(menuVerticalPosition, HEADER_LINE + 5);
+  EXPECT_EQ(menuVerticalPosition, HEADER_LINE + 6);
   wiz(enter);
   wiz(enter);                                      // "Done"
-  EXPECT_EQ(carWizardStep(), 8);
-  for (int s = 0; s < 7; s++) EXPECT_STREQ(carWizardStateText(s), "verified");
+  EXPECT_EQ(carWizardStep(), 8);                   // then the failsafe, still to do
+  EXPECT_STREQ(carWizardStateText(5), "verified");
 
   // start over: every step pending, the settings stay
   wiz(EVT_ENTRY);
-  for (int i = 0; i < 7; i++) wiz(EVT_ROTARY_RIGHT);
+  EXPECT_EQ(menuVerticalPosition, HEADER_LINE + 7);   // on the failsafe (scrolled)
+  EXPECT_EQ(menuVerticalOffset, 1);
+  wiz(EVT_ROTARY_RIGHT);                           // Start over
   wiz(0);
   wiz(enter);
   EXPECT_NE(carSettings.wizState, 0);              // ENTER again
   wiz(enter);
   EXPECT_EQ(carSettings.wizState, 0);
+  EXPECT_EQ(carSettings.wizRx, 0);
   EXPECT_EQ(carWizardStep(), 0);
   EXPECT_EQ(g_model.limitData[0].revert, 1);
+  carPeriodic();                                   // the receiver is still connected
+  EXPECT_STREQ(carWizardStateText(CAR_WIZ_RECEIVER), "verified");
   memset(g_model.limitData, 0, sizeof(g_model.limitData));
   g_model.deleteUserData("car");
   menuVerticalPosition = 0;
+  menuVerticalOffset = 0;
+  carTestClockMs = 0;
+}
+
+// ---- the receiver step: the radio sees it, or the driver confirms it
+
+TEST_F(CarTest, SetupWizardReceiverStep)
+{
+  carSettings.stCh = 1;
+  carSettings.thCh = 2;
+  carTestClockMs = 1000;
+  g_model.moduleData[INTERNAL_MODULE].type = MODULE_TYPE_CROSSFIRE;
+  g_model.header.modelId[INTERNAL_MODULE] = 3;
+  auto wiz = [](event_t e) { menuCarWizard(e); };
+  const event_t enter = EVT_KEY_BREAK(KEY_ENTER);
+
+  // ExpressLRS 3.4 or later: Bind from here
+  crossfireModuleStatus[INTERNAL_MODULE].isELRS = true;
+  crossfireModuleStatus[INTERNAL_MODULE].major = 3;
+  crossfireModuleStatus[INTERNAL_MODULE].minor = 5;
+  moduleState[INTERNAL_MODULE].mode = MODULE_MODE_NORMAL;
+  wiz(EVT_ENTRY);
+  wiz(enter);
+  ASSERT_EQ(carWizardStep(), 1);
+  wiz(enter);                                      // "Bind": one bind frame
+  EXPECT_EQ(moduleState[INTERNAL_MODULE].mode, MODULE_MODE_BIND);
+  EXPECT_EQ(carWizardStep(), 1);
+  moduleState[INTERNAL_MODULE].mode = MODULE_MODE_NORMAL;
+
+  // telemetry off: the driver sees the wheels respond
+  wiz(EVT_ROTARY_RIGHT);                           // "Wheels move"
+  wiz(enter);
+  EXPECT_STREQ(carWizardStateText(CAR_WIZ_RECEIVER), "verified");
+  EXPECT_EQ(carSettings.wizFlags & CAR_WIZ_RX_BY_HAND, CAR_WIZ_RX_BY_HAND);
+  EXPECT_EQ(carWizardStep(), 2);
+  carPeriodic();                                   // no telemetry: it stays verified
+  EXPECT_STREQ(carWizardStateText(CAR_WIZ_RECEIVER), "verified");
+
+  // another receiver number in Model setup: to check again
+  g_model.header.modelId[INTERNAL_MODULE] = 4;
+  carPeriodic();
+  EXPECT_STREQ(carWizardStateText(CAR_WIZ_RECEIVER), "configured");
+  EXPECT_EQ(carSettings.wizFlags & CAR_WIZ_RX_BY_HAND, 0);
+  // module power or telemetry settings are no change of receiver
+  carWizardSetState(CAR_WIZ_RECEIVER, CAR_WIZ_VERIFIED);
+  g_model.moduleData[INTERNAL_MODULE].crsf.telemetryBaudrate ^= 1;
+  g_model.moduleData[INTERNAL_MODULE].failsafeMode = FAILSAFE_HOLD;
+  carPeriodic();
+  EXPECT_STREQ(carWizardStateText(CAR_WIZ_RECEIVER), "verified");
+
+  // the radio gets telemetry: verified by itself (wizard open or not), and
+  // no longer "by hand"
+  carWizardSetState(CAR_WIZ_RECEIVER, CAR_WIZ_PENDING);
+  carSettings.wizFlags |= CAR_WIZ_RX_BY_HAND;
+  telemetryStreaming = TELEMETRY_TIMEOUT10ms;
+  carPeriodic();
+  EXPECT_STREQ(carWizardStateText(CAR_WIZ_RECEIVER), "verified");
+  EXPECT_EQ(carSettings.wizFlags & CAR_WIZ_RX_BY_HAND, 0);
+  // and a change of the RF setup while it is connected: still verified
+  carSettings.wizFlags = 0;
+  g_model.header.modelId[INTERNAL_MODULE] = 5;
+  carPeriodic();
+  EXPECT_STREQ(carWizardStateText(CAR_WIZ_RECEIVER), "verified");
+  EXPECT_EQ(carSettings.wizFlags & CAR_WIZ_RUNNING, 0);
+
+  // an older module: no Bind here (the answers start at Wheels move)
+  telemetryStreaming = 0;
+  carWizardRestart();
+  crossfireModuleStatus[INTERNAL_MODULE].minor = 3;
+  wiz(EVT_ENTRY);
+  wiz(enter);
+  ASSERT_EQ(carWizardStep(), 1);
+  wiz(enter);                                      // "Wheels move"
+  EXPECT_EQ(moduleState[INTERNAL_MODULE].mode, MODULE_MODE_NORMAL);
+  EXPECT_STREQ(carWizardStateText(CAR_WIZ_RECEIVER), "verified");
+
+  // no receiver yet: the page stays until it connects (or EXIT)
+  carWizardRestart();
+  wiz(EVT_ENTRY);
+  wiz(enter);
+  wiz(EVT_ROTARY_RIGHT);
+  wiz(EVT_ROTARY_RIGHT);
+  carTestClockMs += 60000;
+  wiz(0);
+  EXPECT_EQ(carWizardStep(), 1);
+  EXPECT_STREQ(carWizardStateText(CAR_WIZ_RECEIVER), "pending");
+
+  // an earlier build's failsafe flag (radio off and on) is dropped
+  carSettings.wizFlags = CAR_WIZ_RUNNING | CAR_WIZ_OLD_FAILSAFE;
+  carSettingsChanged();
+  carPeriodic();
+  carSettingsDefaults();
+  carSettingsLoad();
+  EXPECT_EQ(carSettings.wizFlags, CAR_WIZ_RUNNING);
+
+  crossfireModuleStatus[INTERNAL_MODULE] = {};
+  g_model.moduleData[INTERNAL_MODULE].type = MODULE_TYPE_NONE;
+  g_model.moduleData[INTERNAL_MODULE].failsafeMode = 0;
+  g_model.header.modelId[INTERNAL_MODULE] = 0;
+  g_model.deleteUserData("car");
+  carTestClockMs = 0;
+}
+
+// ---- the failsafe check takes the signal off; it comes back at neutral
+
+uint8_t getRequiredProtocol(uint8_t module);   // pulses.cpp
+
+TEST_F(CarTest, SetupWizardFailsafeCheckCutsTheSignal)
+{
+  carSettings.stCh = 1;
+  carSettings.thCh = 2;
+  carTestClockMs = 1000;
+  g_model.moduleData[INTERNAL_MODULE].type = MODULE_TYPE_CROSSFIRE;
+  telemetryStreaming = TELEMETRY_TIMEOUT10ms;      // the receiver connected
+  int16_t & trig = carTestTrigger();
+  auto wiz = [](event_t e) { menuCarWizard(e); };
+  const event_t enter = EVT_KEY_BREAK(KEY_ENTER);
+  auto toFailsafe = [&]() {
+    menuCarWizard(EVT_ENTRY);
+    menuVerticalPosition = HEADER_LINE + 7;         // the overview: Failsafe
+    menuCarWizard(0);
+    menuCarWizard(enter);
+    ASSERT_EQ(carWizardStep(), 8);
+  };
+  carSettings.wizFlags = CAR_WIZ_RUNNING;          // the overview first
+  toFailsafe();
+
+  wiz(enter);                                      // "Check now": pull a little throttle
+  EXPECT_EQ(carRfState(), CAR_RF_ON);              // not yet
+  trig = 300;                                      // ~30 %: the wheels spin
+  carTestClockMs += 3000;
+  wiz(0);
+  EXPECT_EQ(carRfState(), CAR_RF_OFF);             // the signal off...
+  EXPECT_TRUE(carRfSilenced());
+  EXPECT_EQ(getRequiredProtocol(INTERNAL_MODULE), PROTOCOL_CHANNELS_NONE);   // ...modules off
+  EXPECT_STREQ(carWarningText(), "NO SIGNAL (CHECK)");
+  EXPECT_EQ(g_model.moduleData[INTERNAL_MODULE].type, MODULE_TYPE_CROSSFIRE);  // model unchanged
+  telemetryStreaming = 0;                          // the receiver lost the link
+  carTestClockMs += 2000;
+  wiz(0);
+  carTestClockMs += 3000;                          // 5 s: still held
+  wiz(0);
+  carPeriodic();
+  EXPECT_EQ(carRfState(), CAR_RF_RETURN);          // waits for the trigger at neutral
+  EXPECT_STREQ(carWarningText(), "LET GO OF THE TRIGGER");
+  EXPECT_EQ(getRequiredProtocol(INTERNAL_MODULE), PROTOCOL_CHANNELS_NONE);
+  trig = 0;                                        // let go
+  carPeriodic();
+  EXPECT_EQ(carRfState(), CAR_RF_ON);
+  EXPECT_EQ(getRequiredProtocol(INTERNAL_MODULE), PROTOCOL_CHANNELS_CROSSFIRE);
+  EXPECT_EQ(carWarningText(), nullptr);
+  wiz(0);                                          // waiting for the receiver
+  carTestClockMs += 1000;
+  wiz(0);
+  telemetryStreaming = TELEMETRY_TIMEOUT10ms;      // connected again
+  wiz(0);
+  wiz(EVT_ROTARY_RIGHT);                           // "No": the wheels did not stop
+  wiz(enter);
+  EXPECT_EQ(carWizardStep(), 8);
+  wiz(enter);                                      // set in the receiver: "Check again"
+  EXPECT_STREQ(carWizardStateText(CAR_WIZ_FAILSAFE_CHECK), "configured");
+
+  // again, the trigger let go already: the signal back at once
+  wiz(enter);                                      // "Check now"
+  trig = 250;
+  carTestClockMs += 3000;
+  wiz(0);
+  trig = 0;
+  telemetryStreaming = 0;
+  carTestClockMs += 5000;
+  wiz(0);
+  EXPECT_EQ(carRfState(), CAR_RF_ON);
+  wiz(0);
+  telemetryStreaming = TELEMETRY_TIMEOUT10ms;
+  wiz(0);                                          // connected: the question
+  wiz(enter);                                      // "Yes"
+  EXPECT_STREQ(carWizardStateText(CAR_WIZ_FAILSAFE_CHECK), "verified");
+  EXPECT_NE(carWizardStep(), 8);
+
+  // no throttle when the signal went off: the check showed nothing
+  carWizardSetState(CAR_WIZ_FAILSAFE_CHECK, CAR_WIZ_PENDING);
+  carSettings.wizFlags = CAR_WIZ_RUNNING;
+  toFailsafe();
+  wiz(enter);
+  carTestClockMs += 3000;
+  wiz(0);                                          // trigger at rest: off
+  telemetryStreaming = 0;
+  carTestClockMs += 5000;
+  wiz(0);
+  wiz(0);
+  EXPECT_EQ(carRfState(), CAR_RF_ON);
+  wiz(EVT_ROTARY_RIGHT);                           // "Later" of Check again / Later
+  wiz(enter);
+  EXPECT_STREQ(carWizardStateText(CAR_WIZ_FAILSAFE_CHECK), "pending");
+  EXPECT_NE(carWizardStep(), 8);
+
+  // the link stayed up meanwhile: the check did not work
+  telemetryStreaming = TELEMETRY_TIMEOUT10ms;
+  carSettings.wizFlags = CAR_WIZ_RUNNING;
+  toFailsafe();
+  wiz(enter);
+  trig = 300;
+  carTestClockMs += 3000;
+  wiz(0);
+  trig = 0;
+  carTestClockMs += 5000;
+  wiz(0);                                          // still streaming
+  wiz(0);
+  wiz(enter);                                      // "Check again": back to the start
+  EXPECT_EQ(carWizardStep(), 8);
+  EXPECT_STREQ(carWizardStateText(CAR_WIZ_FAILSAFE_CHECK), "pending");
+
+  // EXIT during the check: the signal back once the trigger is at neutral
+  wiz(enter);
+  trig = 300;
+  carTestClockMs += 3000;
+  wiz(0);
+  ASSERT_EQ(carRfState(), CAR_RF_OFF);
+  menuLevel = 1;
+  wiz(EVT_KEY_BREAK(KEY_EXIT));
+  EXPECT_EQ(carRfState(), CAR_RF_RETURN);
+  trig = 0;
+  carPeriodic();
+  EXPECT_EQ(carRfState(), CAR_RF_ON);
+
+  // whatever happens to the screen, 15 s at most
+  carRfOff();
+  carTestClockMs += 14000;
+  carPeriodic();
+  EXPECT_EQ(carRfState(), CAR_RF_OFF);
+  carTestClockMs += 1000;
+  carPeriodic();
+  EXPECT_EQ(carRfState(), CAR_RF_ON);              // at neutral: back
+
+  // no receiver seen (and not confirmed by hand): no check yet
+  telemetryStreaming = 0;
+  carSettings.wizFlags = CAR_WIZ_RUNNING;
+  toFailsafe();
+  wiz(enter);                                      // "Receiver"
+  EXPECT_EQ(carWizardStep(), 1);
+  EXPECT_EQ(carRfState(), CAR_RF_ON);
+
+  menuLevel = 0;
+  trig = 0;
+  telemetryStreaming = 0;
+  g_model.moduleData[INTERNAL_MODULE].type = MODULE_TYPE_NONE;
+  memset(g_model.limitData, 0, sizeof(g_model.limitData));
+  g_model.deleteUserData("car");
+  menuVerticalPosition = 0;
+  menuVerticalOffset = 0;
+  carTestClockMs = 0;
 }
 
 // ---- copying another model's setup: this car's setup checks start over
@@ -2730,13 +2994,10 @@ TEST_F(CarTest, CopiedSetupStartsTheChecksOver)
   EXPECT_EQ(carSettings.gyroCh, 3);
   EXPECT_EQ(g_model.limitData[0].revert, 1);      // this car's calibration stays
   EXPECT_EQ(LIMIT_OFS(&g_model.limitData[0]), 30);
-  for (int s = 0; s < 7; s++) EXPECT_STREQ(carWizardStateText(s), "pending") << s;
-  EXPECT_EQ(carSettings.wizFlags, CAR_WIZ_RUNNING);  // no failsafe question of the other car
+  for (int s = 0; s < CAR_WIZ_STEPS; s++) EXPECT_STREQ(carWizardStateText(s), "pending") << s;
+  EXPECT_EQ(carSettings.wizFlags, CAR_WIZ_RUNNING);  // none of the other car's flags
   EXPECT_EQ(carSettings.wizSig1, 0);                  // nor what the other car's checks saw
   EXPECT_STREQ(carSetupTopLabel(1), "Continue setup");
-  carWizardPowerOn();
-  carWizardResume();
-  EXPECT_EQ(menuLevel, 0);
 
   // saved that way
   carPeriodic();
@@ -2779,17 +3040,17 @@ TEST_F(CarTest, CalibrationChangesUndoTheChecks)
   };
   verifyAll();
   carPeriodic();
-  EXPECT_EQ(states(), "vvvvvvv");                 // nothing changed: all stay verified
+  EXPECT_EQ(states(), "vvvvvvvv");                 // nothing changed: all stay verified
   EXPECT_EQ(carSettings.wizFlags, 0);
 
   // the report: the steering sub-trim reset to zero (Servos > Reset)
   st.offset = 0;
   carPeriodic();
-  EXPECT_EQ(states(), "vcvvvvv");                 // the centre is no longer verified
+  EXPECT_EQ(states(), "vcvvvvvv");                 // the centre is no longer verified
   EXPECT_EQ(carSettings.wizFlags, CAR_WIZ_RUNNING);
   EXPECT_STREQ(carSetupTopLabel(1), "Continue setup");
   menuCarWizard(EVT_ENTRY);                       // the wizard: on the centre
-  EXPECT_EQ(menuVerticalPosition, HEADER_LINE + 1);
+  EXPECT_EQ(menuVerticalPosition, HEADER_LINE + 2);   // (after the receiver)
   menuVerticalPosition = 0;
 
   // the steering reversed: its direction and its ends (they swap sides); with
@@ -2797,31 +3058,31 @@ TEST_F(CarTest, CalibrationChangesUndoTheChecks)
   verifyAll();
   st.revert = 1;
   carPeriodic();
-  EXPECT_EQ(states(), "cvccvvv");
+  EXPECT_EQ(states(), "cvccvvvv");
 
   // a throttle end point: the ESC's calibration (not the direction or failsafe)
   verifyAll();
   th.max = makeLimitNumVal(1000 - 1000);
   carPeriodic();
-  EXPECT_EQ(states(), "vvvvvcv");
+  EXPECT_EQ(states(), "vvvvvcvv");
 
   // the PPM centre of the throttle: its neutral (ESC and failsafe)
   verifyAll();
   th.ppmCenter = 10;
   carPeriodic();
-  EXPECT_EQ(states(), "vvvvvcc");
+  EXPECT_EQ(states(), "vvvvvccv");
 
   // the radio's own failsafe for the throttle channel
   verifyAll();
   g_model.failsafeChannels[1] = -1024;
   carPeriodic();
-  EXPECT_EQ(states(), "vvvvvvc");
+  EXPECT_EQ(states(), "vvvvvvcv");
 
   // the throttle moved to another channel: every throttle check
   verifyAll();
   carSettings.thCh = 3;
   carPeriodic();
-  EXPECT_EQ(states(), "vvvvccc");
+  EXPECT_EQ(states(), "vvvvcccv");
   carSettings.thCh = 2;
 
   // kept through save and load; a change made while the model was away
@@ -2833,30 +3094,105 @@ TEST_F(CarTest, CalibrationChangesUndoTheChecks)
   carSettingsDefaults();
   carSettingsLoad();
   carPeriodic();
-  EXPECT_EQ(states(), "vvvvvvv");
+  EXPECT_EQ(states(), "vvvvvvvv");
   carSettingsChanged();
   carPeriodic();
   st.min = makeLimitNumVal(1000 - 900);           // left end 90 % in Companion
   carSettingsDefaults();
   carSettingsLoad();
   carPeriodic();
-  EXPECT_EQ(states(), "vvcvvvv");
+  EXPECT_EQ(states(), "vvcvvvvv");
 
   // a trim, a setting or a channel name is no calibration: nothing undone
   verifyAll();
   carSettings.thBrkRate = 70;
   strcpy(st.name, "STR");
   carPeriodic();
-  EXPECT_EQ(states(), "vvvvvvv");
+  EXPECT_EQ(states(), "vvvvvvvv");
 
   // start over: nothing remembered
   carWizardRestart();
-  EXPECT_EQ(states(), "ppppppp");
+  EXPECT_EQ(states(), "pppppppp");
   EXPECT_EQ(carSettings.wizSig1, 0);
   EXPECT_EQ(carSettings.wizSig7, 0);
+  EXPECT_EQ(carSettings.wizSig8, 0);
   g_model.failsafeChannels[1] = 0;
   memset(g_model.limitData, 0, sizeof(g_model.limitData));
   g_model.deleteUserData("car");
+}
+
+// ---- moving a knob selects its line (Knobs, Racing mode); knobs that are no
+// pots on this radio (MT12: S3, S4) are not listed
+
+extern const char * carSetupRowLabel(int i);
+
+TEST_F(CarTest, MovingAKnobSelectsItsLine)
+{
+  ASSERT_TRUE(carKnobUsable(0));
+  ASSERT_TRUE(carKnobUsable(1));
+  ASSERT_FALSE(carKnobUsable(2));
+  ASSERT_FALSE(carKnobUsable(3));
+  int16_t & s1 = calibratedAnalogs[adcGetInputOffset(ADC_INPUT_FLEX)];
+  int16_t & s2 = calibratedAnalogs[adcGetInputOffset(ADC_INPUT_FLEX) + 1];
+  s1 = s2 = 0;
+  auto item = [](const char * label) {
+    for (int k = 0; k < carSetupItemCount(); k++)
+      if (!strcmp(carSetupItemLabel(k), label)) return k;
+    return -1;
+  };
+  const int knobs = item("Knobs"), racing = item("Racing mode");
+  ASSERT_GE(knobs, 0);
+  ASSERT_GE(racing, 0);
+  carSettings.kn1Fn = CAR_KNOB_GYRO;               // S1 on a car job: S1, Min, Max
+  menuVerticalPosition = menuVerticalOffset = 0;
+  s_editMode = 0;
+  carSetupRunItem(knobs, EVT_ENTRY);
+  // S1, Min, Max, S2, Pickup, Reset: no S3 / S4
+  std::vector<std::string> rows;
+  for (int i = 0; i < 8; i++) rows.push_back(carSetupRowLabel(i));
+  EXPECT_EQ(rows, (std::vector<std::string>{"S1", " Min", " Max", "S2", "Pickup",
+                                            "Reset screen", "", ""}));
+
+  menuVerticalPosition = HEADER_LINE + 4;          // on Pickup
+  carSetupRunItem(knobs, 0);
+  s2 = 30;                                         // a touch (3 %): jitter
+  carSetupRunItem(knobs, 0);
+  EXPECT_EQ(menuVerticalPosition, HEADER_LINE + 4);
+  s2 = 110;                                        // S2 turned: its line
+  carSetupRunItem(knobs, 0);
+  EXPECT_EQ(menuVerticalPosition, HEADER_LINE + 3);
+  s1 = 200;                                        // S1: its job line
+  carSetupRunItem(knobs, 0);
+  EXPECT_EQ(menuVerticalPosition, HEADER_LINE + 0);
+  menuVerticalPosition = HEADER_LINE + 2;          // on S1's Max: S1 stays there
+  s1 = 500;
+  carSetupRunItem(knobs, 0);
+  EXPECT_EQ(menuVerticalPosition, HEADER_LINE + 2);
+  s_editMode = 1;                                  // editing: no jump
+  s2 = -300;
+  carSetupRunItem(knobs, 0);
+  EXPECT_EQ(menuVerticalPosition, HEADER_LINE + 2);
+  s_editMode = 0;                                  // ...and that move is used up
+  carSetupRunItem(knobs, 0);
+  EXPECT_EQ(menuVerticalPosition, HEADER_LINE + 2);
+  // the screen opened again: where the knobs are now is the start
+  carSetupRunItem(knobs, EVT_ENTRY);
+  menuVerticalPosition = HEADER_LINE + 4;
+  carSetupRunItem(knobs, 0);
+  EXPECT_EQ(menuVerticalPosition, HEADER_LINE + 4);
+
+  // Racing mode: the knob's lock line
+  menuVerticalPosition = menuVerticalOffset = 0;
+  carSetupRunItem(racing, EVT_ENTRY);
+  EXPECT_STREQ(carSetupRowLabel(7), "S2 knob");
+  EXPECT_STREQ(carSetupRowLabel(8), "Reset screen");   // no S3 / S4
+  s2 = 200;
+  carSetupRunItem(racing, 0);
+  EXPECT_EQ(menuVerticalPosition, HEADER_LINE + 7);
+  EXPECT_EQ(menuVerticalOffset, 1);                // scrolled into view
+  s1 = s2 = 0;
+  carSettings.kn1Fn = 0;
+  menuVerticalPosition = menuVerticalOffset = 0;
 }
 
 // ---- restoring a baseline with a knob on one of its values (pickup off)
@@ -3288,7 +3624,7 @@ TEST_F(CarTest, Screenshots)
       carSetupRunItem(k, 0);
       shot(dir, "setup_knobs_waiting");
       lcdClear();
-      menuVerticalPosition = 6;                    // Pickup (S2-S4 without Min / Max)
+      menuVerticalPosition = 4;                    // Pickup (S2 without Min / Max; S3, S4 no pots)
       menuVerticalOffset = 0;
       carSetupRunItem(k, 0);
       shot(dir, "setup_knobs_pickup");
@@ -3447,26 +3783,82 @@ TEST_F(CarTest, Screenshots)
       menuCarWizard(0);
       shot(dir, name);
     };
+    const event_t enter = EVT_KEY_BREAK(KEY_ENTER);
+    int16_t & trig = carTestTrigger();
+    trig = 0;                                                     // the trigger at rest
+    carTestClockMs = 100000;
+    g_model.moduleData[INTERNAL_MODULE].type = MODULE_TYPE_CROSSFIRE;
+    crossfireModuleStatus[INTERNAL_MODULE].isELRS = true;   // ExpressLRS 3.5: Bind here
+    crossfireModuleStatus[INTERNAL_MODULE].major = 3;
+    crossfireModuleStatus[INTERNAL_MODULE].minor = 5;
+    telemetryData.rssi.reset();
+    telemetryData.rssi.set(100);
+    telemetryStreaming = 0;
     carSettings.wizState = 0;
+    carSettings.wizRx = 0;
     carSettings.wizFlags = 0;
     lcdClear();
     menuCarWizard(EVT_ENTRY);
-    shot(dir, "wizard_1");
-    for (int step = 2; step <= 8; step++)
-      wizShot(EVT_KEY_BREAK(KEY_ENTER), "wizard_" + std::to_string(step));   // the next page
-    wizShot(EVT_KEY_BREAK(KEY_ENTER), "wizard_8_check");        // check now: the radio off
-    // switched on again: the question by itself
-    carWizardPowerOn();
-    menuLevel = 0;
-    carWizardResume();
-    menuLevel = 0;
-    wizShot(EVT_ENTRY, "wizard_8_back");
-    menuCarWizard(EVT_ROTARY_RIGHT);                               // "No"
-    wizShot(EVT_KEY_BREAK(KEY_ENTER), "wizard_8_fix");
-    wizShot(EVT_KEY_BREAK(KEY_ENTER), "wizard_8_again");          // set: check again
-    wizShot(EVT_KEY_BREAK(KEY_ENTER), "wizard_9");                // it stopped: all verified
+    shot(dir, "wizard_1");                                        // start
+    wizShot(enter, "wizard_2");                                   // receiver: not seen
+    wizShot(enter, "wizard_2_bind");                              // Bind sent
+    moduleState[INTERNAL_MODULE].mode = MODULE_MODE_NORMAL;
+    telemetryStreaming = TELEMETRY_TIMEOUT10ms;                   // the car on: connected
+    wizShot(0, "wizard_2_ok");
+    carTestClockMs += 1500;
+    wizShot(0, "wizard_3");                                       // on by itself: steering direction
+    for (int step = 4; step <= 9; step++)
+      wizShot(enter, "wizard_" + std::to_string(step));           // the next page
+    // the failsafe check: Check now, a little throttle, no signal, let go
+    lcdClear();
+    menuCarWizard(enter);
+    trig = 300;
+    carTestClockMs += 1000;
+    wizShot(0, "wizard_9_arm");
+    carTestClockMs += 2000;
+    menuCarWizard(0);                                             // the signal off
+    telemetryStreaming = 0;
+    carTestClockMs += 1500;
+    wizShot(0, "wizard_9_off");
+    lcdClear();
+    drawCarMainView(CAR_VIEW_DRIVE);
+    shot(dir, "main_Race_nosignal");
+    carTestClockMs += 3500;
+    wizShot(0, "wizard_9_return");                                // the trigger still held
+    trig = 0;
+    carPeriodic();                                                // at neutral: the signal on
+    wizShot(0, "wizard_9_reconnect");
+    telemetryStreaming = TELEMETRY_TIMEOUT10ms;
+    wizShot(0, "wizard_9_question");
+    menuCarWizard(EVT_ROTARY_RIGHT);                              // "No"
+    wizShot(enter, "wizard_9_fix");
+    menuCarWizard(enter);                                         // set: check again
+    menuCarWizard(enter);
+    trig = 300;
+    carTestClockMs += 3000;
+    menuCarWizard(0);
+    trig = 0;
+    telemetryStreaming = 0;
+    carTestClockMs += 5000;
+    menuCarWizard(0);
+    menuCarWizard(0);
+    telemetryStreaming = TELEMETRY_TIMEOUT10ms;
+    menuCarWizard(0);
+    wizShot(enter, "wizard_10");                                  // it stopped: all verified
+    // no receiver: the steps say so; the failsafe check waits for it
+    telemetryStreaming = 0;
+    menuCarWizard(EVT_ENTRY);
+    menuVerticalPosition = HEADER_LINE + 1;                       // ST direction
+    menuCarWizard(0);
+    wizShot(enter, "wizard_3_norx");
+    menuCarWizard(EVT_ENTRY);
+    menuVerticalPosition = HEADER_LINE + 7;                       // Failsafe
+    menuVerticalOffset = 1;
+    menuCarWizard(0);
+    wizShot(enter, "wizard_9_norx");
     // half done: the steps with their state, and Continue setup in the hub
     carSettings.wizState = 2 | (2 << 2) | (1 << 4);                // dir, centre OK; left set
+    carSettings.wizRx = 2;
     carSettings.wizFlags = 1;
     wizShot(EVT_ENTRY, "wizard_overview");
     lcdClear();
@@ -3475,18 +3867,27 @@ TEST_F(CarTest, Screenshots)
     carSetupRunItem(-1, 0);
     shot(dir, "hub_continue");
     // the end with steps left
+    telemetryStreaming = TELEMETRY_TIMEOUT10ms;
     carSettings.wizState = 0x2aaa & ~(3 << 10) & ~(3 << 12);         // ESC, failsafe to do
     carSettings.wizFlags = 1;
     menuCarWizard(EVT_ENTRY);
-    menuVerticalPosition = HEADER_LINE + 6;                          // failsafe
+    menuVerticalPosition = HEADER_LINE + 7;                          // failsafe
+    menuVerticalOffset = 1;
     menuCarWizard(0);
-    menuCarWizard(EVT_KEY_BREAK(KEY_ENTER));
+    menuCarWizard(enter);
     menuCarWizard(EVT_ROTARY_RIGHT);                                 // "Later"
-    wizShot(EVT_KEY_BREAK(KEY_ENTER), "wizard_9_left");
+    wizShot(enter, "wizard_10_left");
     carSettings.wizState = 0;
+    carSettings.wizRx = 0;
     carSettings.wizFlags = 0;
+    telemetryStreaming = 0;
+    telemetryData.rssi.reset();
+    crossfireModuleStatus[INTERNAL_MODULE] = {};
+    g_model.moduleData[INTERNAL_MODULE].type = MODULE_TYPE_NONE;
     memset(g_model.limitData, 0, sizeof(g_model.limitData));
     menuVerticalPosition = 0;
+    menuVerticalOffset = 0;
+    carTestClockMs = 0;
   }
 
   // race timer: setup screen, Drive pages while it runs and after time up,

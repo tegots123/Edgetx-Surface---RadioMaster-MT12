@@ -62,10 +62,10 @@ telemetry and spoken messages are there for race day.
 | **Grip** | ABS (optionally only with the wheel turned) and traction control (pulse or ramp). |
 | **Drivetrain** | 4-wheel steering (front, counter, crab, rear), dual ESC (4WD, front, rear), gyro gain, brake mix on two channels, tank/skid-steer mix. |
 | **Accessories** | Four aux channels (switch, knob or trims; position, toggle or momentary; speed) and lights: front and rear steady or blinking, brake, reverse, turn signals, hazard. |
-| **Driver controls** | Track keys on the trims, knobs: steering D/R and expo, forward and brake rate set right on EdgeTX's inputs (the knob becomes the input's weight or expo, as on MDL > Inputs), the other car functions between a Min and a Max with optional pickup (a knob takes over once it reaches the saved value, an arrow shows which way to turn), quick adjust (only settings that do something as the car is set), racing mode that closes and locks the menus and locks the trims and knobs you choose, three track profiles, each with a baseline: save the known-good tuning, restore it in one go (a value a knob sets comes back too and holds until the knob reaches it). |
+| **Driver controls** | Track keys on the trims, knobs (turn one and its line is picked; only the radio's pots are listed): steering D/R and expo, forward and brake rate set right on EdgeTX's inputs (the knob becomes the input's weight or expo, as on MDL > Inputs), the other car functions between a Min and a Max with optional pickup (a knob takes over once it reaches the saved value, an arrow shows which way to turn), quick adjust (only settings that do something as the car is set), racing mode that closes and locks the menus and locks the trims and knobs you choose, three track profiles, each with a baseline: save the known-good tuning, restore it in one go (a value a knob sets comes back too and holds until the knob reaches it). |
 | **Laps and racing** | EasyLap built in, a lap key or lap switch, lap target and lap voice, a race timer with calls, a run summary, lap and run logs with the chassis setup in use. |
 | **Telemetry** | Car battery with cell count and alarm, receiver supply alarm, a telemetry page (temperatures, rpm, speed, current, capacity), temperature alarm, speak on a switch, spoken messages. |
-| **Setup tools** | Setup wizard that remembers each step (pending, configured, verified) and comes back for the failsafe check after the radio is switched off and on, car-type templates, copy settings from another model, model list sorted by car type, chassis setup sheets with history and gearing (Lua tool). |
+| **Setup tools** | Setup wizard: the receiver (seen by itself, or bound from the screen), steering, throttle, ESC, and a failsafe check that cuts the signal for 5 s with the radio still on; each step remembers its state (pending, configured, verified). Car-type templates, copy settings from another model, model list sorted by car type, chassis setup sheets with history and gearing (Lua tool). |
 | **On the PC** | Windows Companion with the MT12 car simulator and a Car tab for every setting; a ready SD card zip with English voice messages. |
 
 The [user guide](USER_GUIDE.md) explains how each function works.
@@ -192,10 +192,10 @@ each does now on the right, in the order the car type uses them most.
 | Track keys | Knobs | Quick adjust items |
 |---|---|---|
 | ![Track keys](docs/car/track-keys.png) | ![Knobs](docs/car/knobs.png) | ![Quick adjust items](docs/car/quick-adjust-setup.png) |
-| What each trim adjusts while driving, with beeps or voice. | Each knob's job: on EdgeTX's inputs (D/R, expo, rates) or a car function between a min and a max. | The six items of the Drive page's quick list. |
+| What each trim adjusts while driving, with beeps or voice. | Each knob's job: on EdgeTX's inputs (D/R, expo, rates) or a car function between a min and a max. Turn a knob: its line is picked. The MT12's S1 and S2 only. | The six items of the Drive page's quick list. |
 | **Racing mode** | **Profiles** | **Editing profile 2** |
 | ![Racing mode](docs/car/racing-mode.png) | ![Profiles](docs/car/profiles.png) | ![Steering in profile 2](docs/car/steering-p2.png) |
-| Racing switch, and which trims and knobs it locks. | Profile switch, active profile, what P2 and P3 change. | The title shows the profile you are editing. |
+| Racing switch, and which trims and knobs it locks (turn a knob: its line is picked). | Profile switch, active profile, what P2 and P3 change. | The title shows the profile you are editing. |
 | **Baseline of a profile** | **Knob waiting (pickup)** | **Pickup** |
 | ![Profile baseline](docs/car/profiles-baseline.png) | ![Knob waiting for pickup](docs/car/knobs-pickup.png) | ![Pickup per knob](docs/car/knobs-pickup-list.png) |
 | Which profile the baseline belongs to and when it was saved; Save, and Restore with the changes since. | The knob's position, a mark where it picks up the saved value, and the arrow. | Pickup on or off; each knob waiting (turn which way) or set. |
@@ -232,23 +232,40 @@ Starts after **Create model** (and from CAR SETUP > Model tools): one step per s
 with the roller. Each step remembers its state: **pending**, **configured** (set here, not
 checked yet, for example a reversed channel) or **verified** (you saw it work). EXIT keeps what
 is done and CAR SETUP offers **Continue setup**. A verified step is undone when what it
-checked changes later (a new sub-trim, a reversed channel, an end point, another channel), and
-copying another model's setup starts the steps over: they were the other car's.
+checked changes later (a new sub-trim, a reversed channel, an end point, another channel, the
+RF module or receiver number), and copying another model's setup starts the steps over: they
+were the other car's.
 
-| 1. Start | 2. Steering direction | 3. Centre |
+The receiver comes first. It verifies itself as soon as the radio gets the receiver's
+telemetry, and an ExpressLRS receiver (3.4 or later) binds from the screen. The failsafe check
+cuts the signal for 5 seconds while you hold a little throttle: the radio stays on, the wizard
+checks that the link really dropped, and the signal comes back only with the trigger at
+neutral.
+
+| 1. Start | 2. Receiver | 2. Bind sent |
 |---|---|---|
-| ![Wizard, start](docs/car/wizard-1.png) | ![Wizard, steering direction](docs/car/wizard-2.png) | ![Wizard, centre](docs/car/wizard-3.png) |
-| **4. End left** | **5. End right** | **6. Throttle direction** |
-| ![Wizard, end left](docs/car/wizard-4.png) | ![Wizard, end right](docs/car/wizard-5.png) | ![Wizard, throttle direction](docs/car/wizard-6.png) |
-| **7. ESC calibration** | **8. Failsafe** | **8. Radio off now** |
-| ![Wizard, ESC](docs/car/wizard-7.png) | ![Wizard, failsafe](docs/car/wizard-8.png) | ![Wizard, failsafe check](docs/car/wizard-8-check.png) |
-| Done, not needed, or later. | Check now, or later. | Switch the radio off and watch the motor. |
-| **8. Back on** | **8. It didn't stop** | **9. Done** |
-| ![Wizard, after switching on](docs/car/wizard-8-back.png) | ![Wizard, set the failsafe](docs/car/wizard-8-fix.png) | ![Wizard, done](docs/car/wizard-9.png) |
-| After switching on, the question comes back by itself. | Set the receiver's failsafe, then check again. | Every step verified. |
-| **Coming back** | **Steps still to do** | |
-| ![Wizard, steps and states](docs/car/wizard-overview.png) | ![Wizard, steps left](docs/car/wizard-9-left.png) | |
-| Each step with its state, the cursor on the first one to do; Start over at the end. | The end lists what is still to do. | |
+| ![Wizard, start](docs/car/wizard-1.png) | ![Wizard, receiver not seen](docs/car/wizard-2.png) | ![Wizard, bind sent](docs/car/wizard-2-bind.png) |
+| | Not seen: switch the car on, or bind it (power the receiver on and off 3 times, then Bind). Telemetry off: Wheels move. | Once bound, the wizard moves on by itself. |
+| **2. Connected** | **3. Steering direction** | **No receiver** |
+| ![Wizard, receiver connected](docs/car/wizard-2-ok.png) | ![Wizard, steering direction](docs/car/wizard-3.png) | ![Wizard, no receiver](docs/car/wizard-3-norx.png) |
+| Verified by itself, on after a moment. | | The title says when the wheels can't move. |
+| **4. Centre** | **5. End left** | **6. End right** |
+| ![Wizard, centre](docs/car/wizard-4.png) | ![Wizard, end left](docs/car/wizard-5.png) | ![Wizard, end right](docs/car/wizard-6.png) |
+| **7. Throttle direction** | **8. ESC calibration** | **9. Failsafe** |
+| ![Wizard, throttle direction](docs/car/wizard-7.png) | ![Wizard, ESC](docs/car/wizard-8.png) | ![Wizard, failsafe](docs/car/wizard-9.png) |
+| | Done, not needed, or later. | Check now, or later. |
+| **9. A little throttle** | **9. No signal** | **9. Let go** |
+| ![Wizard, hold a little throttle](docs/car/wizard-9-arm.png) | ![Wizard, no signal](docs/car/wizard-9-off.png) | ![Wizard, let go of the trigger](docs/car/wizard-9-return.png) |
+| Pull and hold: the wheels spin. The signal goes off after 3 s. | 5 s without signal (the RF module powered down): the wheels must stop. | The signal comes back only with the trigger at neutral. |
+| **9. Did they stop?** | **9. They didn't** | **9. No receiver yet** |
+| ![Wizard, did the wheels stop](docs/car/wizard-9-question.png) | ![Wizard, set the failsafe](docs/car/wizard-9-fix.png) | ![Wizard, failsafe needs the receiver](docs/car/wizard-9-norx.png) |
+| Asked once the receiver is back. | Set the receiver's failsafe, then check again. | The check waits for the receiver. |
+| **10. Done** | **Steps still to do** | **Coming back** |
+| ![Wizard, done](docs/car/wizard-10.png) | ![Wizard, steps left](docs/car/wizard-10-left.png) | ![Wizard, steps and states](docs/car/wizard-overview.png) |
+| Every step verified. | The end lists what is still to do. | Each step with its state, the cursor on the first one to do; Start over at the end. |
+| **Drive page during the check** | | |
+| ![Drive page, no signal](docs/car/nosignal-drive.png) | | |
+| Left during the check: the top line says so (then "let go of the trigger"). | | |
 
 #### Help and markers
 

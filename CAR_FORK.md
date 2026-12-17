@@ -44,13 +44,23 @@ every screen, is in the [README](README.md); how every function works is in the
   without a clock) and `4key=v;` where the snapshot differs from the defaults. The save
   buffer (`CAR_TEXT_MAX`) counts three full baselines, and the densest-setup test fills them.
 - UI state that belongs to the model is also a setting: `eqh` (hidden equipment bits),
-  `kpu` (knob pickup), `wzs` (setup wizard: 2 bits a step, 0 pending / 1 configured /
-  2 verified), `wzf` (1 = left half way, 2 = the failsafe check waits for a power cycle;
-  `carWizardResume()` in `guiMain` reopens the wizard once after switching on) and `wg1`-`wg7`
-  (for each verified step a signature of what it checked: the channel and its output as the
-  servo gets it, for the failsafe also the radio's own failsafe). `carPeriodic()` compares them
-  with the model as it is, so a change from anywhere (screens, Outputs, Companion) makes the
-  step configured again; `carWizardState()` / `carWizardSetState()` are the only way in.
+  `kpu` (knob pickup), `wzs` (setup wizard: 2 bits a step for the seven steering, throttle,
+  ESC and failsafe steps, 0 pending / 1 configured / 2 verified), `wzr` (the receiver step,
+  the wizard's first, kept apart so `wzs` stays as it was), `wzf` (1 = left half way, 4 = the
+  receiver confirmed by the driver because the radio gets no telemetry; 2 was the earlier
+  power-cycle failsafe check and is dropped at load) and `wg1`-`wg8` (for each verified step a
+  signature of what it checked: the channel and its output as the servo gets it, for the
+  failsafe also the radio's own failsafe, for the receiver each RF module's type, protocol and
+  receiver number). `carPeriodic()` compares them with the model as it is, so a change from
+  anywhere (screens, Outputs, Model setup, Companion) makes the step configured again, and it
+  verifies the receiver step whenever telemetry streams; `carWizardState()` /
+  `carWizardSetState()` are the only way in.
+- The failsafe check cuts the signal without touching the model: `carRfOff()` sets a RAM-only
+  state that `getRequiredProtocol()` (pulses.cpp, one guarded line) answers with
+  `PROTOCOL_CHANNELS_NONE`, so the pulses code deinits and powers down the modules exactly as
+  for RF OFF, and re-inits them when the state clears. `carRfReturn()` / `carPeriodic()` bring
+  the signal back only with the trigger inside the car's neutral band, after 15 s at the most
+  whatever the screen does; the Drive page's top line shows the state meanwhile.
 - Ranges may use the enums (`CAR_KEY_COUNT - 1`, `CAR_KNOB_COUNT - 1`, `CAR_AUX_SRC_MAX`): the
   table is only expanded with ranges after the header.
 
@@ -153,7 +163,8 @@ Conflicts are usually in the few EdgeTX files with `CAR_FORK` blocks: keep both 
 | 27 | CAR SETUP in five groups with unused equipment hidden; a baseline per profile (save / restore the tuning, calibration kept apart); warnings on the top line over adjustment feedback (bottom strip); optional knob pickup with a direction arrow; resumable setup wizard (pending / configured / verified, Continue setup, failsafe check across a power cycle) | Done |
 | 28 | Fixes: copying another model's setup starts the setup checks over; a verified check is undone when what it checked changes later (sub-trim, reverse, end points, PPM centre, channel, the radio's failsafe); baselines hold the values the car uses and a restore holds knob-set values until the knob reaches them (also with pickup off); a knob's value saved half a second after it rests | Done |
 | 29 | Knobs on EdgeTX's inputs: steering D/R and expo, forward and brake rate become the input's weight or expo (as on MDL > Inputs, the whole knob travel), found there when set by hand; the other knob jobs stay car functions | Done |
-| 30 | Testing on a real MT12 and car; first release | To do |
-| 31 | Translated strings | Not planned for now |
+| 30 | Knobs pick their line when turned (Knobs, Racing mode); only real pots listed (MT12: S1, S2, also in Companion); setup wizard: a receiver step (verified by telemetry, bind from the screen, manual confirm with telemetry off, NO RECEIVER on the steps that need it) and a failsafe check that cuts the signal for 5 s with the radio on (link drop confirmed, back only at neutral) | Done |
+| 31 | Testing on a real MT12 and car; first release | To do |
+| 32 | Translated strings | Not planned for now |
 
 Not planned: touch-screen features, motion steering, brand-specific servo/ESC programming.

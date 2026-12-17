@@ -234,7 +234,10 @@ share a channel with each other, and the brightest wins.
   says the value once the key is still; `/SOUNDS/<lang>/car/abs_on.wav` etc. are played if you
   add them).
 - **Knobs** (CAR SETUP > Driver controls > Knobs): each pot gets one job. Only inputs that are
-  pots or sliders can be knobs (on the MT12: S1 and S2), and two knobs can't share a job.
+  pots or sliders can be knobs and only those are listed (on the MT12: S1 and S2), and two
+  knobs can't share a job. **Turn a knob and its line is picked** (a turn of more than 5 %;
+  not while you edit a value), so you don't have to look for it; the Racing mode screen does
+  the same with the knob lock lines.
   - **ST D/R, ST expo, Fwd rate, Brake rate** are set up on EdgeTX's own inputs, as you would
     on MDL > Inputs by hand: the knob becomes the steering input's **weight** (D/R) or
     **expo**, or the weight of the throttle input's forward or brake line (the throttle input
@@ -426,8 +429,18 @@ Aux 1..4), a **mode** and three positions:
 
 - **Create model** asks the car type, applies its template (main screen, channel names,
   presets such as 4WS on CH3 for a crawler or a gyro on CH3 for a drift car), then starts the
-  **setup wizard**: steering direction, centre and end points, throttle direction, ESC
-  calibration and failsafe, one step per screen with the roller.
+  **setup wizard**: receiver, steering direction, centre and end points, throttle direction,
+  ESC calibration and failsafe, one step per screen with the roller.
+- **Receiver** (the first step): as soon as the radio gets the receiver's telemetry the step
+  says *Receiver connected* with the link quality, verifies itself and moves on (the step is
+  also verified by itself whenever the receiver connects, wizard open or not). Not seen yet:
+  switch the car on. Not bound: power the receiver on and off 3 times (its LED blinks twice),
+  then **Bind** (ExpressLRS 3.4 or later binds from this screen; otherwise bind in Model setup
+  or the ExpressLRS Lua), or give the radio and the receiver the same binding phrase. With
+  telemetry off (ExpressLRS Telem Ratio Off) the radio can't see the receiver: pick **Wheels
+  move** once the wheels respond. While the radio sees no receiver (and you didn't confirm it),
+  the steering, throttle and ESC steps show **NO RECEIVER** in the title: the wheels can't move
+  yet.
 - The wizard **remembers each step**: *pending*, *configured* (set but not checked, such
   as a channel just reversed: the step asks again) or *verified* (you saw it work). EXIT
   ("later") keeps everything; CAR SETUP then shows **Continue setup** under the car type, and
@@ -440,27 +453,40 @@ Aux 1..4), a **mode** and three positions:
   **Continue setup** offered: a new sub-trim undoes the centre check; reversing the steering
   undoes its direction and end points (the centre too if it has a sub-trim); a throttle end
   point undoes the ESC calibration; the throttle's PPM centre or sub-trim, or the radio's own
-  failsafe for the throttle channel, undo the failsafe check. Trims and car settings are not
-  calibration and change nothing here. The radio can't see a different receiver: after binding
-  another one, check the failsafe again.
-- **Failsafe check**: *Check now*, switch the radio off and watch the motor. When the radio is
-  switched on again (on this model), the wizard comes back by itself and asks whether the
-  motor stopped. *No* explains where to set the failsafe (the receiver, ELRS Lua), then checks
-  again; *Later* leaves it pending.
+  failsafe for the throttle channel, undo the failsafe check; another RF module or receiver
+  number in Model setup undoes the receiver step. Trims and car settings are not calibration
+  and change nothing here. After binding another receiver, check the failsafe again.
+- **Failsafe check** (wheels up, motor on): *Check now*, then pull a little throttle and hold
+  it so the wheels spin. After 3 seconds the radio **cuts the signal for 5 seconds**: the RF
+  module powers down, as with Internal RF OFF, but the radio and the wizard stay on and the
+  model is not changed. The wheels must stop. The wizard checks that the receiver really lost
+  the link and that you held some throttle (with neither, the check shows nothing and it says
+  so). The signal comes back **only with the trigger at neutral** (*let go of the trigger*), so
+  the car can't drive off when the link returns; then, with the receiver connected again, it
+  asks whether the wheels stopped. *No* explains where to set the failsafe (the receiver's web
+  page or the ExpressLRS Lua), then *Check again*; *Later* leaves it pending. EXIT during the
+  check ends it (the signal back at neutral), and whatever happens the signal is off for 15
+  seconds at most. Left during the check, the Drive page's top line says *NO SIGNAL (CHECK)*,
+  then *LET GO OF THE TRIGGER*. The check needs the receiver: until the radio sees it (or you
+  confirmed it with Wheels move), the step offers *Receiver* instead.
 - **Copy from model** (CAR SETUP > Model tools): copies another model's car type and car
   settings (not its servo reverse, sub-trim, end points or mixes). The setup checks were the
   other car's, so this model's setup wizard steps start over as pending and CAR SETUP offers
-  **Continue setup**: check this car's steering, throttle, ESC and failsafe.
+  **Continue setup**: check this car's receiver, steering, throttle, ESC and failsafe.
 - The **model list** shows each model's car type on the right (RACE / BASH / CRAWL / DRIFT).
   ENTER > **Sort by car type** groups the models and keeps their order within each type.
 - The model menu is reordered for cars: Select, Setup, **Car Setup**, Drive modes, Telemetry,
   Display, then Inputs, Mixes, Outputs, Curves, Logical switches, Special functions, Scripts.
 
-| Wizard start | Centre the steering | Left end |
+| Wizard start | Receiver: not seen yet | Receiver connected |
 |---|---|---|
-| ![Wizard 1](docs/car/wizard-1.png) | ![Wizard 3](docs/car/wizard-3.png) | ![Wizard 4](docs/car/wizard-4.png) |
-| **Failsafe: radio off now** | **Back on** | **Coming back later** |
-| ![Wizard, failsafe check](docs/car/wizard-8-check.png) | ![Wizard, after switching on](docs/car/wizard-8-back.png) | ![Wizard, steps and states](docs/car/wizard-overview.png) |
+| ![Wizard 1](docs/car/wizard-1.png) | ![Wizard, receiver](docs/car/wizard-2.png) | ![Wizard, receiver connected](docs/car/wizard-2-ok.png) |
+| **Centre the steering** | **No receiver** | **Failsafe: a little throttle** |
+| ![Wizard, centre](docs/car/wizard-4.png) | ![Wizard, no receiver](docs/car/wizard-3-norx.png) | ![Wizard, hold a little throttle](docs/car/wizard-9-arm.png) |
+| **Failsafe: no signal** | **Let go of the trigger** | **Did the wheels stop?** |
+| ![Wizard, no signal](docs/car/wizard-9-off.png) | ![Wizard, let go](docs/car/wizard-9-return.png) | ![Wizard, question](docs/car/wizard-9-question.png) |
+| **They didn't** | **Coming back later** | **Drive page during the check** |
+| ![Wizard, set the failsafe](docs/car/wizard-9-fix.png) | ![Wizard, steps and states](docs/car/wizard-overview.png) | ![Drive page, no signal](docs/car/nosignal-drive.png) |
 
 ---
 

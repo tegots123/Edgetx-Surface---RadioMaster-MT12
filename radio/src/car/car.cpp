@@ -271,13 +271,14 @@ void carSettingsCopyFrom(uint8_t carType, const char * text)
 // ---- setup wizard progress: a state per step, and for a verified step a
 // signature of what the driver checked
 
-static_assert(offsetof(CarSettings, wizSig7) - offsetof(CarSettings, wizSig1) ==
-                6 * sizeof(int16_t), "wizard signatures in a row");
+static_assert(offsetof(CarSettings, wizSig8) - offsetof(CarSettings, wizSig1) ==
+                (CAR_WIZ_STEPS - 1) * sizeof(int16_t), "wizard signatures in a row");
 
 static int16_t & wizSig(uint8_t step) { return (&carSettings.wizSig1)[step]; }
 
 uint8_t carWizardState(uint8_t step)
 {
+  if (step == CAR_WIZ_RECEIVER) return carSettings.wizRx;
   return step < CAR_WIZ_STEPS ? (carSettings.wizState >> (2 * step)) & 3 : CAR_WIZ_PENDING;
 }
 
@@ -306,8 +307,21 @@ static int16_t wizardSignature(uint8_t step)
     }
   };
   mix(step);
-  mix(ch);
-  if (ch >= 1 && ch <= MAX_OUTPUT_CHANNELS) {
+  if (step == CAR_WIZ_RECEIVER) {
+    // the receiver: how the radio talks to it (each RF module's type,
+    // protocol and receiver number), not its power or telemetry settings
+    for (uint8_t m = 0; m < NUM_MODULES; m++) {
+      const ModuleData & md = g_model.moduleData[m];
+      mix(md.type);
+      if (md.type == MODULE_TYPE_NONE) continue;
+      mix(md.subType);
+      mix(g_model.header.modelId[m]);
+      if (md.type == MODULE_TYPE_MULTIMODULE) mix(md.raw[0]);   // its RF protocol
+    }
+  } else {
+    mix(ch);
+  }
+  if (step != CAR_WIZ_RECEIVER && ch >= 1 && ch <= MAX_OUTPUT_CHANNELS) {
     const LimitData * ld = limitAddress(ch - 1);
     const int32_t sign = ld->revert ? -1 : 1;
     const int32_t ofs = limitCode(ld->offset, sign * LIMIT_OFS(ld));
@@ -356,11 +370,16 @@ static int16_t wizardSignature(uint8_t step)
 void carWizardSetState(uint8_t step, uint8_t state)
 {
   if (step >= CAR_WIZ_STEPS) return;
-  const int shift = 2 * step;
-  const int16_t v = (carSettings.wizState & ~(3 << shift)) | ((state & 3) << shift);
   const int16_t sig = state == CAR_WIZ_VERIFIED ? wizardSignature(step) : 0;
-  if (v == carSettings.wizState && sig == wizSig(step)) return;
-  carSettings.wizState = v;
+  if (step == CAR_WIZ_RECEIVER) {
+    if (carSettings.wizRx == (state & 3) && sig == wizSig(step)) return;
+    carSettings.wizRx = state & 3;
+  } else {
+    const int shift = 2 * step;
+    const int16_t v = (carSettings.wizState & ~(3 << shift)) | ((state & 3) << shift);
+    if (v == carSettings.wizState && sig == wizSig(step)) return;
+    carSettings.wizState = v;
+  }
   wizSig(step) = sig;
   carSettingsChanged();
 }
@@ -368,20 +387,31 @@ void carWizardSetState(uint8_t step, uint8_t state)
 void carWizardRestart()
 {
   carSettings.wizState = 0;
+  carSettings.wizRx = 0;
   carSettings.wizFlags = 0;
   for (uint8_t s = 0; s < CAR_WIZ_STEPS; s++) wizSig(s) = 0;
   carSettingsChanged();
 }
 
 // a verified step whose channel or output changed since the driver checked
-// it (Servos, Outputs, Companion...): configured again, Continue setup
+// it (Servos, Outputs, Companion...): configured again, Continue setup.
+// The receiver step: verified whenever the radio gets its telemetry.
 static void checkWizardSteps()
 {
-  if (!(carSettings.wizState & 0x2aaa)) return;   // nothing verified
+  if (TELEMETRY_STREAMING()) {
+    if (carSettings.wizFlags & CAR_WIZ_RX_BY_HAND) {   // the radio sees it now
+      carSettings.wizFlags &= ~CAR_WIZ_RX_BY_HAND;
+      carSettingsChanged();
+    }
+    // (also after a change of the RF setup: the link shows it still works)
+    carWizardSetState(CAR_WIZ_RECEIVER, CAR_WIZ_VERIFIED);
+  }
+  if (!(carSettings.wizState & 0x2aaa) && carSettings.wizRx != CAR_WIZ_VERIFIED) return;
   bool undone = false;
   for (uint8_t s = 0; s < CAR_WIZ_STEPS; s++) {
     if (carWizardState(s) != CAR_WIZ_VERIFIED || wizSig(s) == wizardSignature(s)) continue;
     carWizardSetState(s, CAR_WIZ_CONFIGURED);
+    if (s == CAR_WIZ_RECEIVER) carSettings.wizFlags &= ~CAR_WIZ_RX_BY_HAND;
     undone = true;
   }
   if (undone && !(carSettings.wizFlags & CAR_WIZ_RUNNING)) {
@@ -446,6 +476,7 @@ void carSettingsLoad(bool fromModelFile)
   carLapsReset();
   carResetState();
   carWarningsClear();
+  carRfReturn();   // a failsafe check in progress ends (back at neutral)
 
   UserData * ud = g_model.getUserData("car");
   if (!ud) {
@@ -525,6 +556,8 @@ void carSettingsLoad(bool fromModelFile)
     carSettingsChanged();   // saved again without the old keys
   }
   knobJobsLoaded();
+  // earlier builds checked the failsafe by switching the radio off and on
+  carSettings.wizFlags &= ~CAR_WIZ_OLD_FAILSAFE;
   carResetState();
 }
 
@@ -1962,6 +1995,39 @@ static void showPopupNum(const char * label, int v, const char * unit)
 void carShowPopup(const char * label, const char * value) { showPopup(label, value); }
 void carPopupHide() { popupUntil = 0; }
 
+// ---- the signal off for the failsafe check (RAM only, never saved)
+static volatile uint8_t rfState = CAR_RF_ON;
+static uint32_t rfOffAt = 0;
+static constexpr uint32_t RF_OFF_MAX_MS = 15000;   // whatever the screen does
+
+bool carTriggerAtNeutral() { return abs(getValue(triggerSource())) <= NEUTRAL_BAND; }
+
+void carRfOff()
+{
+  rfOffAt = carClockMs();
+  rfState = CAR_RF_OFF;
+}
+
+void carRfReturn()
+{
+  if (rfState == CAR_RF_OFF) rfState = CAR_RF_RETURN;
+  if (rfState == CAR_RF_RETURN && carTriggerAtNeutral()) rfState = CAR_RF_ON;
+}
+
+uint8_t carRfState() { return rfState; }
+bool carRfSilenced() { return rfState != CAR_RF_ON; }
+
+#if defined(SIMU)
+void carRfReset() { rfState = CAR_RF_ON; }
+#endif
+
+// carPeriodic: off for 15 s at most, then back once the trigger is at rest
+static void checkRf()
+{
+  if (rfState == CAR_RF_OFF && carClockMs() - rfOffAt >= RF_OFF_MAX_MS) rfState = CAR_RF_RETURN;
+  if (rfState == CAR_RF_RETURN && carTriggerAtNeutral()) rfState = CAR_RF_ON;
+}
+
 // ---- warnings: they stay up while their alarm holds, whatever feedback
 // comes in meanwhile
 enum CarWarningId : uint8_t { CAR_WARN_BATT, CAR_WARN_RX, CAR_WARN_TEMP, CAR_WARN_COUNT };
@@ -1978,6 +2044,9 @@ static void raiseWarning(uint8_t id, const char * label, const char * value)
 
 const char * carWarningText()
 {
+  // the signal off (failsafe check) comes first: the car has no control
+  if (rfState == CAR_RF_RETURN) return "LET GO OF THE TRIGGER";
+  if (rfState == CAR_RF_OFF) return "NO SIGNAL (CHECK)";
   const uint32_t now = carClockMs();
   uint8_t active[CAR_WARN_COUNT], n = 0;
   for (uint8_t i = 0; i < CAR_WARN_COUNT; i++)
@@ -3437,6 +3506,7 @@ void carPeriodic()
   uint32_t now = carClockMs();
 
   scanInputJobs();   // knobs on the inputs: set here or by hand on MDL > Inputs
+  checkRf();         // the failsafe check's signal: back at neutral
   checkWizardSteps();
   if (carSettingsDirty) {
     carSettingsDirty = false;
