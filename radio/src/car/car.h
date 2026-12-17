@@ -684,6 +684,7 @@ void carLapText(uint8_t module, const char * text);
 // in Auto, FM text is only noted while AUX lap text came in the last 3 s.
 bool carLapsNoLink();            // the AUX port says: no trackside link
 const char * carLapInputText();  // what the lap input gets now (setup screen)
+const char * carSidePinText();    // TEST build: the side AUX socket (S pin)
 void carLapsClear();
 // laps, pending lap events and the "first text" state (model load, tests)
 void carLapsReset();

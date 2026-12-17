@@ -942,10 +942,16 @@ static bool knobsFilter(const CarRow & r)
 
 static const char * const lapSourceNames[] = {"Auto", "AUX port", "Telemetry", "Lap button"};
 static const char * liveLapInput() { return carLapInputText(); }
+#if defined(RADIO_MT12) && !defined(SIMU)   // TEST build: the side AUX socket
+static const char * liveSidePin() { return carSidePinText(); }
+#endif
 
 static const CarRow rowsLaps[] = {
   {ROW_CHOICE, "Lap source", C(lapSrc), 0, 3, 0, nullptr, nullptr, lapSourceNames},
   {ROW_LIVE,   "Input", nullptr, 0, 0, 0, nullptr, nullptr, nullptr, liveLapInput},
+#if defined(RADIO_MT12) && !defined(SIMU)
+  {ROW_LIVE,   "S pin", nullptr, 0, 0, 0, nullptr, nullptr, nullptr, liveSidePin},
+#endif
   {ROW_NUM,    "Lap target", C(lapTarget), 0, 9999, 2, "s", "OFF"},
   {ROW_CHOICE, "Big timer", C(bigTimer), 0, 3, 0, nullptr, nullptr, carBigTimerNames},
   {ROW_ONOFF,  "Lap voice", C(lapVoice), 0, 1},
@@ -962,6 +968,9 @@ static bool lapsFilter(const CarRow & r)
   if (r.field == C(lapSw) || r.field == C(lapMin))
     return src == CAR_LAPS_AUTO || src == CAR_LAPS_BUTTON;
   if (r.live == liveLapInput) return src != CAR_LAPS_BUTTON;
+#if defined(RADIO_MT12) && !defined(SIMU)
+  if (r.live == liveSidePin) return src == CAR_LAPS_AUX || src == CAR_LAPS_AUTO;
+#endif
   return true;
 }
 

@@ -2895,11 +2895,129 @@ static void auxByteIn(uint8_t c, uint32_t now)
   }
 }
 
+// ---- TEST BUILD: the side AUX socket (S pin = PB0, the servo-test port).
+// EdgeTX's AUX1 is an internal header; the socket on the side only reaches
+// PB0, which has no UART. This test reads 115200 8N1 on PB0 in software:
+// every edge is timed with the cycle counter (EXTI0), the bits are rebuilt
+// here and the bytes go to the same line reader as the AUX port.
+#if defined(RADIO_MT12) && !defined(SIMU)
+#define CAR_SIDE_PORT_TEST
+#include "board_common.h"
+
+static constexpr uint16_t SIDE_Q = 512;     // queued edges (power of 2)
+static volatile uint32_t sideQ[SIDE_Q];     // cycle count, bit 0 = level after the edge
+static volatile uint16_t sideW = 0, sideR = 0;
+static volatile uint32_t sideEdges = 0;
+static bool sideOn = false;
+static bool sideActive = false;   // inside a byte
+static uint8_t sideNext = 0;      // next bit to sample: 0 start .. 9 stop
+static uint8_t sideLevel = 1;     // the line since the last edge
+static uint16_t sideBits = 0;
+static uint32_t sideStart = 0;    // the start bit's falling edge
+static uint32_t sideBit = 0;      // cycles per bit
+static uint32_t sideBytes = 0, sideBad = 0;
+static uint32_t sideSecAt = 0, sideSecE = 0, sideSecB = 0, sideSecX = 0;
+static uint32_t sideE0 = 0, sideB0 = 0, sideX0 = 0;
+
+extern "C" void EXTI0_IRQHandler()
+{
+  const uint32_t t = DWT->CYCCNT;
+  EXTI->PR = 1u;   // line 0
+  const uint32_t e = (t & ~1u) | (GPIOB->IDR & 1u);
+  const uint16_t w = sideW, n = (w + 1) & (SIDE_Q - 1);
+  if (n != sideR) {
+    sideQ[w] = e;
+    sideW = n;
+  }
+  sideEdges = sideEdges + 1;
+}
+
+static void sideInit()
+{
+  sideBit = SystemCoreClock / 115200;
+  RCC->AHB1ENR |= RCC_AHB1ENR_GPIOBEN;
+  RCC->APB2ENR |= RCC_APB2ENR_SYSCFGEN;
+  GPIOB->MODER &= ~3u;                          // PB0: input
+  GPIOB->PUPDR = (GPIOB->PUPDR & ~3u) | 1u;     // pull-up: a UART idles high
+  SYSCFG->EXTICR[0] = (SYSCFG->EXTICR[0] & ~0xFu) | 1u;   // EXTI0 from port B
+  EXTI->RTSR |= 1u;
+  EXTI->FTSR |= 1u;
+  EXTI->PR = 1u;
+  EXTI->IMR |= 1u;
+  NVIC_SetPriority(EXTI0_IRQn, 2);
+  NVIC_EnableIRQ(EXTI0_IRQn);
+  sideOn = true;
+}
+
+// the bits whose middle is before t were at sideLevel
+static void sideFill(uint32_t t, uint32_t nowMs)
+{
+  while (sideNext < 10 &&
+         (int32_t)(t - (sideStart + sideNext * sideBit + sideBit / 2)) > 0) {
+    if (sideLevel) sideBits |= 1u << sideNext;
+    sideNext++;
+  }
+  if (sideNext < 10) return;
+  sideActive = false;
+  if (!(sideBits & 1u) && (sideBits & (1u << 9))) {   // start 0, stop 1
+    sideBytes++;
+    auxByteIn((uint8_t)(sideBits >> 1), nowMs);
+  } else {
+    sideBad++;
+  }
+}
+
+static void readSidePort(uint32_t nowMs)
+{
+  if (!sideOn) sideInit();
+  const uint32_t now = DWT->CYCCNT;   // every edge before this is queued
+  while (sideR != sideW) {
+    const uint32_t e = sideQ[sideR];
+    const uint32_t t = e & ~1u;
+    if ((int32_t)(t - now) > 0) break;
+    sideR = (sideR + 1) & (SIDE_Q - 1);
+    const uint8_t level = e & 1u;
+    if (sideActive) sideFill(t, nowMs);
+    if (!sideActive && !level) {   // falling edge: a start bit
+      sideActive = true;
+      sideStart = t;
+      sideNext = 0;
+      sideBits = 0;
+    }
+    sideLevel = level;
+  }
+  if (sideActive) sideFill(now, nowMs);   // no edge since: the line stayed
+  if (nowMs - sideSecAt >= 1000) {
+    sideSecAt = nowMs;
+    const uint32_t e = sideEdges;
+    sideSecE = e - sideE0;
+    sideSecB = sideBytes - sideB0;
+    sideSecX = sideBad - sideX0;
+    sideE0 = e;
+    sideB0 = sideBytes;
+    sideX0 = sideBad;
+  }
+}
+
+// edges, good bytes and bad bytes in the last second
+const char * carSidePinText()
+{
+  static char buf[24];
+  if (!sideEdges) return "no signal";
+  snprintf(buf, sizeof(buf), "%lue %luB %lubad", (unsigned long)sideSecE,
+           (unsigned long)sideSecB, (unsigned long)sideSecX);
+  return buf;
+}
+#endif
+
 // carTimingTick: the lines that came in (only while the lap source takes the
 // AUX port: otherwise a Lua script may use it)
 static void readAuxLaps(uint32_t now)
 {
   if (!lapsFrom(CAR_LAPS_AUX)) return;
+#if defined(CAR_SIDE_PORT_TEST)
+  readSidePort(now);
+#endif
   const int port = serialGetModePort(UART_MODE_LUA);
   void * ctx = nullptr;
   const etx_serial_driver_t * drv = nullptr;
@@ -2931,6 +3049,14 @@ const char * carLapInputText()
   const uint8_t src = carSettings.lapSrc;
   if (src == CAR_LAPS_BUTTON) return "lap button";
   if (src != CAR_LAPS_TELEM) {
+#if defined(CAR_SIDE_PORT_TEST)   // the side socket needs no LUA port
+    if (auxSeen && now - auxLineAt < AUX_FRESH_MS) {
+      if (auxNoLink) return "AUX: no trackside";
+      snprintf(buf, sizeof(buf), "AUX %s", lastLapText[EZ_AUX]);
+      return buf;
+    }
+    if (src == CAR_LAPS_AUX) return "AUX: nothing";
+#else
     if (serialGetModePort(UART_MODE_LUA) < 0) {
       if (src == CAR_LAPS_AUX) return "AUX1 not LUA";
     } else if (auxSeen && now - auxLineAt < AUX_FRESH_MS) {
@@ -2940,6 +3066,7 @@ const char * carLapInputText()
     } else if (src == CAR_LAPS_AUX) {
       return "AUX: nothing";
     }
+#endif
   }
   if (lapTextPrimed[EZ_TELEM] && TELEMETRY_STREAMING()) {
     snprintf(buf, sizeof(buf), "FM %s", lastLapText[EZ_TELEM]);
