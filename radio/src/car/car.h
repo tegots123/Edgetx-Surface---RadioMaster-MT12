@@ -19,7 +19,8 @@
 //    With default settings it changes nothing.
 //  - Track keys: trims T1..T5 can be mapped to car functions; the new
 //    value pops up on the main screen.
-//  - EasyLap: lap times from the trackside CRSF "flight mode" text.
+//  - EasyLap: lap times from the trackside, as CRSF "flight mode" text
+//    (telemetry) or "EZ <text>" lines on the AUX port; or a lap button.
 
 #pragma once
 
@@ -188,7 +189,9 @@
   X(kn4Max,     "n4b", -100, 100, 100)          \
   /* laps, racing mode, alarms */               \
   X(bigTimer,   "btm", 0, 3, 0)                 \
-  /* lap key / switch (laps without EasyLap), shortest lap (0.1 s) */ \
+  /* where laps come from (CarLapSource); lap key / switch (laps */ \
+  /* without EasyLap), shortest lap (0.1 s) */  \
+  X(lapSrc,     "lsr", 0, 3, 0)                 \
   X(lapSw,      "lsw", -512, 512, 0)            \
   X(lapMin,     "lmn", 10, 600, 30)             \
   /* race timer: length (15 s units, 0 = off), start (0 throttle, 1 run */ \
@@ -664,8 +667,23 @@ struct CarLapState {
 };
 extern CarLapState carLaps;
 
+// where laps come from (CAR SETUP > Laps > Lap source)
+enum CarLapSource {
+  CAR_LAPS_AUTO,     // EasyLap from either link (the AUX port first), and the lap button
+  CAR_LAPS_AUX,      // EasyLap lines on the AUX port only
+  CAR_LAPS_TELEM,    // EasyLap text in telemetry (the FM sensor) only
+  CAR_LAPS_BUTTON,   // the lap switch or a trim set to Lap only
+};
+
 // called from the CRSF telemetry parser with the flight mode text
 void carLapText(uint8_t module, const char * text);
+// EasyLap on the AUX port: an ESP32 next to the radio writes "EZ <text>"
+// lines at 115200 baud (SYS > Hardware > Serial port: AUX1 = LUA), the same
+// texts as the FM sensor; "EZ NOLINK" when it hears no trackside. The radio
+// reads them itself (carPeriodic) while the lap source takes the AUX port;
+// in Auto, FM text is only noted while AUX lap text came in the last 3 s.
+bool carLapsNoLink();            // the AUX port says: no trackside link
+const char * carLapInputText();  // what the lap input gets now (setup screen)
 void carLapsClear();
 // laps, pending lap events and the "first text" state (model load, tests)
 void carLapsReset();

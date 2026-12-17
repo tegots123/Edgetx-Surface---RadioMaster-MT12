@@ -940,7 +940,12 @@ static bool knobsFilter(const CarRow & r)
   return job != CAR_KNOB_NONE && !carKnobIsInputJob(job);
 }
 
+static const char * const lapSourceNames[] = {"Auto", "AUX port", "Telemetry", "Lap button"};
+static const char * liveLapInput() { return carLapInputText(); }
+
 static const CarRow rowsLaps[] = {
+  {ROW_CHOICE, "Lap source", C(lapSrc), 0, 3, 0, nullptr, nullptr, lapSourceNames},
+  {ROW_LIVE,   "Input", nullptr, 0, 0, 0, nullptr, nullptr, nullptr, liveLapInput},
   {ROW_NUM,    "Lap target", C(lapTarget), 0, 9999, 2, "s", "OFF"},
   {ROW_CHOICE, "Big timer", C(bigTimer), 0, 3, 0, nullptr, nullptr, carBigTimerNames},
   {ROW_ONOFF,  "Lap voice", C(lapVoice), 0, 1},
@@ -948,6 +953,17 @@ static const CarRow rowsLaps[] = {
   {ROW_SW,     "Lap switch", C(lapSw), 0, 0},
   {ROW_NUM,    "Shortest lap", C(lapMin), 10, 600, 1, "s"},
 };
+
+// the lap switch and its shortest lap only where the button makes laps; what
+// comes in only where EasyLap does
+static bool lapsFilter(const CarRow & r)
+{
+  const uint8_t src = carSettings.lapSrc;
+  if (r.field == C(lapSw) || r.field == C(lapMin))
+    return src == CAR_LAPS_AUTO || src == CAR_LAPS_BUTTON;
+  if (r.live == liveLapInput) return src != CAR_LAPS_BUTTON;
+  return true;
+}
 
 static const char * const raceStartNames[] = {"Throttle", "Start line", "Switch"};
 
@@ -1224,12 +1240,17 @@ SCREEN(scrKnobs, "KNOBS", rowsKnobs, true, previewKnob, nullptr, knobsFilter, nu
        "the saved value stays until the knob reaches it (an arrow shows which way to turn). "
        "After Restore baseline every car-function knob holds the restored value until it "
        "reaches it.");
-SCREEN(scrLaps, "LAPS", rowsLaps, false, nullptr, nullptr, nullptr, nullptr,
-       "Laps come from EasyLap telemetry. Without EasyLap, a lap switch (or a trim set to Lap "
-       "in Track keys) marks each lap: the first press starts the run, presses closer than "
-       "the shortest lap are ignored. Laps are spoken; with a lap target, the difference to it. "
-       "Laps page > ENTER > Set target sets it from your best lap. Big timer: Timer 1, current "
-       "lap, whole run or race time left.");
+SCREEN(scrLaps, "LAPS", rowsLaps, false, nullptr, nullptr, lapsFilter, nullptr,
+       "Lap source: where the laps come from. AUX PORT: EasyLap lines from an ESP32 on the "
+       "AUX port (SYS > Hardware > Serial port: AUX1 = LUA; the radio reads them itself, so "
+       "remove ezlap.lua). TELEMETRY: EasyLap text from a trackside ELRS receiver (the FM "
+       "sensor). LAP BUTTON: the lap switch below, or a trim set to Lap in Track keys: the "
+       "first press starts the run, presses closer than the shortest lap are ignored. AUTO: "
+       "all of them, the AUX port first (FM text only counts after 3 s without AUX laps). "
+       "Input: what came in last (AUX: no trackside = the ESP32 hears no trackside). Laps "
+       "are spoken; with a lap target, the difference to it. Laps page > ENTER > Set target "
+       "sets it from your best lap. Big timer: Timer 1, current lap, whole run or race time "
+       "left.");
 SCREEN(scrRace, "RACE TIMER", rowsRace, false, nullptr, nullptr, raceFilter, nullptr,
        "A count-down for heats and finals. It starts on the first throttle, the first lap or a "
        "switch, calls each minute, 30 s and the last 10 s. At time up you finish the lap you "
@@ -3266,10 +3287,17 @@ static void sumKnobs(char * b, size_t n)
     if (k[i]) len += snprintf(b + len, n - len, "S%d ", i + 1);
 }
 
+// the lap source when it is not Auto, then the target (or the lap switch)
 static void sumLaps(char * b, size_t n)
 {
-  if (carSettings.lapTarget) snprintf(b, n, "Tgt %d.%02ds", carSettings.lapTarget / 100, carSettings.lapTarget % 100);
+  static const char * const src[] = {"", "AUX ", "FM ", ""};
+  const int t = carSettings.lapTarget;
+  const char * pre = src[carSettings.lapSrc & 3];
+  if (t) snprintf(b, n, "%sTgt %d.%02ds", pre, t / 100, t % 100);
+  else if (carSettings.lapSrc == CAR_LAPS_AUX) snprintf(b, n, "AUX port");
+  else if (carSettings.lapSrc == CAR_LAPS_TELEM) snprintf(b, n, "telemetry");
   else if (carSettings.lapSw != SWSRC_NONE) snprintf(b, n, "Sw %s", swText(carSettings.lapSw));
+  else if (carSettings.lapSrc == CAR_LAPS_BUTTON) snprintf(b, n, "lap button");
   else snprintf(b, n, "no target");
 }
 

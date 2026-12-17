@@ -340,16 +340,29 @@ ABS, traction, gyro gains and lap target. Everything else (channels, lights, aux
 
 ## Laps, race timer and run summary
 
-**Laps from EasyLap** (no Lua script needed): the firmware reads the trackside text (`EZ WAIT`,
-`L0 START`, `L12 23.456`) from the CRSF flight-mode sensor. With ELRS on both modules, telemetry
-from the external (trackside) module is ignored, so car voltage and link quality come from the
-car, and lap text is only taken from the trackside module. Lap messages lost on the way are
-noticed from the lap numbers: the Laps page shows **N MISSED** and the average uses the laps
-received.
+**Where laps come from** (CAR SETUP > Race & runs > Laps > **Lap source**):
 
-**Laps without EasyLap**: a lap switch (CAR SETUP > Laps) or a trim set to **Lap** marks each
-lap. The first press starts the run; presses closer than the *shortest lap* are ignored. EasyLap
-and the lap key can both be set; use whichever the track has.
+- **Telemetry**: EasyLap text from a trackside ELRS receiver (`EZ WAIT`, `L0 START`,
+  `L12 23.456` in the CRSF flight-mode sensor, FM). With ELRS on both modules, telemetry from the
+  external (trackside) module is ignored, so car voltage and link quality come from the car, and
+  lap text is only taken from the trackside module.
+- **AUX port**: the same texts from an ESP32 next to the radio (the EZLap bridge, which hears the
+  trackside over ESP-NOW), as `EZ <text>` lines at 115200 baud. Set SYS > Hardware > Serial port:
+  **AUX1 = LUA**. The radio reads the lines itself (no Lua script; delete `ezlap.lua`, the two
+  would split the lines), and the car's own ELRS link keeps all its telemetry. When the ESP32
+  hears no trackside (`EZ NOLINK`), the Laps page says **NO TRACKSIDE** (or **NO LINK** under
+  the laps of the run) and the Drive page shows **NO LINK** in its lap block.
+- **Lap button**: a lap switch (on the same screen) or a trim set to **Lap** marks each lap. The
+  first press starts the run; presses closer than the *shortest lap* are ignored. With an
+  EasyLap source picked, a press only says where the laps come from.
+- **Auto** (the default): all of them. The AUX port comes first: while AUX lap text came in the
+  last 3 s, the FM text is only noted, and a lap that arrives on both links counts once.
+
+**Input** on the same screen shows what came in last (`AUX L12 23.456`, `AUX: no trackside`,
+`FM EZ WAIT`, `AUX1 not LUA`...). Only with the AUX port as a source (Auto or AUX port) does the
+radio read AUX1; with Telemetry or Lap button a Lua script can use the port. Lap messages lost on
+the way are noticed from the lap numbers: the Laps page shows **N MISSED** and the average uses
+the laps received.
 
 - Laps show on the Drive and Laps pages (up to 80 per run) with best, average and the difference
   to a lap target. Laps over 100 s (crawler courses) show as m:ss.t.

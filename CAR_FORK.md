@@ -31,6 +31,13 @@ every screen, is in the [README](README.md); how every function works is in the
 - Saved in the model file as User Data `car`: `key=value;` pairs, only values that differ from the
   default, switches by name (`SA2`, `!SB0`). Unknown keys are ignored on load (older/newer fork
   versions) and kept by Companion.
+- Laps: `lsr` (lap source: 0 Auto, 1 AUX port, 2 telemetry, 3 lap button). EasyLap text has
+  two links with their own priming and repeat filter (`lapTextFrom()`): the FM sensor
+  (`carLapText()` from crossfire.cpp) and the AUX port, read in `carTimingTick()` through
+  `serialGetPortCtx()` / the driver's `getByte` of the port in `UART_MODE_LUA`, only while the
+  lap source takes the AUX port (otherwise a Lua script may use it). In Auto the FM text is only
+  noted while AUX lap text came in the last 3 s; a lap number already recorded with the same
+  time is the other link's copy, not a new run.
 - Spoken messages: `carPromptNames` in `car.cpp` and `sdcard/car_prompts.csv` list the same
   files in the same order (a test checks it); CI makes the English voice files from the csv.
 - Track profiles: the settings in `CAR_PROFILED` have three values. `carSettings` holds the
@@ -167,7 +174,8 @@ Conflicts are usually in the few EdgeTX files with `CAR_FORK` blocks: keep both 
 | 29 | Knobs on EdgeTX's inputs: steering D/R and expo, forward and brake rate become the input's weight or expo (as on MDL > Inputs, the whole knob travel), found there when set by hand; the other knob jobs stay car functions | Done |
 | 30 | Knobs pick their line when turned (Knobs, Racing mode); only real pots listed (MT12: S1, S2, also in Companion); setup wizard: a receiver step (verified by telemetry, bind from the screen, manual confirm with telemetry off, NO RECEIVER on the steps that need it) and a failsafe check that cuts the signal for 5 s with the radio on (link drop confirmed, back only at neutral) | Done |
 | 31 | Main screen pages per model: Laps, Telemetry and Channels can be hidden (CAR SETUP > Driver controls > Pages, also in Companion); the roller, PAGE keys and page dots skip them | Done |
-| 32 | Testing on a real MT12 and car; first release | To do |
-| 33 | Translated strings | Not planned for now |
+| 32 | Lap source per model: Auto, AUX port, telemetry or lap button. EasyLap `EZ <text>` lines read from the AUX port in LUA mode (115200), `EZ NOLINK` shown as no trackside link; in Auto the FM text only counts after 3 s without AUX laps, and a lap from both links counts once | Done |
+| 33 | Testing on a real MT12 and car; first release | To do |
+| 34 | Translated strings | Not planned for now |
 
 Not planned: touch-screen features, motion steering, brand-specific servo/ESC programming.

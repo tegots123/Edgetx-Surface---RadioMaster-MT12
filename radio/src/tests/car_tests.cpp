@@ -969,6 +969,97 @@ TEST_F(CarTest, EasyLapOnlyFromTheTracksideModule)
   g_model.moduleData[EXTERNAL_MODULE].type = MODULE_TYPE_NONE;
 }
 
+// ---- EasyLap on the AUX port, and where laps come from (Lap source)
+
+extern void carAuxLapBytes(const char * bytes);
+
+TEST_F(CarTest, EasyLapOnTheAuxPort)
+{
+  g_eeGeneral.serialPort = UART_MODE_LUA;          // AUX1 = LUA
+  carTestClockMs = 10000;
+  EXPECT_STREQ(carLapInputText(), "nothing yet");
+  carAuxLapBytes("EZ EZ WAIT\n");                  // first line: only primes
+  EXPECT_TRUE(carLaps.seen);
+  EXPECT_TRUE(carLaps.waiting);
+  EXPECT_STREQ(carLapInputText(), "AUX EZ WAIT");
+  carAuxLapBytes("EZ L0 ST");                       // a line in pieces, CR LF ends
+  carAuxLapBytes("ART\r\n");
+  EXPECT_EQ(carLaps.runStartMs, carLaps.lastCrossMs);
+  carTestClockMs += 17000;
+  carAuxLapBytes("EZ L1 17.123\nEZ L1 17.123\n");   // repeated 4 times a second: once
+  EXPECT_EQ(carLaps.received, 1);
+  EXPECT_EQ(carLaps.bestMs, 17123u);
+  // not EasyLap, too long, or broken: nothing
+  carAuxLapBytes("hello\nEZ\nEZL2 1.0\nEZ L2 16.900 and a much longer line\n");
+  EXPECT_EQ(carLaps.received, 1);
+
+  // Auto: the same laps by telemetry (the FM sensor) only count without AUX laps
+  carLapText(EXTERNAL_MODULE, "L1 17.123");         // first FM text: noted
+  carLapText(EXTERNAL_MODULE, "L2 16.900");         // AUX laps came 0 s ago: noted
+  EXPECT_EQ(carLaps.received, 1);
+  carAuxLapBytes("EZ L2 16.900\n");                // the AUX port brings it
+  EXPECT_EQ(carLaps.received, 2);
+  carTestClockMs += 3100;                           // 3 s without AUX laps: FM counts
+  carLapText(EXTERNAL_MODULE, "L3 17.500");
+  EXPECT_EQ(carLaps.received, 3);
+  carAuxLapBytes("EZ L3 17.500\n");                // late from the AUX port: the same lap
+  EXPECT_EQ(carLaps.received, 3);
+  EXPECT_EQ(carLaps.total, 3);
+
+  // the ESP32 hears no trackside: said on the screens, laps stay
+  carAuxLapBytes("EZ NOLINK\n");
+  EXPECT_TRUE(carLapsNoLink());
+  EXPECT_STREQ(carLapInputText(), "AUX: no trackside");
+  EXPECT_EQ(carLaps.received, 3);
+  carAuxLapBytes("EZ L3 17.500\n");                // heard again
+  EXPECT_FALSE(carLapsNoLink());
+  carAuxLapBytes("EZ NOLINK\n");
+  carTestClockMs += 3100;                           // the ESP32 went quiet (unplugged)
+  EXPECT_FALSE(carLapsNoLink());
+
+  // AUX port only: telemetry text and the lap button don't make laps
+  carSettings.lapSrc = CAR_LAPS_AUX;
+  carTimingTick();
+  carLapText(EXTERNAL_MODULE, "L4 17.000");
+  EXPECT_EQ(carLaps.received, 3);
+  carManualLap();
+  EXPECT_EQ(carLaps.received, 3);
+  EXPECT_STREQ(carPopupValue(), "AUX PORT");
+  carPopupHide();
+  carAuxLapBytes("EZ L3 17.500\n");                // primes again after the change
+  carAuxLapBytes("EZ L4 16.800\n");
+  EXPECT_EQ(carLaps.received, 4);
+
+  // telemetry only: the AUX port is left to Lua scripts
+  carSettings.lapSrc = CAR_LAPS_TELEM;
+  carTimingTick();
+  carAuxLapBytes("EZ L5 16.700\n");
+  EXPECT_EQ(carLaps.received, 4);
+  EXPECT_STREQ(carLapInputText(), "FM: nothing");
+  carLapText(EXTERNAL_MODULE, "L4 16.800");         // primes
+  carLapText(EXTERNAL_MODULE, "L5 16.700");
+  EXPECT_EQ(carLaps.received, 5);
+
+  // the lap button only: no EasyLap at all
+  carSettings.lapSrc = CAR_LAPS_BUTTON;
+  carTimingTick();
+  carLapText(EXTERNAL_MODULE, "L6 16.600");
+  carLapText(EXTERNAL_MODULE, "L7 16.500");
+  EXPECT_EQ(carLaps.received, 5);
+  EXPECT_STREQ(carLapInputText(), "lap button");
+  carTestClockMs += 17000;
+  carManualLap();                                   // a press: a lap
+  EXPECT_EQ(carLaps.received, 6);
+
+  // AUX1 not in LUA mode: said where AUX is the source
+  carSettings.lapSrc = CAR_LAPS_AUX;
+  g_eeGeneral.serialPort = 0;
+  EXPECT_STREQ(carLapInputText(), "AUX1 not LUA");
+  carSettings.lapSrc = CAR_LAPS_AUTO;
+  carPopupHide();
+  carTestClockMs = 0;
+}
+
 // ---- the trackside (external) module's sensors don't replace the car's
 
 static int sensorIndex(const char * label)
@@ -3453,6 +3544,43 @@ TEST_F(CarTest, Screenshots)
   menuVerticalOffset = 0;
   carSettings.pageHide = 0;
 
+  // EasyLap from the AUX port: the Laps setup (what comes in), the Laps
+  // page and the Drive page while the ESP32 hears no trackside
+  {
+    const CarLapState savedLaps = carLaps;
+    g_eeGeneral.serialPort = UART_MODE_LUA;
+    carSettings.lapSrc = CAR_LAPS_AUX;
+    carTimingTick();
+    carAuxLapBytes("EZ L12 17.069\n");              // primes: shown, no lap (no log)
+    carLaps = savedLaps;                             // the laps of the other shots
+    for (int k = 0; k < carSetupItemCount(); k++) {
+      if (strcmp(carSetupItemLabel(k), "Laps")) continue;
+      lcdClear();
+      carSetupRunItem(k, EVT_ENTRY);
+      lcdClear();
+      carSetupRunItem(k, 0);
+      shot(dir, "setup_laps_aux");
+    }
+    carAuxLapBytes("EZ NOLINK\n");
+    lcdClear();
+    drawCarMainView(CAR_VIEW_LAPS);
+    shot(dir, "laps_nolink");
+    lcdClear();
+    drawCarMainView(CAR_VIEW_DRIVE);
+    shot(dir, "main_Race_nolink");
+    memset(&carLaps, 0, sizeof(carLaps));
+    lcdClear();
+    drawCarMainView(CAR_VIEW_LAPS);
+    shot(dir, "laps_notrackside");
+    carAuxLapBytes("EZ L12 17.069\n");             // heard again (for the next shots)
+    carLaps = savedLaps;
+    carSettings.lapSrc = CAR_LAPS_AUTO;
+    g_eeGeneral.serialPort = 0;
+    carTimingTick();
+    menuVerticalPosition = 0;
+    menuVerticalOffset = 0;
+  }
+
   // the Channels page with channels picked in CAR SETUP > Channels page:
   // eight in closer rows, twelve in screens of eight, the picker, the
   // crawler's Drive page, none picked
@@ -3965,11 +4093,13 @@ TEST_F(CarTest, Screenshots)
     }
     for (int k = 1; k < carSetupItemCount(); k++) {
       if (strcmp(carSetupItemLabel(k), "Laps")) continue;
+      carSettings.lapSrc = CAR_LAPS_BUTTON;    // laps from the lap button only
       lcdClear();
       menuVerticalPosition = 0;
       menuVerticalOffset = 0;
       carSetupRunItem(k, 0);
       shot(dir, "setup_laps_manual");
+      carSettings.lapSrc = CAR_LAPS_AUTO;
     }
 
     carLapsReset();

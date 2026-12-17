@@ -349,10 +349,13 @@ static void drawCarRacePage()
     carFormatLap(buf, carLaps.bestMs);
     drawLapLine(20, "BEST", buf);
   } else {
-    drawLapLine(12, "LAST", carLaps.waiting ? "WAIT" : "--.---");
+    drawLapLine(12, "LAST", carLapsNoLink() ? "NOLINK" : carLaps.waiting ? "WAIT" : "--.---");
     drawLapLine(20, "BEST", "--.---");
   }
-  if (carSettings.lapTarget > 0 && carLaps.count) {
+  if (carLapsNoLink() && carLaps.count) {
+    // the AUX port's ESP32 hears no trackside: no laps come in
+    lcdDrawText(73, 28, "NO LINK", SMLSIZE | INVERS);
+  } else if (carSettings.lapTarget > 0 && carLaps.count) {
     // last lap against the target (+ slower, - faster)
     int32_t d = (int32_t)(carLaps.laps[carLaps.count - 1].ms / 10) - carSettings.lapTarget;
     snprintf(buf, sizeof(buf), "%c%d.%02d", d < 0 ? '-' : '+', (int)(abs(d) / 100), (int)(abs(d) % 100));
@@ -773,9 +776,20 @@ static void drawCarLapsPage()
     coord_t y = 11 + r * 8;
     if (r >= L.count) {
       if (r == 0) {
-        bool manual = carSettings.lapSw != SWSRC_NONE || carKeyFor(CAR_KEY_LAP) >= 0;
-        lcdDrawText(2, y, L.seen ? (L.waiting ? "WAITING" : "NO LAPS") : (manual ? "NO LAPS" : "NO EASYLAP"), SMLSIZE);
-        if (!L.seen && manual) lcdDrawText(2, y + 8, "lap key: start", SMLSIZE);
+        // nothing yet: why, as the lap source sees it
+        const uint8_t src = carSettings.lapSrc;
+        const bool easyLap = src != CAR_LAPS_BUTTON;
+        const bool button = (src == CAR_LAPS_AUTO || src == CAR_LAPS_BUTTON) &&
+                            (carSettings.lapSw != SWSRC_NONE || carKeyFor(CAR_KEY_LAP) >= 0);
+        const char * text = "NO LAPS";
+        if (carLapsNoLink()) text = "NO TRACKSIDE";
+        else if (easyLap && L.seen) text = L.waiting ? "WAITING" : "NO LAPS";
+        else if (easyLap && !button) text = src == CAR_LAPS_AUX ? "NO AUX LAPS" : "NO EASYLAP";
+        lcdDrawText(2, y, text, SMLSIZE);
+        if (carLapsNoLink()) lcdDrawText(2, y + 8, "trackside off?", SMLSIZE);
+        else if (!L.seen && button) lcdDrawText(2, y + 8, "lap key: start", SMLSIZE);
+        else if (src == CAR_LAPS_BUTTON) lcdDrawText(2, y + 8, "no lap key set", SMLSIZE);
+        else if (!L.seen && src == CAR_LAPS_AUX) lcdDrawText(2, y + 8, carLapInputText(), SMLSIZE);
       }
       break;
     }
@@ -809,7 +823,10 @@ static void drawCarLapsPage()
   } else {
     lcdDrawText(79, 34, "--.---", SMLSIZE);
   }
-  if (L.missed) {
+  if (carLapsNoLink() && L.count) {
+    // the AUX port's ESP32 hears no trackside: laps can't come in
+    lcdDrawText(79, 43, "NO LINK", SMLSIZE | INVERS | BLINK);
+  } else if (L.missed) {
     // lap messages lost on the way: the run has gaps
     snprintf(buf, sizeof(buf), "%u MISSED", (unsigned)L.missed);
     lcdDrawText(79, 43, buf, SMLSIZE | INVERS);

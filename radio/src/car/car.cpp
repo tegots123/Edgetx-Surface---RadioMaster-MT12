@@ -17,6 +17,8 @@
 #include "ff.h"
 #include "car/car.h"
 #include "tasks/mixer_task.h"
+#include "serial.h"
+#include "hal/serial_driver.h"
 #include "telemetry/sensor_names.h"
 
 #if defined(CAR_FORK)
@@ -2530,8 +2532,22 @@ struct CarLapEvent {
 
 static CarLapEvent lapEvents[4];
 static volatile uint8_t lapEvtHead = 0, lapEvtTail = 0;
-static char lastLapText[20];
-static bool lapTextPrimed = false;
+// EasyLap text comes on two links: telemetry (the FM sensor) and the AUX port
+enum { EZ_TELEM, EZ_AUX, EZ_LINKS };
+static char lastLapText[EZ_LINKS][20];
+static bool lapTextPrimed[EZ_LINKS];
+
+// the AUX port: the line coming in, and what the last lines said
+static char auxLine[24];
+static uint8_t auxLen = 0;
+static bool auxOverflow = false;
+static bool auxSeen = false;        // an EZ line came in (since the model load)
+static uint32_t auxLineAt = 0;      // the last EZ line
+static uint32_t auxLapAt = 0;       // the last one with lap text (not NOLINK)
+static bool auxLapSeen = false;
+static bool auxNoLink = false;      // "EZ NOLINK": no trackside heard
+static uint8_t lapSrcSeen = 0xff;   // the lap source the links were primed for
+static constexpr uint32_t AUX_FRESH_MS = 3000;
 static bool lapMuted = false;
 
 void carLapsClear()
@@ -2616,8 +2632,11 @@ void carLapsReset()
 {
   carLapsClear();
   lapEvtHead = lapEvtTail = 0;
-  lapTextPrimed = false;
-  lastLapText[0] = '\0';
+  memset(lapTextPrimed, 0, sizeof(lapTextPrimed));
+  memset(lastLapText, 0, sizeof(lastLapText));
+  auxLen = 0;
+  auxOverflow = auxSeen = auxLapSeen = auxNoLink = false;
+  lapSrcSeen = 0xff;
   lapSwPrimed = false;
   raceSwPrimed = false;
   speakSwPrimed = false;
@@ -2690,6 +2709,11 @@ static void recordLap(uint16_t n, uint32_t ms, uint32_t now)
 
 void carManualLap()
 {
+  // EasyLap only: the button doesn't make laps (say where they come from)
+  if (carSettings.lapSrc == CAR_LAPS_AUX || carSettings.lapSrc == CAR_LAPS_TELEM) {
+    showPopup("LAPS FROM", carSettings.lapSrc == CAR_LAPS_AUX ? "AUX PORT" : "TELEMETRY");
+    return;
+  }
   uint32_t now = carClockMs();
   if (!carLaps.lastCrossMs || carRace.finished) {
     startRun(now);   // the first press starts the run
@@ -2732,30 +2756,32 @@ int32_t carRaceRemainingMs()
   return (int32_t)(carRace.endMs - carClockMs());
 }
 
-void carLapText(uint8_t module, const char * text)
+static bool lapsFrom(uint8_t source)
 {
-  if (!text) return;
+  return carSettings.lapSrc == CAR_LAPS_AUTO || carSettings.lapSrc == source;
+}
 
-#if defined(HARDWARE_INTERNAL_MODULE) && defined(HARDWARE_EXTERNAL_MODULE)
-  // with ELRS on both modules the trackside link is the external one: text
-  // from the car's own link (a flight controller's mode name, say) is not a lap
-  if (module != EXTERNAL_MODULE && isModuleCrossfire(EXTERNAL_MODULE)) return;
-#else
-  (void)module;
-#endif
-
+// one EasyLap text from a link; act false: only noted (in Auto, the AUX port
+// has the laps), so that link stays in step and replays nothing later
+static void lapTextFrom(uint8_t link, const char * text, bool act)
+{
   // the trackside repeats the same text: act on changes only
-  if (lapTextPrimed && !strncmp(text, lastLapText, sizeof(lastLapText) - 1)) return;
-  strncpy(lastLapText, text, sizeof(lastLapText) - 1);
-  lastLapText[sizeof(lastLapText) - 1] = '\0';
-  carLaps.seen = true;
+  char * last = lastLapText[link];
+  if (lapTextPrimed[link] && !strncmp(text, last, sizeof(lastLapText[0]) - 1)) return;
+  strncpy(last, text, sizeof(lastLapText[0]) - 1);
+  last[sizeof(lastLapText[0]) - 1] = '\0';
 
-  if (!lapTextPrimed) {
+  if (!lapTextPrimed[link]) {
     // first text after power-on / model load: don't replay an old lap
-    lapTextPrimed = true;
-    carLaps.waiting = !strncmp(text, "EZ WAIT", 7);
+    lapTextPrimed[link] = true;
+    if (act) {
+      carLaps.seen = true;
+      carLaps.waiting = !strncmp(text, "EZ WAIT", 7);
+    }
     return;
   }
+  if (!act) return;
+  carLaps.seen = true;
 
   if (!strncmp(text, "EZ WAIT", 7)) {
     carLaps.waiting = true;
@@ -2792,6 +2818,12 @@ void carLapText(uint8_t module, const char * text)
   if (ms == 0 || n > 9999) return;
 
   if (carLaps.total && n <= carLaps.total) {
+    // a lap already recorded (the other link brought it first): nothing new
+    for (int i = carLaps.count - 1; i >= 0; i--) {
+      if (carLaps.laps[i].number != n) continue;
+      if (carLaps.laps[i].ms == ms) return;
+      break;
+    }
     // the lap number went back without "L0 START" (that message was lost):
     // a new run
     startRun(carClockMs());
@@ -2803,6 +2835,117 @@ void carLapText(uint8_t module, const char * text)
   }
 
   recordLap((uint16_t)n, ms, carClockMs());
+}
+
+static bool auxLapsFresh(uint32_t now)
+{
+  return auxLapSeen && now - auxLapAt < AUX_FRESH_MS;
+}
+
+void carLapText(uint8_t module, const char * text)
+{
+  if (!text) return;
+
+#if defined(HARDWARE_INTERNAL_MODULE) && defined(HARDWARE_EXTERNAL_MODULE)
+  // with ELRS on both modules the trackside link is the external one: text
+  // from the car's own link (a flight controller's mode name, say) is not a lap
+  if (module != EXTERNAL_MODULE && isModuleCrossfire(EXTERNAL_MODULE)) return;
+#else
+  (void)module;
+#endif
+
+  if (!lapsFrom(CAR_LAPS_TELEM)) return;
+  // Auto: while the AUX port brings lap text, the FM text is only noted
+  const bool aux = carSettings.lapSrc == CAR_LAPS_AUTO && auxLapsFresh(carClockMs());
+  lapTextFrom(EZ_TELEM, text, !aux);
+}
+
+// ---- EasyLap on the AUX port ("EZ <text>" lines, AUX1 in LUA mode)
+
+static void auxLineIn(uint32_t now)
+{
+  if (strncmp(auxLine, "EZ ", 3)) return;   // not EasyLap: someone else's line
+  const char * text = auxLine + 3;
+  auxSeen = true;
+  auxLineAt = now;
+  if (!strcmp(text, "NOLINK")) {   // the ESP32 hears no trackside
+    auxNoLink = true;
+    return;
+  }
+  auxNoLink = false;
+  auxLapSeen = true;
+  auxLapAt = now;
+  lapTextFrom(EZ_AUX, text, true);
+}
+
+// a byte from the AUX port: lines end with LF (or CR)
+static void auxByteIn(uint8_t c, uint32_t now)
+{
+  if (c == '\n' || c == '\r') {
+    if (auxLen && !auxOverflow) {
+      auxLine[auxLen] = '\0';
+      auxLineIn(now);
+    }
+    auxLen = 0;
+    auxOverflow = false;
+  } else if (auxLen < sizeof(auxLine) - 1) {
+    auxLine[auxLen++] = (char)c;
+  } else {
+    auxOverflow = true;   // too long for an EZ line: dropped
+  }
+}
+
+// carTimingTick: the lines that came in (only while the lap source takes the
+// AUX port: otherwise a Lua script may use it)
+static void readAuxLaps(uint32_t now)
+{
+  if (!lapsFrom(CAR_LAPS_AUX)) return;
+  const int port = serialGetModePort(UART_MODE_LUA);
+  void * ctx = nullptr;
+  const etx_serial_driver_t * drv = nullptr;
+  if (port < 0 || !serialGetPortCtx(port, &ctx, &drv) || !drv->getByte) return;
+  uint8_t c;
+  for (uint16_t i = 0; i < 512 && drv->getByte(ctx, &c) > 0; i++) auxByteIn(c, now);
+}
+
+#if defined(SIMU)
+void carAuxLapBytes(const char * bytes)   // unit tests: bytes on the AUX port
+{
+  if (!lapsFrom(CAR_LAPS_AUX)) return;
+  while (*bytes) auxByteIn((uint8_t)*bytes++, carClockMs());
+}
+#endif
+
+bool carLapsNoLink()
+{
+  return lapsFrom(CAR_LAPS_AUX) && auxNoLink && auxSeen &&
+         carClockMs() - auxLineAt < AUX_FRESH_MS;
+}
+
+// what the lap input gets now: "AUX L12 23.456", "AUX: no trackside",
+// "FM EZ WAIT", "AUX1 not LUA"...
+const char * carLapInputText()
+{
+  static char buf[24];
+  const uint32_t now = carClockMs();
+  const uint8_t src = carSettings.lapSrc;
+  if (src == CAR_LAPS_BUTTON) return "lap button";
+  if (src != CAR_LAPS_TELEM) {
+    if (serialGetModePort(UART_MODE_LUA) < 0) {
+      if (src == CAR_LAPS_AUX) return "AUX1 not LUA";
+    } else if (auxSeen && now - auxLineAt < AUX_FRESH_MS) {
+      if (auxNoLink) return "AUX: no trackside";
+      snprintf(buf, sizeof(buf), "AUX %s", lastLapText[EZ_AUX]);
+      return buf;
+    } else if (src == CAR_LAPS_AUX) {
+      return "AUX: nothing";
+    }
+  }
+  if (lapTextPrimed[EZ_TELEM] && TELEMETRY_STREAMING()) {
+    snprintf(buf, sizeof(buf), "FM %s", lastLapText[EZ_TELEM]);
+    return buf;
+  }
+  return src == CAR_LAPS_TELEM ? "FM: nothing" : "nothing yet";
 }
 
 // ---- voltages from telemetry
@@ -3475,6 +3618,13 @@ static void raceTick(uint32_t now)
 void carTimingTick()
 {
   uint32_t now = carClockMs();
+
+  // another lap source: each link primes again (replays nothing)
+  if (lapSrcSeen != carSettings.lapSrc) {
+    if (lapSrcSeen != 0xff) memset(lapTextPrimed, 0, sizeof(lapTextPrimed));
+    lapSrcSeen = carSettings.lapSrc;
+  }
+  readAuxLaps(now);   // EasyLap lines on the AUX port
 
   // lap switch: each time it comes on (not the position it had at load)
   bool on = swOn(carSettings.lapSw);

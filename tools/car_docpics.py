@@ -38,6 +38,8 @@ MAP = {
   "channels-8": "channels_8", "channels-more": "channels_12", "channels-next": "channels_12_next",
   "channels-pick": "channels_pick", "drive-crawler-picked": "main_Crawler_picked",
   "pages": "setup_pages_hidden", "drive-pages": "main_Race_pages",
+  "laps-aux": "setup_laps_aux", "laps-nolink": "laps_nolink",
+  "laps-notrackside": "laps_notrackside", "drive-nolink": "main_Race_nolink",
   # on the main screen
   "quick-adjust": "quick_Race", "quick-adjust-bash": "quick_Bash",
   "quick-adjust-crawler": "quick_Crawler", "quick-adjust-drift": "quick_Drift",

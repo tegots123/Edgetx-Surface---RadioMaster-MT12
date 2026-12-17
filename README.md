@@ -44,7 +44,8 @@ telemetry and spoken messages are there for race day.
   wizard sets up a new car step by step and remembers how far it got.
 - **Safe by design.** A trim is never taken for a pulled trigger, the throttle warning is always
   on, each channel has one function, and at default values the car functions change nothing.
-- **Made for the track.** EasyLap built in (or a lap key), a race timer, run summaries, three
+- **Made for the track.** EasyLap built in, by telemetry or an ESP32 on the AUX port (or a lap
+  key; you pick the source), a race timer, run summaries, three
   track profiles, racing mode with locks you choose, a telemetry page and spoken messages.
 - **Close to EdgeTX.** Everything sits behind one build option, and the fork follows EdgeTX's
   3.1 development line with a weekly update pull request. All of EdgeTX's features stay.
@@ -63,7 +64,7 @@ telemetry and spoken messages are there for race day.
 | **Drivetrain** | 4-wheel steering (front, counter, crab, rear), dual ESC (4WD, front, rear), gyro gain, brake mix on two channels, tank/skid-steer mix. |
 | **Accessories** | Four aux channels (switch, knob or trims; position, toggle or momentary; speed) and lights: front and rear steady or blinking, brake, reverse, turn signals, hazard. |
 | **Driver controls** | Track keys on the trims, knobs (turn one and its line is picked; only the radio's pots are listed): steering D/R and expo, forward and brake rate set right on EdgeTX's inputs (the knob becomes the input's weight or expo, as on MDL > Inputs), the other car functions between a Min and a Max with optional pickup (a knob takes over once it reaches the saved value, an arrow shows which way to turn), quick adjust (only settings that do something as the car is set), racing mode that closes and locks the menus and locks the trims and knobs you choose, three track profiles, each with a baseline: save the known-good tuning, restore it in one go (a value a knob sets comes back too and holds until the knob reaches it). |
-| **Laps and racing** | EasyLap built in, a lap key or lap switch, lap target and lap voice, a race timer with calls, a run summary, lap and run logs with the chassis setup in use. |
+| **Laps and racing** | EasyLap built in, from telemetry (a trackside ELRS receiver) or from an ESP32 on the AUX port (the car keeps its own telemetry), or a lap key or lap switch; a lap source picks which (Auto takes all, the AUX port first). Lap target and lap voice, a race timer with calls, a run summary, lap and run logs with the chassis setup in use. |
 | **Telemetry** | Car battery with cell count and alarm, receiver supply alarm, a telemetry page (temperatures, rpm, speed, current, capacity), temperature alarm, speak on a switch, spoken messages. |
 | **Setup tools** | Setup wizard: the receiver (seen by itself, or bound from the screen), steering, throttle, ESC, and a failsafe check that cuts the signal for 5 s with the radio still on; each step remembers its state (pending, configured, verified). Car-type templates, copy settings from another model, model list sorted by car type, chassis setup sheets with history and gearing (Lua tool). |
 | **On the PC** | Windows Companion with the MT12 car simulator and a Car tab for every setting; a ready SD card zip with English voice messages. |
@@ -214,10 +215,13 @@ each does now on the right, in the order the car type uses them most.
 | Laps | Race timer | Safety |
 |---|---|---|
 | ![Laps setup](docs/car/laps-race.png) | ![Race timer](docs/car/race-timer.png) | ![Safety](docs/car/safety.png) |
-| Lap target, big timer, voice, beeps, lap switch, shortest lap. | Length, start, racing mode while it runs. | Battery and receiver sensors, cells, alarms, failsafe. |
-| **Telemetry** | **Speak and voice messages** | |
-| ![Telemetry setup](docs/car/telemetry-setup.png) | ![Speak and voice messages](docs/car/telemetry-setup-2.png) | |
-| Temperature alarm and gearing for speed from rpm. | What to speak, and the voice files found on the SD card. | |
+| Lap source (here the lap button: lap switch, shortest lap), lap target, big timer, voice, beeps. | Length, start, racing mode while it runs. | Battery and receiver sensors, cells, alarms, failsafe. |
+| **Telemetry** | **Speak and voice messages** | **Laps from the AUX port** |
+| ![Telemetry setup](docs/car/telemetry-setup.png) | ![Speak and voice messages](docs/car/telemetry-setup-2.png) | ![Lap source: AUX port](docs/car/laps-aux.png) |
+| Temperature alarm and gearing for speed from rpm. | What to speak, and the voice files found on the SD card. | Lap source AUX port; Input shows what the ESP32 sent last (AUX1 must be in LUA mode). |
+| **No trackside link** | **During a run** | **On the Drive page** |
+| ![Laps page, no trackside](docs/car/laps-notrackside.png) | ![Laps page, no link](docs/car/laps-nolink.png) | ![Drive page, no link](docs/car/drive-nolink.png) |
+| The ESP32 on the AUX port hears no trackside (`EZ NOLINK`). | The laps stay; NO LINK until the trackside is heard again. | NO LINK in the lap block. |
 
 #### Model tools: servos, channels, template, copy
 
@@ -304,7 +308,8 @@ Take the files from a release (Releases, when there is one), or from the newest 
 
 1. Back up your SD card.
 2. Unzip the SD card zip onto the card (FAT32). It holds no models or radio settings, so yours
-   stay. Delete an old `ezlap.lua`: the firmware reads EasyLap itself.
+   stay. Delete an old `ezlap.lua`: the firmware reads EasyLap itself (telemetry or the AUX
+   port).
 3. Flash the `.bin` with [EdgeTX Buddy](https://buddy.edgetx.org) or from the bootloader.
 4. Create a model: pick the car type and follow the setup wizard, with the wheels off the
    ground. You can stop half way: CAR SETUP > Continue setup picks up where you left off.

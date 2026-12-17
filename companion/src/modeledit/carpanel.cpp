@@ -61,6 +61,10 @@ static const QStringList ws4Names = {"Front", "Counter", "Crab", "Rear"};
 static const QStringList escNames = {"4WD", "Front", "Rear"};
 static const QStringList tcNames = {"Pulse", "Ramp"};
 static const QStringList timerNames = {"Timer 1", "Lap", "Run", "Race"};
+static const QStringList lapSourceNames = {"Auto (AUX port, telemetry, lap button)",
+                                           "AUX port (EasyLap ESP32)",
+                                           "Telemetry (EasyLap FM sensor)",
+                                           "Lap button (switch or trim)"};
 static const QStringList feedbackNames = {"Off", "Beeps", "Voice"};
 static const QStringList raceStartNames = {"Throttle", "Start line", "Switch"};
 // race length: 15 s steps, OFF then 0:15 .. 60:00
@@ -176,10 +180,13 @@ static const char * const sectionHelp[S_COUNT] = {
   "says the chosen items. Spoken car messages (ABS on, race start, last lap, best lap, "
   "profile 2, battery low...) come from /SOUNDS/<language>/car/ on the SD card (the "
   "edgetx-car SD card has them in English); without them the radio beeps.",
-  "Laps come from EasyLap telemetry. Without EasyLap, a lap switch (or a trim set to "
-  "Lap in Track keys) marks each lap: the first press starts the run, presses closer "
-  "than the shortest lap are ignored. The big timer on the Drive page shows Timer 1, "
-  "the current lap, the whole run or the race time left.",
+  "Lap source: where the laps come from. AUX port: EasyLap lines from an ESP32 on the "
+  "radio's AUX port (radio settings: Serial port AUX1 = LUA; the radio reads them itself, "
+  "so no ezlap.lua). Telemetry: EasyLap text from a trackside ELRS receiver (the FM "
+  "sensor). Lap button: the lap switch, or a trim set to Lap in Track keys: the first "
+  "press starts the run, presses closer than the shortest lap are ignored. Auto: all of "
+  "them, the AUX port first. The big timer on the Drive page shows Timer 1, the current "
+  "lap, the whole run or the race time left.",
   "A count-down for heats and finals: it starts on the first throttle, at the start "
   "line (EasyLap start or the first lap press) or by a switch, and calls each minute, "
   "30 s and the last 10 s. At time up you finish the lap you are on; then the radio "
@@ -400,6 +407,7 @@ static const QList<CarPanel::Field> & fields()
     BIT(S_PAGES, "Hide the Telemetry page", "pgh", 1),
     BIT(S_PAGES, "Hide the Channels page", "pgh", 2),
 
+    CHOICE(S_LAPS, "Lap source", "lsr", 0, lapSourceNames),
     NUM(S_LAPS, "Lap target", "lpt", 0, 9999, 0, 2, " s", "OFF"),
     CHOICE(S_LAPS, "Big timer", "btm", 0, timerNames),
     ONOFF(S_LAPS, "Lap voice", "lpv", 1),
