@@ -1,4 +1,4 @@
-# edgetx-car: developer notes
+# EdgeTX MT12 Surface: developer notes
 
 A fork of [EdgeTX](https://github.com/EdgeTX/edgetx) for the **RadioMaster MT12**, aimed at RC cars:
 on-road, off-road, crawling, drifting, drag racing and scale. What it does, with a picture of
@@ -125,10 +125,10 @@ every screen, is in the [README](README.md); how every function works is in the
 | Workflow | When | What |
 |---|---|---|
 | `car_fw.yml` | push to `car/**`, pull requests into `car/main`, on demand, from the release | MT12 tests (and screen pictures), firmware build |
-| `car_companion.yml` | push to `car/**`, on demand, from the release | MT12 simulator module, Windows Companion "Companion <version> Car" |
+| `car_companion.yml` | push to `car/**`, on demand, from the release | MT12 simulator module, Windows Companion "Companion <version> MT12 Surface" |
 | `car_upstream.yml` | Mondays, on demand | EdgeTX `main` → `car/main` pull request, test merge, MT12 tests on the merged code, result on the pull request |
 | `car_sdcard.yml` | from the release, on demand | SD card zip: EdgeTX's latest `bw128x64` files and English voice pack, the car voice messages (Piper voice, from `sdcard/car_prompts.csv`), Chassis Setup tool, `CARSETUP` folder |
-| `car_release.yml` | `car-v*` tag, on demand | firmware + Companion + SD card; a **draft** release (nothing public until published by hand); on demand it is a dry run unless *Only build* is off, and *files branch* puts the files on `builds/test` |
+| `car_release.yml` | `surface-v*` tag, on demand | firmware + Companion + SD card; a **draft** release (nothing public until published by hand); on demand it is a dry run unless *Only build* is off, and *files branch* puts the files on `builds/test` |
 
 EdgeTX's own scheduled jobs come along with every merge from EdgeTX: the nightly release
 (`nightly.yml`, every radio built each night and published as a public "Nightly Build"), the

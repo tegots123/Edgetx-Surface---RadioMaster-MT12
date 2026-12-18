@@ -431,7 +431,7 @@ const char * writeModel()
 
 #if !defined(STORAGE_MODELSLIST)
 #if defined(CAR_FORK)
-// edgetx-car: car type of every model, for the model list. Read from the
+// MT12 Surface: car type of every model, for the model list. Read from the
 // model file's "carType:" line (written only when it is not Race).
 static uint8_t modelCarTypes[MAX_MODELS];
 

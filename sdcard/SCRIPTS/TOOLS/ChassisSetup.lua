@@ -1,5 +1,5 @@
 -- TNS|Chassis Setup|TNE
--- edgetx-car: chassis setup sheets for the RadioMaster MT12 (128 x 64).
+-- MT12 Surface: chassis setup sheets for the RadioMaster MT12 (128 x 64).
 --
 -- Reads and writes /CARSETUP/<model name>.yml (format: see CAR_FORK.md).
 --   Current     : values of the current setup (ENTER edits, F/R in turn)
@@ -527,7 +527,7 @@ local function createFromTemplate()
   local t = string.gsub(TEMPLATE, "NEW CAR", modelName)
   t = string.gsub(t, "DATE", today())
   sheet = parseSheet(t)
-  sheet.header[1] = "# edgetx-car chassis setup sheet - " .. modelName
+  sheet.header[1] = "# EdgeTX MT12 Surface chassis setup sheet - " .. modelName
   if writeSheet() then msg = "Created " .. modelName .. ".yml" end
 end
 

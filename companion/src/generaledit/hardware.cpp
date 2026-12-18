@@ -366,7 +366,7 @@ HardwarePanel::HardwarePanel(QWidget * parent, GeneralSettings & generalSettings
     updateSerialPortUSBVCP();
   }
 
-  if (IS_RADIOMASTER_MT12(board)) {   // edgetx-car: the 3-pin AUX socket on the side
+  if (IS_RADIOMASTER_MT12(board)) {   // MT12 Surface: the 3-pin AUX socket on the side
     addLabel(tr("AUX socket"));
     AutoComboBox *auxSocket = new AutoComboBox(this);
     auxSocket->addItem(tr("Laps (EasyLap ESP32)"), 0);

@@ -50,7 +50,7 @@ static uint8_t pwmOutputSource;
 
 #if defined(CAR_FORK)
 #include "car/car.h"
-// edgetx-car: SYS > HARDWARE > AUX socket says what the socket does. The
+// MT12 Surface: SYS > HARDWARE > AUX socket says what the socket does. The
 // tool only drives it when that is Servo and nothing sends on it (a lap
 // receiver would fight the same wire).
 static uint8_t pwmBlocked = 0;   // 0 free, 1 the socket isn't set to Servo, 2 something sends on it

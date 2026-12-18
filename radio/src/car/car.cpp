@@ -8,7 +8,7 @@
  * published by the Free Software Foundation.
  */
 
-// edgetx-car: settings, car function layer, track keys, EasyLap laps.
+// MT12 Surface: settings, car function layer, track keys, EasyLap laps.
 // See car.h for the overview.
 
 #include "edgetx.h"

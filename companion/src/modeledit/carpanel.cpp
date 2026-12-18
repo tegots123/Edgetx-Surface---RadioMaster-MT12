@@ -179,7 +179,7 @@ static const char * const sectionHelp[S_COUNT] = {
   "(motor poles: for a sensor that sends eRPM). Speak: the switch (or a trim set to Speak) "
   "says the chosen items. Spoken car messages (ABS on, race start, last lap, best lap, "
   "profile 2, battery low...) come from /SOUNDS/<language>/car/ on the SD card (the "
-  "edgetx-car SD card has them in English); without them the radio beeps.",
+  "EdgeTX MT12 Surface SD card has them in English); without them the radio beeps.",
   "Lap source: where the laps come from. AUX port: EasyLap lines from the ESP32 in the "
   "radio's AUX socket on the side (its TX to S, 5V to +, GND to -; no setting needed), or "
   "on the internal AUX1 header (radio settings: Serial port AUX1 = LUA). The radio reads "

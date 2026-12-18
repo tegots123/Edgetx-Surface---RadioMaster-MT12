@@ -876,7 +876,7 @@ PACK(struct ModelData {
 #if defined(USE_HATS_AS_KEYS)
   NOBACKUP(uint8_t hatsMode:2 ENUM(HatsMode));
 #elif defined(CAR_FORK)
-  uint8_t   carType:2;  // edgetx-car: main screen layout (enum CarType), uses the 2 spare bits
+  uint8_t   carType:2;  // MT12 Surface: main screen layout (enum CarType), uses the 2 spare bits
 #else
   uint8_t   spare3:2 SKIP;  // padding to 8-bit aligment
 #endif
@@ -1145,7 +1145,7 @@ PACK(struct RadioData {
 #if defined(USE_HATS_AS_KEYS)
   NOBACKUP(uint8_t hatsMode:2 ENUM(HatsMode));
 #elif defined(CAR_FORK)
-  NOBACKUP(uint8_t carAuxSocket:2);  // edgetx-car: what the AUX socket does (enum CarAuxSocket), uses the 2 spare bits
+  NOBACKUP(uint8_t carAuxSocket:2);  // MT12 Surface: what the AUX socket does (enum CarAuxSocket), uses the 2 spare bits
 #else
   NOBACKUP(uint8_t hatsModeSpare:2 SKIP);
 #endif

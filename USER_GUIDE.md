@@ -1,6 +1,6 @@
-# edgetx-car user guide
+# EdgeTX MT12 Surface user guide
 
-How each part of edgetx-car works, in detail. The [README](README.md) has the overview and a
+How each part of EdgeTX MT12 Surface works, in detail. The [README](README.md) has the overview and a
 picture of every screen; [CAR_FORK.md](CAR_FORK.md) has the developer notes.
 
 > **Safety:** this is experimental firmware for a radio that controls a real vehicle. Test every
@@ -413,7 +413,7 @@ temperature and top speed, with the chassis setup. Every run is logged to `/LOGS
   on the top line while it stays hot, says it, and repeats every 10 s.
 - **Speak**: a switch (or a trim set to Speak) says the items you choose: battery, cell voltage,
   temperature, speed, last lap.
-- **Spoken messages**: with the edgetx-car SD card the radio says "ABS on", "traction off",
+- **Spoken messages**: with the EdgeTX MT12 Surface SD card the radio says "ABS on", "traction off",
   "race start", "last lap", "race over", "best lap", "launch ready", "profile two", "racing
   mode on", "car battery low", "receiver battery low" and "temperature high" (English, from
   `/SOUNDS/en/car/`). Without those files it beeps as before; CAR SETUP > Telemetry turns them
@@ -548,8 +548,8 @@ none.
 
 ## Companion and simulator (Windows)
 
-The *edgetx-car Windows Companion* workflow builds `companion-car-windows-<version>.exe`. It
-installs as **"EdgeTX Companion <version> Car"**, next to a regular Companion, and includes the
+The *MT12 Surface Windows Companion* workflow builds `companion-mt12-surface-windows-<version>.exe`. It
+installs as **"EdgeTX Companion <version> MT12 Surface"**, next to a regular Companion, and includes the
 MT12 car simulator.
 
 The model editor has a **Car** tab: the car type and every car setting in the same groups and

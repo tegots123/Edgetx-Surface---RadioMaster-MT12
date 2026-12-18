@@ -158,7 +158,7 @@ void processCrossfireTelemetryFrame(uint8_t module, uint8_t* rxBuffer,
   uint8_t id = rxBuffer[2];
   int32_t value;
 #if defined(CAR_FORK) && defined(HARDWARE_INTERNAL_MODULE) && defined(HARDWARE_EXTERNAL_MODULE)
-  // edgetx-car: with ELRS on both modules, the external one is the EasyLap
+  // MT12 Surface: with ELRS on both modules, the external one is the EasyLap
   // trackside link. Keep the car's link and battery from the internal module
   // and take only the lap text (flight mode) from the external one.
   // Only telemetry sensor frames are dropped: module config frames (ELRS Lua,

@@ -1,4 +1,4 @@
-edgetx-car chassis setup sheets
+EdgeTX MT12 Surface chassis setup sheets
 
 One file per model: /CARSETUP/<model name>.yml, named exactly like the model
 on the radio (model "MRX ME" -> "MRX ME.yml").

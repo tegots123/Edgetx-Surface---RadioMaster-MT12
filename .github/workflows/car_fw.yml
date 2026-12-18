@@ -1,9 +1,9 @@
 ---
-# edgetx-car: test and build only the RadioMaster MT12 firmware.
+# MT12 Surface: test and build only the RadioMaster MT12 firmware.
 # Runs on every push to a car/** branch, on pull requests into car/main (the
 # EdgeTX updates), on demand from the Actions tab, and from the release
 # workflow.
-name: edgetx-car MT12 firmware
+name: MT12 Surface MT12 firmware
 on:
   push:
     branches:
@@ -58,7 +58,7 @@ jobs:
           cd "$GITHUB_WORKSPACE/car-shots"
           ls *.png >/dev/null 2>&1 || { echo "no captures"; exit 0; }
           git init -q .
-          git config user.name "edgetx-car ci"
+          git config user.name "mt12-surface ci"
           git config user.email "ci@users.noreply.github.com"
           git add *.png
           git commit -q -m "screens for ${BRANCH} ${SHA}"
@@ -91,7 +91,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           # Branch names contain '/', which artifact names cannot: use run number + commit
-          name: edgetx-car-mt12-run${{ github.run_number }}-${{ github.sha }}
+          name: edgetx-mt12-surface-run${{ github.run_number }}-${{ github.sha }}
           path: |
             fw.json
             LICENSE

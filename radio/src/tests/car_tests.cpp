@@ -4,7 +4,7 @@
  * License GPLv2: http://www.gnu.org/licenses/gpl-2.0.html
  */
 
-// edgetx-car: tests for the car function layer, and (with CAR_SHOTS set to a
+// MT12 Surface: tests for the car function layer, and (with CAR_SHOTS set to a
 // folder) PNG screenshots of the car screens for UX review.
 
 #include "gtests.h"
@@ -1928,7 +1928,7 @@ TEST_F(CarTimingTest, MessagesPlayOnlyWithTheirFiles)
 TEST_F(CarTimingTest, ChassisSetupNameFromTheSheet)
 {
   const char * sheet =
-      "# edgetx-car chassis setup sheet - MRX ME\n"
+      "# EdgeTX MT12 Surface chassis setup sheet - MRX ME\n"
       "params:\n"
       "  - {name: Spring, side: F+R, type: list, options: [\"Soft\", \"Hard\"]}\n"
       "\n"
@@ -4432,7 +4432,7 @@ TEST_F(CarTest, Screenshots)
     setupShot("Telemetry", 0, "setup_telemetry");
     setupShot("Telemetry", 7, "setup_telemetry_2");
     {
-      // the edgetx-car SD card: all voice messages there
+      // the EdgeTX MT12 Surface SD card: all voice messages there
       namespace fs = std::filesystem;
       std::error_code ec;
       fs::path voice = fs::temp_directory_path() / "car_sd_voice_shot";

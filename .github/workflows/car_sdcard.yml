@@ -1,10 +1,10 @@
 ---
-# edgetx-car SD card (English): EdgeTX's SD card files for 128x64 radios
+# EdgeTX MT12 Surface SD card (English): EdgeTX's SD card files for 128x64 radios
 # (bw128x64), EdgeTX's English voice pack, the car voice messages (made here
 # from sdcard/car_prompts.csv with the Piper voice), the Chassis Setup tool
 # and the CARSETUP folder. Unzip it onto the MT12's SD card (FAT32).
 # Runs from the release workflow, and on demand from the Actions tab.
-name: edgetx-car SD card
+name: MT12 Surface SD card
 on:
   workflow_dispatch:
   workflow_call:
@@ -64,14 +64,14 @@ jobs:
           mkdir -p sd/SCRIPTS/TOOLS sd/CARSETUP
           cp sdcard/SCRIPTS/TOOLS/ChassisSetup.lua sd/SCRIPTS/TOOLS/
           cp sdcard/CARSETUP/README.txt sd/CARSETUP/
-          echo "edgetx-car SD card (English), built from ${GITHUB_SHA::7}" > sd/edgetx-car.txt
-          (cd sd && zip -qr ../edgetx-car-sdcard-en.zip .)
-          ls -l edgetx-car-sdcard-en.zip
+          echo "EdgeTX MT12 Surface SD card (English), built from ${GITHUB_SHA::7}" > sd/edgetx-mt12-surface.txt
+          (cd sd && zip -qr ../edgetx-mt12-surface-sdcard-en.zip .)
+          ls -l edgetx-mt12-surface-sdcard-en.zip
 
       - name: Upload the SD card zip
         uses: actions/upload-artifact@v7
         with:
-          name: edgetx-car-sdcard-en
-          path: edgetx-car-sdcard-en.zip
+          name: edgetx-mt12-surface-sdcard-en
+          path: edgetx-mt12-surface-sdcard-en.zip
           retention-days: 30
           if-no-files-found: error

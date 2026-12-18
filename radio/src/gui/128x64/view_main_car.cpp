@@ -13,7 +13,7 @@
  * GNU General Public License for more details.
  */
 
-// edgetx-car: driving screens for the RadioMaster MT12 (128x64).
+// MT12 Surface: driving screens for the RadioMaster MT12 (128x64).
 //
 //  Page 1 "Drive":    layout from the model's car type (Race, Bash,
 //                     Crawler, Drift).

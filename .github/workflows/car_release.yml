@@ -1,15 +1,15 @@
 ---
-# edgetx-car release build. Pushing a tag car-v* (or "Run workflow" with
+# EdgeTX MT12 Surface release build. Pushing a tag surface-v* (or "Run workflow" with
 # "Only build" off) builds the MT12 firmware, the Windows Companion and the SD
 # card zip and puts them on a DRAFT release: nothing is public until the draft
 # is published by hand on GitHub (Releases > the draft > Publish release).
 # "Run workflow" with "Only build" on (the default) is a dry run: the files are
 # kept as the run's artifacts and no release is made.
-name: edgetx-car release
+name: MT12 Surface release
 on:
   push:
     tags:
-      - 'car-v*'
+      - 'surface-v*'
   workflow_dispatch:
     inputs:
       dry_run:
@@ -17,7 +17,7 @@ on:
         type: boolean
         default: true
       tag:
-        description: 'Tag for the draft release (car-v...); empty = car-dev-<run number>'
+        description: 'Tag for the draft release (surface-v...); empty = surface-dev-<run number>'
         type: string
         default: ''
       files_branch:
@@ -67,26 +67,27 @@ jobs:
           set -e
           if [ "$REF_TYPE" = "tag" ]; then TAG="$REF_NAME"
           elif [ -n "$INPUT_TAG" ]; then TAG="$INPUT_TAG"
-          else TAG="car-dev-$RUN"; fi
+          else TAG="surface-dev-$RUN"; fi
+          VER="${TAG#surface-}"   # surface-v1.0 -> v1.0, for the file names
           mkdir -p files
           # firmware: the MT12 .bin (named after the tag) and fw.json
-          for f in dist/edgetx-car-mt12-*/*.bin; do
-            cp "$f" "files/edgetx-car-mt12-$TAG.bin"
+          for f in dist/edgetx-mt12-surface-*/*.bin; do
+            cp "$f" "files/edgetx-mt12-surface-$VER.bin"
           done
-          cp dist/edgetx-car-mt12-*/fw.json files/ 2>/dev/null || true
+          cp dist/edgetx-mt12-surface-*/fw.json files/ 2>/dev/null || true
           # Companion: the installer
           find dist -path '*edgetx-cpn-win64*' -name '*.exe' ! -path '*-logs*' -exec cp {} files/ \;
           # SD card (English)
-          cp dist/edgetx-car-sdcard-en/edgetx-car-sdcard-en.zip files/
+          cp dist/edgetx-mt12-surface-sdcard-en/edgetx-mt12-surface-sdcard-en.zip files/
           ls -l files
           cat > notes.md <<NOTES
-          edgetx-car $TAG: EdgeTX for the RadioMaster MT12, made for RC cars.
+          EdgeTX MT12 Surface $VER: EdgeTX for the RadioMaster MT12, made for RC cars.
 
-          - **edgetx-car-mt12-$TAG.bin**: the radio firmware. Flash it like an EdgeTX
+          - **edgetx-mt12-surface-$VER.bin**: the radio firmware. Flash it like an EdgeTX
             firmware (bootloader, or EdgeTX Buddy / Companion with the file).
-          - **companion-car-windows-*.exe**: Companion with the car simulator, installs
-            as "Companion ... Car" next to a regular Companion.
-          - **edgetx-car-sdcard-en.zip**: the SD card (EdgeTX's files for the MT12, the
+          - **companion-mt12-surface-windows-*.exe**: Companion with the car simulator, installs
+            as "Companion ... MT12 Surface" next to a regular Companion.
+          - **edgetx-mt12-surface-sdcard-en.zip**: the SD card (EdgeTX's files for the MT12, the
             English voice pack with the car messages, the Chassis Setup tool). Unzip it
             onto the SD card (FAT32).
 
@@ -95,7 +96,7 @@ jobs:
           NOTES
           sed -i 's/^          //' notes.md
           gh release create "$TAG" files/* --draft --target "$SHA" \
-            --title "edgetx-car $TAG" --notes-file notes.md
+            --title "EdgeTX MT12 Surface $VER" --notes-file notes.md
           echo "Draft release $TAG made: publish it on GitHub when it is checked."
 
   files-branch:
@@ -117,13 +118,13 @@ jobs:
         run: |
           set -e
           mkdir files
-          cp dist/edgetx-car-mt12-*/*.bin dist/edgetx-car-mt12-*/fw.json files/
+          cp dist/edgetx-mt12-surface-*/*.bin dist/edgetx-mt12-surface-*/fw.json files/
           find dist -path '*edgetx-cpn-win64*' -name '*.exe' ! -path '*-logs*' -exec cp {} files/ \;
-          cp dist/edgetx-car-sdcard-en/edgetx-car-sdcard-en.zip files/
+          cp dist/edgetx-mt12-surface-sdcard-en/edgetx-mt12-surface-sdcard-en.zip files/
           ls -l files
           cd files
           git init -q .
-          git config user.name "edgetx-car ci"
+          git config user.name "mt12-surface ci"
           git config user.email "ci@users.noreply.github.com"
           git add -A
           git commit -q -m "test build ${SHA::7}"

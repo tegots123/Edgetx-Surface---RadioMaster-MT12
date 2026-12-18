@@ -1,4 +1,4 @@
-<h1 align="center">edgetx-car</h1>
+<h1 align="center">EdgeTX MT12 Surface</h1>
 
 <p align="center">
   <b>EdgeTX for RC cars, on the RadioMaster MT12.</b><br>
@@ -6,16 +6,16 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/tegots123/edgetx-car/actions/workflows/car_fw.yml"><img alt="MT12 firmware" src="https://github.com/tegots123/edgetx-car/actions/workflows/car_fw.yml/badge.svg"></a>
-  <a href="https://github.com/tegots123/edgetx-car/actions/workflows/car_companion.yml"><img alt="Windows Companion" src="https://github.com/tegots123/edgetx-car/actions/workflows/car_companion.yml/badge.svg"></a>
+  <a href="https://github.com/tegots123/EdgeTX-MT12-Surface/actions/workflows/car_fw.yml"><img alt="MT12 firmware" src="https://github.com/tegots123/EdgeTX-MT12-Surface/actions/workflows/car_fw.yml/badge.svg"></a>
+  <a href="https://github.com/tegots123/EdgeTX-MT12-Surface/actions/workflows/car_companion.yml"><img alt="Windows Companion" src="https://github.com/tegots123/EdgeTX-MT12-Surface/actions/workflows/car_companion.yml/badge.svg"></a>
   <a href="LICENSE"><img alt="License: GPLv2" src="https://img.shields.io/badge/license-GPLv2-blue"></a>
 </p>
 
 <p align="center">
-  <img src="docs/car/hero.png" width="760" alt="The four Drive pages of edgetx-car: Race, Bash, Crawler and Drift">
+  <img src="docs/car/hero.png" width="760" alt="The four Drive pages of EdgeTX MT12 Surface: Race, Bash, Crawler and Drift">
 </p>
 
-edgetx-car is a fork of [EdgeTX](https://github.com/EdgeTX/edgetx) that turns the RadioMaster
+EdgeTX MT12 Surface is a fork of [EdgeTX](https://github.com/EdgeTX/edgetx) that turns the RadioMaster
 MT12 into a radio made for cars. The screens, menus and words are built for driving, not
 flying. The car functions that other car radios sell as named features come built in, each one
 a setting you switch on rather than a mix you build. Laps, a race timer, track profiles,
@@ -325,13 +325,13 @@ lines, **Servo** hands it to the servo tools in SYS > TOOLS, **Off** leaves it a
 ## Install
 
 Take the files from a release (Releases, when there is one), or from the newest green
-*edgetx-car release* run in the **Actions** tab:
+*MT12 Surface release* run in the **Actions** tab:
 
 | File | What it is |
 |---|---|
-| `edgetx-car-mt12-<...>.bin` | The radio firmware. |
-| `edgetx-car-sdcard-en.zip` | The SD card: EdgeTX's files for the MT12, the English voice pack with the car messages, the Chassis Setup tool, the `CARSETUP` folder. |
-| `companion-car-windows-<version>.exe` | Companion with the car simulator; installs next to a regular Companion. |
+| `edgetx-mt12-surface-<...>.bin` | The radio firmware. |
+| `edgetx-mt12-surface-sdcard-en.zip` | The SD card: EdgeTX's files for the MT12, the English voice pack with the car messages, the Chassis Setup tool, the `CARSETUP` folder. |
+| `companion-mt12-surface-windows-<version>.exe` | Companion with the car simulator; installs next to a regular Companion. |
 
 1. Back up your SD card.
 2. Unzip the SD card zip onto the card (FAT32). It holds no models or radio settings, so yours
@@ -375,9 +375,9 @@ car, translated text (the car screens are in English) and the first release.
 
 ## Based on EdgeTX
 
-edgetx-car is built on [EdgeTX](https://github.com/EdgeTX/edgetx), the open-source firmware for
+EdgeTX MT12 Surface is built on [EdgeTX](https://github.com/EdgeTX/edgetx), the open-source firmware for
 R/C radios, under the same [GPLv2](LICENSE) license. For EdgeTX itself see the
-[EdgeTX manual](https://manual.edgetx.org). edgetx-car is not an official EdgeTX project:
+[EdgeTX manual](https://manual.edgetx.org). EdgeTX MT12 Surface is not an official EdgeTX project:
 report its problems in this repository, not to EdgeTX.
 
 Some icon assets are provided by [ICONS8](https://icons8.com).

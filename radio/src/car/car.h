@@ -8,7 +8,7 @@
  * published by the Free Software Foundation.
  */
 
-// edgetx-car: car functions for the RadioMaster MT12 (CAR_FORK only).
+// MT12 Surface: car functions for the RadioMaster MT12 (CAR_FORK only).
 //
 //  - CarSettings: every car setting of the current model, kept in RAM and
 //    saved in the model file as one User Data entry (key "car"), so the
@@ -492,7 +492,7 @@ const CarTelemetry & carTelemetry();
 int32_t carSpeedFromRpm(int32_t rpm);
 void carSpeak();                               // says the chosen telemetry
 
-// ---- spoken car messages: /SOUNDS/<lang>/car/<name>.wav. The edgetx-car SD
+// ---- spoken car messages: /SOUNDS/<lang>/car/<name>.wav. The EdgeTX MT12 Surface SD
 // card has them (English); without a file the radio beeps as before.
 enum CarPrompt : uint8_t {
   CAR_SAY_ABS_ON, CAR_SAY_ABS_OFF, CAR_SAY_TC_ON, CAR_SAY_TC_OFF,

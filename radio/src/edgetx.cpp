@@ -1119,12 +1119,12 @@ void checkTrims()
   if (event && (IS_KEY_FIRST(event) || IS_KEY_REPT(event))) {
     int8_t k = EVT_KEY_MASK(event);
 #if defined(CAR_FORK)
-    // edgetx-car: racing mode can lock a trim (Car Setup > Racing mode)
+    // MT12 Surface: racing mode can lock a trim (Car Setup > Racing mode)
     if (carTrimLocked(uint8_t(k / 2))) {
       if (IS_KEY_FIRST(event)) carTrimLockedFeedback(uint8_t(k / 2));
       return;
     }
-    // edgetx-car: a trim mapped to a car function is a track key
+    // MT12 Surface: a trim mapped to a car function is a track key
     if (carTrackKey(uint8_t(k / 2), (k & 1), IS_KEY_FIRST(event))) {
       AUDIO_TRIM_PRESS(0);
       return;
@@ -1811,7 +1811,7 @@ void edgeTxInit()
     }
     else if (!(startOptions & OPENTX_START_NO_CHECKS)) {
 #if defined(CAR_FORK)
-      // edgetx-car: ENTER held at power-on opens the model list
+      // MT12 Surface: ENTER held at power-on opens the model list
       carQuickPick = keysGetState(KEY_ENTER);
 #endif
       checkAlarm();

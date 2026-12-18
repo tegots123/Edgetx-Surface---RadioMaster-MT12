@@ -703,7 +703,7 @@ void evalInputs(uint8_t mode)
 #endif
 
 #if defined(CAR_FORK)
-  // edgetx-car: racing mode can hold knobs where they were
+  // MT12 Surface: racing mode can hold knobs where they were
   carFreezeKnobs(&calibratedAnalogs[pots_offset], adcGetMaxInputs(ADC_INPUT_FLEX));
 #endif
 
@@ -1368,7 +1368,7 @@ bool evalMixes(uint8_t tick10ms)
 
   //========== LIMITS ===============
 #if defined(CAR_FORK)
-  // edgetx-car: car functions work on the mixed channels before the limits
+  // MT12 Surface: car functions work on the mixed channels before the limits
   int32_t carQ[MAX_OUTPUT_CHANNELS];
   for (uint8_t i=0; i<MAX_OUTPUT_CHANNELS; i++)
     carQ[i] = (flightModesFade ? (sum_chans512[i] / weight) << 4 : chans[i]);

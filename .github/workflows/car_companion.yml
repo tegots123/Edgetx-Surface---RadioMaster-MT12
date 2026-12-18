@@ -1,9 +1,9 @@
 ---
-# edgetx-car: Windows Companion with the MT12 car simulator.
+# MT12 Surface: Windows Companion with the MT12 car simulator.
 # Builds only the MT12 simulator module, then a Windows Companion installer
-# named "Companion <version> Car", so it installs next to a regular Companion.
+# named "Companion <version> MT12 Surface", so it installs next to a regular Companion.
 # Runs on demand from the Actions tab, and on pushes to car/** branches.
-name: edgetx-car Windows Companion
+name: MT12 Surface Windows Companion
 on:
   push:
     branches:
@@ -14,7 +14,7 @@ on:
 concurrency:
   # a release build (called from another workflow) is never cancelled
   group: car-companion-${{ github.ref }}-${{ github.workflow }}
-  cancel-in-progress: ${{ github.workflow == 'edgetx-car Windows Companion' }}
+  cancel-in-progress: ${{ github.workflow == 'MT12 Surface Windows Companion' }}
 
 jobs:
   wasm-mt12:
@@ -78,13 +78,13 @@ jobs:
           path: wasm-modules
           merge-multiple: true
 
-      - name: Name the install "Companion <version> Car"
+      - name: Name the install "Companion <version> MT12 Surface"
         # keeps it apart from a regular Companion install (folder, registry,
         # start menu); only the installer text is changed
         run: |
-          sed -i 's/Companion @VERSION_FAMILY@/Companion @VERSION_FAMILY@ Car/g; s/companion-windows-@VERSION@.exe/companion-car-windows-@VERSION@.exe/' \
+          sed -i 's/Companion @VERSION_FAMILY@/Companion @VERSION_FAMILY@ MT12 Surface/g; s/companion-windows-@VERSION@.exe/companion-mt12-surface-windows-@VERSION@.exe/' \
             companion/targets/windows/companion.nsi.in
-          grep -n "Companion @VERSION_FAMILY@ Car" companion/targets/windows/companion.nsi.in | head -3
+          grep -n "Companion @VERSION_FAMILY@ MT12 Surface" companion/targets/windows/companion.nsi.in | head -3
 
       - name: Provide unzip
         # the Windows runner's Git bash has no unzip (used by the SDL setup);

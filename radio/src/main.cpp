@@ -530,7 +530,7 @@ void guiMain(event_t evt)
   lcdRefreshWait();
 
 #if defined(CAR_FORK)
-  // edgetx-car: racing mode came on: no menu stays open
+  // MT12 Surface: racing mode came on: no menu stays open
   carRacingLockMenus();
 #endif
 

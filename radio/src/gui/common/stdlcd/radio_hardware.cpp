@@ -21,7 +21,7 @@
 
 #include "edgetx.h"
 #if defined(CAR_FORK)
-#include "car/car.h"   // edgetx-car: SYS > HARDWARE > AUX socket
+#include "car/car.h"   // MT12 Surface: SYS > HARDWARE > AUX socket
 #endif
 
 #include "hal/adc_driver.h"
@@ -96,7 +96,7 @@ enum {
   ITEM_RADIO_HARDWARE_SERIAL_PORT,
   ITEM_RADIO_HARDWARE_SERIAL_PORT_END = ITEM_RADIO_HARDWARE_SERIAL_PORT + MAX_SERIAL_PORTS - 1,
 #if defined(CAR_FORK) && defined(RADIO_MT12)
-  ITEM_RADIO_HARDWARE_CAR_AUX_SOCKET,   // edgetx-car: the 3-pin AUX socket on the side
+  ITEM_RADIO_HARDWARE_CAR_AUX_SOCKET,   // MT12 Surface: the 3-pin AUX socket on the side
 #endif
   ITEM_RADIO_HARDWARE_JITTER_FILTER,
   ITEM_RADIO_HARDWARE_JITTER_FILTER_OVERRIDE,

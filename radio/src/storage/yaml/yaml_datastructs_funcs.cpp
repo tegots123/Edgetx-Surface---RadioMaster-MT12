@@ -1585,7 +1585,7 @@ static bool w_swtchSrc_unquoted(const YamlNode* node, uint32_t val,
 }
 
 #if defined(CAR_FORK)
-// edgetx-car: switches in the car settings (model User Data "car") are kept
+// MT12 Surface: switches in the car settings (model User Data "car") are kept
 // by name, as in the model file ("SA2", "!SB0"), so Companion can show them.
 int32_t carSwitchParse(const char* val, uint8_t len)
 {

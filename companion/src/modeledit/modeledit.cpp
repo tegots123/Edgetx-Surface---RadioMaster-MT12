@@ -79,7 +79,7 @@ ModelEdit::ModelEdit(QWidget * parent, RadioData & radioData, int modelId, Firmw
   addTab(setupPanel, tr("Setup"));
   s1.report("Setup");
 
-  // edgetx-car: car type and car functions (CAR SETUP on the radio)
+  // MT12 Surface: car type and car functions (CAR SETUP on the radio)
   addTab(new CarPanel(this, model, generalSettings, firmware, sharedItemModels), tr("Car"));
   s1.report("Car");
 

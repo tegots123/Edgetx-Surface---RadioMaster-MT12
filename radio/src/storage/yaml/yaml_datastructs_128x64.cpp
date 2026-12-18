@@ -301,7 +301,7 @@ static const struct YamlNode struct_RadioData[] = {
   YAML_SIGNED( "timezoneMinutes", 3 ),
   YAML_UNSIGNED( "ppmunit", 2 ),
 #if defined(CAR_FORK)
-  YAML_UNSIGNED( "carAuxSocket", 2 ),  // edgetx-car, same 2 bits as the padding below
+  YAML_UNSIGNED( "carAuxSocket", 2 ),  // MT12 Surface, same 2 bits as the padding below
 #else
   YAML_PADDING( 2 ),
 #endif
@@ -871,7 +871,7 @@ static const struct YamlNode struct_ModelData[] = {
   YAML_UNSIGNED( "thrTrimSw", 3 ),
   YAML_ENUM("usbMode", 3, enum_ModelUsbMode, NULL),
 #if defined(CAR_FORK)
-  YAML_UNSIGNED( "carType", 2 ),  // edgetx-car, same 2 bits as the padding below
+  YAML_UNSIGNED( "carType", 2 ),  // MT12 Surface, same 2 bits as the padding below
 #else
   YAML_PADDING( 2 ),
 #endif

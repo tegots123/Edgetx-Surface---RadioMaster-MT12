@@ -105,7 +105,7 @@ enum MenuRadioIndexes
 };
 
 #if defined(CAR_FORK)
-// edgetx-car: car pages first, the air-style "advanced" pages after them.
+// MT12 Surface: car pages first, the air-style "advanced" pages after them.
 // Must stay in the same order as menuTabModel[] in menu_model.cpp.
 enum MenuModelIndexes {
   MENU_MODEL_SELECT,

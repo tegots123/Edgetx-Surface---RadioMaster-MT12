@@ -8,7 +8,7 @@
  * published by the Free Software Foundation.
  */
 
-// edgetx-car: "Car" tab of the model editor. Edits the car type and the car
+// MT12 Surface: "Car" tab of the model editor. Edits the car type and the car
 // settings the radio keeps in the model's User Data entry "car" (k=v; pairs,
 // defaults left out). Same sections as CAR SETUP on the radio.
 

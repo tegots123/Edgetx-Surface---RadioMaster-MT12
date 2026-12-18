@@ -8,7 +8,7 @@
  * published by the Free Software Foundation.
  */
 
-// edgetx-car: CAR SETUP (MT12, CAR_FORK only).
+// MT12 Surface: CAR SETUP (MT12, CAR_FORK only).
 //
 // The model-menu page is a hub: one line per function with a short summary
 // of its current state. ENTER opens that function's own screen. Screens
@@ -1197,7 +1197,7 @@ SCREEN(scrTelemetry, "TELEMETRY", rowsTelemetry, false, nullptr, nullptr, nullpt
        "poles: for a sensor that sends eRPM). Speak: the switch (or a trim set to Speak) says "
        "the items that are ON. Voice msgs: spoken messages (ABS on, race start, last lap, best "
        "lap, profile 2, battery low...) from /SOUNDS/<language>/car/ on the SD card (the "
-       "edgetx-car SD card has them in English); without them the radio beeps.");
+       "EdgeTX MT12 Surface SD card has them in English); without them the radio beeps.");
 SCREEN(scrTank, "TANK MIX", rowsTank, true, previewTank, nullptr, nullptr, nullptr,
        "Tracked and skid-steer vehicles: the throttle channel drives the left side and the right "
        "track channel the right side. Turning the wheel slows one side and speeds the other; "

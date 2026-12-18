@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# edgetx-car: README pictures from the car screen captures.
+# MT12 Surface: README pictures from the car screen captures.
 #   CAR_SHOTS=/tmp/shots ./gtests-radio --gtest_filter=CarTest.Screenshots
 #   tools/car_docpics.py /tmp/shots docs/car
 # The captures (128x64, grey 0 = pixel, 200 = background) are drawn 3x in the

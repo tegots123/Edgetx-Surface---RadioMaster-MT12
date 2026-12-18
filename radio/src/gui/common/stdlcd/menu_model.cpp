@@ -22,7 +22,7 @@
 #include "edgetx.h"
 
 #if defined(CAR_FORK)
-// edgetx-car: same order as MenuModelIndexes (menus_common.h)
+// MT12 Surface: same order as MenuModelIndexes (menus_common.h)
 const MenuHandler menuTabModel[]  = {
   { menuModelSelect, nullptr },
   { menuModelSetup, nullptr },

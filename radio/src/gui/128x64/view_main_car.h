@@ -8,7 +8,7 @@
 
 #include <stdint.h>
 
-// edgetx-car driving screens (MT12, CAR_FORK only)
+// MT12 Surface driving screens (MT12, CAR_FORK only)
 enum CarMainViews {
   CAR_VIEW_DRIVE,
   CAR_VIEW_LAPS,
