@@ -3,7 +3,7 @@
 # Runs on every push to a car/** branch, on pull requests into car/main (the
 # EdgeTX updates), on demand from the Actions tab, and from the release
 # workflow.
-name: MT12 Surface MT12 firmware
+name: MT12 Surface firmware
 on:
   push:
     branches:
