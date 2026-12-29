@@ -25,11 +25,13 @@ runs:
           .cache/fetchcontent/*-src
           .cache/fetchcontent/*-subbuild
           !.cache/fetchcontent/rsdfu-*
-        key: fetchcontent-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('cmake/Fetch*.cmake', 'cmake/wamr-*.patch') }}
+        # The *-subbuild dirs hold absolute paths that contain the repository
+        # name, so a cache from before a rename must not be restored
+        key: fetchcontent-${{ github.repository }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('cmake/Fetch*.cmake', 'cmake/wamr-*.patch') }}
         # A partial hit means only the dependency whose Fetch file changed is
         # downloaded again
         restore-keys: |
-          fetchcontent-${{ runner.os }}-${{ runner.arch }}-
+          fetchcontent-${{ github.repository }}-${{ runner.os }}-${{ runner.arch }}-
 
     - name: Fetch rs-dfu
       shell: bash
